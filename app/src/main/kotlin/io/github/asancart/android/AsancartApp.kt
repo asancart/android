@@ -5,6 +5,7 @@ import android.content.Context
 import io.github.asancart.android.log.CrashRedaction
 import io.github.asancart.android.log.CrashReportFiles
 import io.github.asancart.android.log.CrashSenderFactory
+import io.github.asancart.android.log.MainThreadCrashGuard
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -15,6 +16,7 @@ import org.acra.ReportField
 import org.acra.config.CoreConfigurationBuilder
 import org.acra.data.StringFormat
 import org.acra.file.ReportLocator
+import org.acra.log.HollowLog
 import org.acra.plugins.SimplePluginLoader
 import java.time.Instant
 
@@ -30,12 +32,19 @@ open class AsancartApp : Application() {
     /** The app's dependencies; tests replace the Device API here. */
     protected open fun createContainer(): AppContainer = AppContainer(this)
 
+    /** Main-thread crashes go to [handler] before Android logs them (qa-40 (c)). Robolectric skips it. */
+    protected open fun guardMainThread(handler: Thread.UncaughtExceptionHandler) = MainThreadCrashGuard.install(handler)
+
     override fun attachBaseContext(base: Context) {
         super.attachBaseContext(base)
         // REQ-OPS-013: ACRA, no Google services. Only these fields are collected: no logcat, no
         // preferences, no device ids. CrashRedaction masks the trace before ACRA stores it;
-        // CrashSender sends to opted-in Profiles only. The Android framework's own crash output
-        // (an unmasked trace in logcat) only in debug builds (T4.6 QA note, my call).
+        // CrashSender sends to opted-in Profiles only. Release builds write no crash trace to logcat
+        // (REQ-OPS-003; T4.6 QA note, qa-40 (c)): ACRA's own log ("ACRA caught ...", with the trace)
+        // is off, ACRA ends the process itself instead of handing the crash to Android's handler,
+        // and main-thread crashes are caught before Android's runtime logs them (MainThreadCrashGuard).
+        // Debug builds keep all three, for development.
+        if (!BuildConfig.DEBUG) ACRA.log = HollowLog()
         ACRA.init(
             this,
             CoreConfigurationBuilder()
@@ -61,12 +70,14 @@ open class AsancartApp : Application() {
         // ACRA's sender process needs nothing of the app.
         if (ACRA.isACRASenderServiceProcess()) return
         container = createContainer()
-        // The crash goes to the local log first (REQ-OPS-013), then to ACRA.
+        // The crash goes to the local log first (REQ-OPS-013, masked), then to ACRA.
         val acra = Thread.getDefaultUncaughtExceptionHandler()
-        Thread.setDefaultUncaughtExceptionHandler { thread, error ->
+        val crash = Thread.UncaughtExceptionHandler { thread, error ->
             container.fileLog.errorNow("crash", error, "thread" to thread.name)
             acra?.uncaughtException(thread, error)
         }
+        Thread.setDefaultUncaughtExceptionHandler(crash)
+        guardMainThread(crash)
         // REQ-APP-011: every start re-scans the inbox from the last checkpoint.
         container.capture.start()
         appScope.launch {

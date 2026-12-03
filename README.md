@@ -56,7 +56,8 @@ Packages:
 ## Rules
 
 - No Google Play Services or Firebase. The build fails if any dependency pulls one in.
-- SMS text, balances, account digits and credentials stay on the phone and out of logs: every log line, field and crash trace goes through `LogRedactor`.
+- SMS text, balances, account digits and credentials stay on the phone and out of logs: every log line, field and crash trace the app writes goes through `LogRedactor`.
+- Release builds write no crash trace to logcat: ACRA's own log is off, ACRA ends the process instead of handing the crash to Android's handler, and a main-thread crash is caught (`MainThreadCrashGuard`) before Android 8+ logs it. Android itself still logs an uncaught exception of another thread, or one thrown before the app has started; so no secret ever goes into an exception message (Device credentials are checked before they reach a header). Debug builds keep the full traces in logcat.
 - Logs stay on the phone; Settings → Logs shares the newest 1 MB as one text file. Crash reports (ACRA) go only to Profiles whose user turned them on.
 - UI copy is Persian, in `res/values/strings.xml`; colours, fonts and radii come from the Asancart tokens only.
 

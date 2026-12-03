@@ -12,4 +12,7 @@ class TestApp : AsancartApp() {
 
     override fun createContainer(): AppContainer =
         AppContainer(this, deviceApiFor = { _, _ -> deviceApi }, credentials = InMemoryCredentialStore())
+
+    /** Robolectric drives the main looper itself; a nested loop would never return. */
+    override fun guardMainThread(handler: Thread.UncaughtExceptionHandler) = Unit
 }
