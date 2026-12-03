@@ -2,9 +2,8 @@ package io.github.asancart.android
 
 import android.app.Application
 import android.content.Context
-import io.github.asancart.android.log.CrashRedaction
+import io.github.asancart.android.log.AcraSetup
 import io.github.asancart.android.log.CrashReportFiles
-import io.github.asancart.android.log.CrashSenderFactory
 import io.github.asancart.android.log.MainThreadCrashGuard
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -12,12 +11,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import org.acra.ACRA
-import org.acra.ReportField
-import org.acra.config.CoreConfigurationBuilder
-import org.acra.data.StringFormat
 import org.acra.file.ReportLocator
-import org.acra.log.HollowLog
-import org.acra.plugins.SimplePluginLoader
 import java.time.Instant
 
 open class AsancartApp : Application() {
@@ -37,32 +31,10 @@ open class AsancartApp : Application() {
 
     override fun attachBaseContext(base: Context) {
         super.attachBaseContext(base)
-        // REQ-OPS-013: ACRA, no Google services. Only these fields are collected: no logcat, no
-        // preferences, no device ids. CrashRedaction masks the trace before ACRA stores it;
-        // CrashSender sends to opted-in Profiles only. Release builds write no crash trace to logcat
-        // (REQ-OPS-003; T4.6 QA note, qa-40 (c)): ACRA's own log ("ACRA caught ...", with the trace)
-        // is off, ACRA ends the process itself instead of handing the crash to Android's handler,
-        // and main-thread crashes are caught before Android's runtime logs them (MainThreadCrashGuard).
-        // Debug builds keep all three, for development.
-        if (!BuildConfig.DEBUG) ACRA.log = HollowLog()
-        ACRA.init(
-            this,
-            CoreConfigurationBuilder()
-                .withBuildConfigClass(BuildConfig::class.java)
-                .withReportFormat(StringFormat.JSON)
-                .withReportContent(
-                    ReportField.REPORT_ID,
-                    ReportField.APP_VERSION_NAME,
-                    ReportField.ANDROID_VERSION,
-                    ReportField.PHONE_MODEL,
-                    ReportField.STACK_TRACE,
-                    ReportField.USER_CRASH_DATE,
-                )
-                .withPluginLoader(SimplePluginLoader(CrashSenderFactory::class.java, CrashRedaction::class.java))
-                .withSendReportsInDevMode(true)
-                .withAlsoReportToAndroidFramework(BuildConfig.DEBUG),
-            false,
-        )
+        // REQ-OPS-013: ACRA, no Google services, collecting only AcraSetup.FIELDS. CrashRedaction masks
+        // the trace before ACRA stores it; CrashSender sends to opted-in Profiles only. Release builds
+        // keep crash traces out of logcat (AcraSetup.install, and MainThreadCrashGuard below).
+        AcraSetup.install(this)
     }
 
     override fun onCreate() {
