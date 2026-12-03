@@ -84,8 +84,44 @@ class CrashUploader(private val apiFor: (profileId: String, baseUrl: String) -> 
     companion object {
         const val MAX_TRACE_BYTES = 64 * 1024
 
-        fun crash(appVersion: String, androidVersion: String, deviceModel: String?, stackTrace: String, happenedAt: Instant): CrashReport =
-            CrashReport(appVersion, androidVersion, deviceModel, redactTrace(stackTrace), happenedAt)
+        /** REQ-DEV-057's single-line fields: at most this many code points. */
+        const val MAX_FIELD = 100
+
+        /** Sent when neither ACRA nor the device has a value for a required field (REQ-DEV-057). */
+        const val UNKNOWN = "unknown"
+
+        /** Sent as the trace when ACRA collected none, so the crash still arrives (REQ-DEV-057 `required`). */
+        const val NO_TRACE = "no stack trace collected"
+
+        /**
+         * The report REQ-DEV-057 takes, every required field filled: a value that isn't a valid single-line
+         * value ([singleLine]) is missing, and a missing one becomes [UNKNOWN] (device_model: none). The
+         * trace is redacted and cut ([redactTrace]); one with no letter or digit left becomes [NO_TRACE].
+         */
+        fun crash(appVersion: String?, androidVersion: String?, deviceModel: String?, stackTrace: String?, happenedAt: Instant): CrashReport =
+            CrashReport(
+                appVersion = singleLine(appVersion) ?: UNKNOWN,
+                androidVersion = singleLine(androidVersion) ?: UNKNOWN,
+                deviceModel = singleLine(deviceModel),
+                stackTrace = redactTrace(stackTrace.orEmpty()).takeIf { t -> t.any { it.isLetterOrDigit() } } ?: NO_TRACE,
+                happenedAt = happenedAt,
+            )
+
+        /**
+         * The report from what ACRA collected. ACRA answers `""` for a field it didn't collect and `"N/A"`
+         * for one it couldn't read, never null (T4.33), so both are missing here and [defaults] fill them
+         * (this device's values, which are what ACRA would have collected).
+         */
+        fun crashOf(collected: (ReportField) -> String?, defaults: CrashDefaults, now: Instant): CrashReport {
+            fun field(f: ReportField) = singleLine(collected(f))
+            return crash(
+                appVersion = field(ReportField.APP_VERSION_NAME) ?: defaults.appVersion,
+                androidVersion = field(ReportField.ANDROID_VERSION) ?: defaults.androidVersion,
+                deviceModel = field(ReportField.PHONE_MODEL) ?: defaults.deviceModel,
+                stackTrace = collected(ReportField.STACK_TRACE),
+                happenedAt = crashDate(collected(ReportField.USER_CRASH_DATE)) ?: now,
+            )
+        }
 
         /** REQ-OPS-003: redacted, then cut to [MAX_TRACE_BYTES] of UTF-8 (REQ-DEV-057). */
         fun redactTrace(stackTrace: String): String {
@@ -93,6 +129,55 @@ class CrashUploader(private val apiFor: (profileId: String, baseUrl: String) -> 
             while (trace.toByteArray().size > MAX_TRACE_BYTES) trace = trace.dropLast(trace.length / 10 + 1)
             return trace
         }
+
+        /**
+         * A value the Platform takes in a single-line field (REQ-DAPI-016, REQ-DEV-057): trimmed, a letter
+         * or digit in it, no refused character, cut to [MAX_FIELD] code points. Null otherwise, and for
+         * ACRA's `N/A`. A refused value would make the Platform answer 422 for the whole report, which
+         * ACRA would then keep sending.
+         */
+        fun singleLine(value: String?): String? {
+            val v = value?.trim { it.isWhitespace() || it.code in ALLOWED_FORMAT } ?: return null
+            if (v == ACRA_NOT_AVAILABLE || v.none { it.isLetterOrDigit() }) return null
+            var i = 0
+            while (i < v.length) {
+                val cp = Character.codePointAt(v, i)
+                if (!allowed(cp)) return null
+                i += Character.charCount(cp)
+            }
+            val cut = v.codePointCount(0, v.length).coerceAtMost(MAX_FIELD)
+            return v.substring(0, v.offsetByCodePoints(0, cut)).trimEnd().takeIf { c -> c.any { it.isLetterOrDigit() } }
+        }
+
+        /** ACRA's time (`yyyy-MM-dd'T'HH:mm:ss.SSSZZZZZ`): `+03:30` on Android, `+0330` on a JVM. */
+        fun crashDate(value: String?): Instant? = value?.trim()?.takeIf { it.isNotEmpty() }?.let {
+            runCatching { OffsetDateTime.parse(it.replace(NO_COLON_OFFSET, "$1:$2")).toInstant() }.getOrNull()
+        }
+
+        private const val ACRA_NOT_AVAILABLE = "N/A"
+
+        /** ZWNJ, ZWJ, LRM, RLM, ALM: the format characters REQ-DAPI-016 allows. */
+        private val ALLOWED_FORMAT = setOf(0x200C, 0x200D, 0x200E, 0x200F, 0x061C)
+        private val NO_COLON_OFFSET = Regex("([+-]\\d\\d)(\\d\\d)$")
+
+        /** REQ-DAPI-016's characters rule for a single-line field. */
+        private fun allowed(cp: Int): Boolean = when {
+            cp < 0x20 || cp in 0x7F..0x9F -> false
+            cp in 0xD800..0xDFFF -> false
+            Character.getType(cp) == Character.FORMAT.toInt() -> cp in ALLOWED_FORMAT
+            else -> true
+        }
+    }
+}
+
+/** This device's own values, for fields ACRA didn't collect (T4.33). */
+data class CrashDefaults(val appVersion: String, val androidVersion: String, val deviceModel: String?) {
+    companion object {
+        fun ofThisDevice() = CrashDefaults(
+            appVersion = BuildConfig.VERSION_NAME,
+            androidVersion = Build.VERSION.RELEASE?.takeIf { it.isNotBlank() } ?: "API ${Build.VERSION.SDK_INT}",
+            deviceModel = Build.MODEL,
+        )
     }
 }
 
@@ -104,13 +189,7 @@ class CrashUploader(private val apiFor: (profileId: String, baseUrl: String) -> 
 class CrashSender(private val context: Context) : ReportSender {
     override fun send(context: Context, errorContent: CrashReportData) {
         val prefs = CrashReportPrefs.of(this.context)
-        val crash = CrashUploader.crash(
-            appVersion = errorContent.getString(ReportField.APP_VERSION_NAME) ?: BuildConfig.VERSION_NAME,
-            androidVersion = errorContent.getString(ReportField.ANDROID_VERSION) ?: Build.VERSION.RELEASE,
-            deviceModel = errorContent.getString(ReportField.PHONE_MODEL),
-            stackTrace = errorContent.getString(ReportField.STACK_TRACE).orEmpty(),
-            happenedAt = errorContent.getString(ReportField.USER_CRASH_DATE)?.let { runCatching { OffsetDateTime.parse(it).toInstant() }.getOrNull() } ?: Instant.now(),
-        )
+        val crash = CrashUploader.crashOf({ errorContent.getString(it) }, CrashDefaults.ofThisDevice(), Instant.now())
         val credentials = KeystoreCredentialStore.of(this.context)
         val sent = CrashUploader { id, url -> HttpDeviceApi(url, credentials.get(id), AppContainer.USER_AGENT) }.upload(prefs.optedIn(), crash)
         if (sent == null) throw ReportSenderException("no target accepted the crash report")
@@ -128,7 +207,7 @@ class CrashSenderFactory : ReportSenderFactory {
  */
 class CrashRedaction : ReportingAdministrator {
     override fun shouldSendReport(context: Context, config: CoreConfiguration, crashReportData: CrashReportData): Boolean {
-        crashReportData.getString(ReportField.STACK_TRACE)?.let { crashReportData.put(ReportField.STACK_TRACE, CrashUploader.redactTrace(it)) }
+        crashReportData.put(ReportField.STACK_TRACE, CrashUploader.redactTrace(crashReportData.getString(ReportField.STACK_TRACE)))
         return true
     }
 }
