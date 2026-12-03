@@ -28,12 +28,16 @@ class MainThreadCrashGuardDeviceTest {
         val caught = AtomicReference<Pair<Thread, Throwable>>()
         val handled = CountDownLatch(1)
         val ended = AtomicInteger()
+        val endedOnce = CountDownLatch(1)
         val installed = CountDownLatch(1)
         main.post {
             MainThreadCrashGuard.install({ t, e ->
                 caught.set(t to e)
                 handled.countDown()
-            }, end = { ended.incrementAndGet() })
+            }, end = {
+                ended.incrementAndGet()
+                endedOnce.countDown()
+            })
             installed.countDown()
         }
         assertTrue(installed.await(10, TimeUnit.SECONDS))
@@ -44,6 +48,8 @@ class MainThreadCrashGuardDeviceTest {
         val (thread, error) = caught.get()
         assertSame(Looper.getMainLooper().thread, thread)
         assertEquals(marker, error.message)
+        // end runs on the main thread after the handler returns, so wait for it (it raced the check before).
+        assertTrue("end never ran", endedOnce.await(10, TimeUnit.SECONDS))
         assertEquals(1, ended.get())
 
         // The main thread goes on running messages.
