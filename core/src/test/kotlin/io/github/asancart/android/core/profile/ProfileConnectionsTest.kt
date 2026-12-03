@@ -11,7 +11,14 @@ import io.github.asancart.android.core.deviceapi.PairResponse
 import io.github.asancart.android.core.deviceapi.ShopRef
 import io.github.asancart.android.core.deviceapi.StubDeviceApi
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.test.runTest
+import java.util.Collections
+import java.util.concurrent.Executors
 import java.time.Instant
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -34,6 +41,10 @@ class ProfileConnectionsTest {
         var unpairAnswer: ApiResult<Unit> = ApiResult.Ok(Unit)
         var lastPair: PairRequest? = null
 
+        /** When set, a cards call says it started, then waits for the gate before it answers. */
+        var cardsStarted: CompletableDeferred<Unit>? = null
+        var cardsGate: CompletableDeferred<Unit>? = null
+
         fun api(credential: String?): DeviceApi = object : DeviceApi by StubDeviceApi() {
             private fun fail() {
                 // As a header the platform won't send would throw, quoting it (qa-40 (b)).
@@ -50,6 +61,8 @@ class ProfileConnectionsTest {
             override suspend fun cards(): ApiResult<CardsResponse> {
                 calls += "cards cred=$credential"
                 fail()
+                cardsStarted?.complete(Unit)
+                cardsGate?.await()
                 return cardsAnswer
             }
 
@@ -80,7 +93,7 @@ class ProfileConnectionsTest {
     private val repo = InMemoryProfileRepository(platform, newId = { "p${++ids}" })
     private val credentials = InMemoryCredentialStore()
     private val removed = mutableListOf<String>()
-    private val events = mutableListOf<String>()
+    private val events: MutableList<String> = Collections.synchronizedList(mutableListOf())
     private val connections = ProfileConnections(
         profiles = repo,
         credentials = credentials,
@@ -363,6 +376,228 @@ class ProfileConnectionsTest {
         for (e in events) {
             assertFalse(e.contains("dvc_"), e)
             assertFalse(e.contains("K7QM", ignoreCase = true), e)
+        }
+    }
+
+    // ---- T4.28, T4.34 ------------------------------------------------------------------------------
+
+    /** A credential store that is fine, out of service (answers so), or throws as the Keystore binder did (qa-43). */
+    private class FlakyStore : CredentialStore {
+        enum class Mode { OK, UNAVAILABLE, THROWS }
+
+        val mem = InMemoryCredentialStore()
+        var mode = Mode.OK
+        var putFails = false
+        val threads: MutableList<String> = Collections.synchronizedList(mutableListOf())
+
+        private fun boom(): Nothing = throw NullPointerException("Attempt to invoke interface method on a null object reference")
+
+        private fun seen() {
+            threads += Thread.currentThread().name
+        }
+
+        override fun read(profileId: String): CredentialRead = when (mode) {
+            Mode.OK -> mem.read(profileId).also { seen() }
+            Mode.UNAVAILABLE -> CredentialRead.Unavailable
+            Mode.THROWS -> boom()
+        }
+
+        override fun put(profileId: String, credential: String): Boolean = when {
+            mode == Mode.THROWS -> boom()
+            mode == Mode.UNAVAILABLE || putFails -> false
+            else -> mem.put(profileId, credential).also { seen() }
+        }
+
+        override fun writable(): Boolean = when (mode) {
+            Mode.OK -> true
+            Mode.UNAVAILABLE -> false
+            Mode.THROWS -> boom()
+        }
+
+        override fun delete(profileId: String) {
+            if (mode == Mode.THROWS) boom()
+            mem.delete(profileId)
+        }
+
+        override fun retainOnly(profileIds: Set<String>) {
+            if (mode == Mode.THROWS) boom()
+            mem.retainOnly(profileIds)
+        }
+    }
+
+    private fun connectionsWith(store: CredentialStore, io: CoroutineDispatcher = Dispatchers.IO) = ProfileConnections(
+        profiles = repo,
+        credentials = store,
+        apiFor = { t, cred -> target(t.baseUrl).api(cred) },
+        appVersion = "0.1.0",
+        defaultProfileName = { "پروفایل اصلی" },
+        onRemoved = { removed += it },
+        events = { name, fields -> events += name + fields.joinToString(prefix = " ") { "${it.first}=${it.second}" } },
+        clock = { now },
+        io = io,
+    )
+
+    /** T4.34 (qa-43): with the store out of service no call throws, nothing is lost or revoked, and removal still works. */
+    private suspend fun storeOutage(mode: FlakyStore.Mode) {
+        val store = FlakyStore()
+        val c = connectionsWith(store)
+        val a = repo.ensureDefaultProfile("a")
+        assertIs<ApiResult.Ok<Profile>>(c.pair(a.id, "AAAA-AAAA", "n"))
+        val b = repo.add("b", custom)
+        store.mode = mode
+        val platformCalls = target(platform.baseUrl).calls.size
+
+        assertEquals(ApiResult.Unreachable(ProfileConnections.STORE_UNAVAILABLE), c.refreshCards(a.id))
+        c.refreshAllCards()
+        c.dropOrphanCredentials()
+        assertFalse(c.credentialLost(a.id))
+        assertFalse(repo.profiles.value.first { it.id == a.id }.revoked)
+        val kept = assertIs<Removal.UnpairFailed>(c.remove(a.id, evenIfUnpairFails = false))
+        assertEquals(ApiResult.Unreachable(ProfileConnections.STORE_UNAVAILABLE), kept.failure)
+
+        // No Pair while the store can't save, so no Device is left paired on the target for nothing.
+        val e = assertIs<ApiResult.Error>(c.pair(b.id, "BBBB-BBBB", "n"))
+        assertEquals(ErrorCode.CREDENTIAL_STORE_UNAVAILABLE, e.code)
+        assertEquals(ApiResult.Error.NO_REQUEST, e.httpStatus)
+        assertTrue(target(custom.baseUrl).calls.isEmpty())
+        assertEquals(platformCalls, target(platform.baseUrl).calls.size)
+
+        // "Remove anyway" always removes.
+        assertEquals(Removal.Removed(deviceStillListed = true), c.remove(a.id, evenIfUnpairFails = true))
+        assertEquals(listOf(b.id), repo.profiles.value.map { it.id })
+
+        // The Keystore back: a credential a removal couldn't delete goes with the next orphan sweep.
+        store.mode = FlakyStore.Mode.OK
+        c.dropOrphanCredentials()
+        assertNull(store.mem.get(a.id))
+        assertIs<ApiResult.Ok<Profile>>(c.pair(b.id, "BBBB-BBBB", "n"))
+    }
+
+    @Test
+    fun `a credential store out of service makes no call throw and loses nothing (T4_34)`() = runTest { storeOutage(FlakyStore.Mode.UNAVAILABLE) }
+
+    @Test
+    fun `a credential store that throws makes no call throw and loses nothing (T4_34)`() = runTest { storeOutage(FlakyStore.Mode.THROWS) }
+
+    @Test
+    fun `after a Keystore outage a paired Profile works as before (T4_34)`() = runTest {
+        val store = FlakyStore()
+        val c = connectionsWith(store)
+        val a = repo.ensureDefaultProfile("a")
+        c.pair(a.id, "AAAA-AAAA", "n")
+        store.mode = FlakyStore.Mode.THROWS
+        c.refreshAllCards()
+        store.mode = FlakyStore.Mode.OK
+        assertIs<ApiResult.Ok<Profile>>(c.refreshCards(a.id))
+        assertFalse(c.credentialLost(a.id))
+        assertEquals(Removal.Removed(false), c.remove(a.id, evenIfUnpairFails = false))
+    }
+
+    @Test
+    fun `a Pair whose credential can't be stored is undone with Unpair, or says the Device may stay listed (T4_34)`() = runTest {
+        val store = FlakyStore().apply { putFails = true }
+        val c = connectionsWith(store)
+        val a = repo.ensureDefaultProfile("a")
+
+        val undone = assertIs<ApiResult.Error>(c.pair(a.id, "AAAA-AAAA", "n"))
+        assertEquals(201, undone.httpStatus)
+        assertEquals(ErrorCode.CREDENTIAL_STORE_UNAVAILABLE, undone.code)
+        assertEquals(listOf("pair cred=null", "unpair cred=${cred(platform.baseUrl)}"), target(platform.baseUrl).calls)
+        assertNull(repo.profiles.value.single().connection)
+
+        target(platform.baseUrl).unpairAnswer = ApiResult.Unreachable("ConnectException")
+        val listed = assertIs<ApiResult.Error>(c.pair(a.id, "AAAA-AAAA", "n"))
+        assertEquals(ErrorCode.CREDENTIAL_NOT_STORED, listed.code)
+        assertNull(repo.profiles.value.single().connection)
+        assertTrue(events.any { it.startsWith("pair_failed") && it.endsWith("device_still_listed=true") }, events.toString())
+        for (e in events) assertFalse(e.contains("dvc_"), e)
+    }
+
+    @Test
+    fun `a Profile already removed is AlreadyRemoved, and no other call throws for it (T4_34)`() = runTest {
+        val a = repo.ensureDefaultProfile("a")
+        repo.add("b", custom)
+        connections.pair(a.id, "AAAA-AAAA", "n")
+        assertEquals(Removal.Removed(false), connections.remove(a.id, evenIfUnpairFails = false))
+
+        assertEquals(Removal.AlreadyRemoved, connections.remove(a.id, evenIfUnpairFails = false))
+        assertEquals(Removal.AlreadyRemoved, connections.remove(a.id, evenIfUnpairFails = true))
+        assertEquals(ErrorCode.PROFILE_NOT_FOUND, assertIs<ApiResult.Error>(connections.refreshCards(a.id)).code)
+        assertEquals(ErrorCode.PROFILE_NOT_FOUND, assertIs<ApiResult.Error>(connections.pair(a.id, "CCCC-CCCC", "n")).code)
+        assertFalse(connections.credentialLost(a.id))
+        assertFalse(connections.markRevoked(a.id))
+        assertEquals(1, target(platform.baseUrl).calls.count { it.startsWith("unpair") })
+    }
+
+    @Test
+    fun `two removals of one Profile at once remove it once (a double tap, T4_34)`() = runTest {
+        val a = repo.ensureDefaultProfile("a")
+        repo.add("b", custom)
+        connections.pair(a.id, "AAAA-AAAA", "n")
+        val first = async { connections.remove(a.id, evenIfUnpairFails = false) }
+        val second = async { connections.remove(a.id, evenIfUnpairFails = false) }
+        assertEquals(setOf(Removal.Removed(false), Removal.AlreadyRemoved), setOf(first.await(), second.await()))
+        assertEquals(1, target(platform.baseUrl).calls.count { it.startsWith("unpair") })
+        assertEquals(listOf(a.id), removed)
+    }
+
+    @Test
+    fun `a revoked Profile whose credential is gone is revoked, not credential lost (qa-43 Q8)`() = runTest {
+        val a = repo.ensureDefaultProfile("a")
+        connections.pair(a.id, "AAAA-AAAA", "n")
+        connections.markRevoked(a.id)
+        credentials.delete(a.id)
+        assertFalse(connections.credentialLost(a.id))
+    }
+
+    /** T4.28: a refresh with credential A is in flight; the Profile is paired again (B); then A's answer arrives. */
+    private suspend fun kotlinx.coroutines.CoroutineScope.staleAnswer(answer: ApiResult<CardsResponse>): Profile {
+        val p = repo.ensureDefaultProfile("main")
+        connections.pair(p.id, "AAAA-AAAA", "n")
+        val t = target(platform.baseUrl)
+        t.cardsStarted = CompletableDeferred()
+        t.cardsGate = CompletableDeferred()
+        val refresh = async { connections.refreshCards(p.id) }
+        t.cardsStarted!!.await()
+        t.pairAnswer = ApiResult.Ok(PairResponse("dev-2", "dvc_second", ShopRef("s2", "فروشگاه دوم"), listOf(card1), listOf(melli)))
+        assertIs<ApiResult.Ok<Profile>>(connections.pair(p.id, "BBBB-BBBB", "n"))
+        t.cardsAnswer = answer
+        t.cardsGate!!.complete(Unit)
+        val r = assertIs<ApiResult.Ok<Profile>>(refresh.await()).value
+        assertTrue(events.any { it.startsWith("cards_refresh_stale") }, events.toString())
+        return r
+    }
+
+    @Test
+    fun `a late 401 for the old credential doesn't revoke a Profile paired again (T4_28)`() = runTest {
+        val r = staleAnswer(ApiResult.Error(401, ErrorCode.UNAUTHORIZED, ""))
+        assertFalse(r.revoked)
+        assertFalse(repo.profiles.value.single().revoked)
+        assertEquals("dvc_second", credentials.get(r.id))
+        assertTrue(events.none { it.startsWith("profile_revoked") }, events.toString())
+    }
+
+    @Test
+    fun `a late answer for the old pairing doesn't replace the new pairing's Cards (T4_28)`() = runTest {
+        val r = staleAnswer(ApiResult.Ok(CardsResponse(listOf(card2), listOf(mellat))))
+        assertEquals("dev-2", r.connection!!.deviceId)
+        assertEquals(listOf(card1), repo.profiles.value.single().connection!!.cards)
+    }
+
+    @Test
+    fun `store work runs on the io dispatcher, not the caller's (T4_28)`() = runTest {
+        val store = FlakyStore()
+        val io = Executors.newSingleThreadExecutor { Thread(it, "pc-io-test") }.asCoroutineDispatcher()
+        try {
+            val c = connectionsWith(store, io)
+            val a = repo.ensureDefaultProfile("a")
+            c.pair(a.id, "AAAA-AAAA", "n")
+            c.refreshCards(a.id)
+            c.remove(a.id, evenIfUnpairFails = false)
+            assertTrue(store.threads.isNotEmpty())
+            assertTrue(store.threads.all { it == "pc-io-test" }, store.threads.toString())
+        } finally {
+            io.close()
         }
     }
 }

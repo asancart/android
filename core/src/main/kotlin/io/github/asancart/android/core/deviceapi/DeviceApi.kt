@@ -48,6 +48,8 @@ sealed interface ApiResult<out T> {
      * [message] is the target's own text for [code] (Persian on the Platform, device-api.md Error
      * messages), empty when the answer had no REQ-DEV-031 body. [retryAfterSec] is `Retry-After` of a
      * `429` (REQ-DEV-034, REQ-DEV-035); [requestId] is the body's `request_id`, for support.
+     * [httpStatus] is [NO_REQUEST] for an error of the phone's own, found before any request (the
+     * client codes in [ErrorCode]).
      */
     data class Error(
         val httpStatus: Int,
@@ -62,6 +64,11 @@ sealed interface ApiResult<out T> {
          * [NoCredential].
          */
         val unauthorized: Boolean get() = httpStatus == 401
+
+        companion object {
+            /** [httpStatus] of an error found on the phone before any request was sent. */
+            const val NO_REQUEST = 0
+        }
     }
 
     /** Network error or no response: the queue keeps the item and retries (REQ-DEV-011). */
@@ -89,6 +96,22 @@ object ErrorCode {
 
     /** Not a contract code: a success status whose body doesn't have the documented shape. */
     const val INVALID_RESPONSE = "INVALID_RESPONSE"
+
+    /**
+     * Not a contract code (T4.34): the phone's credential store (the Android Keystore) can't be used
+     * right now, so nothing was paired or sent, or a Pair was undone with Unpair. Try again later.
+     */
+    const val CREDENTIAL_STORE_UNAVAILABLE = "CREDENTIAL_STORE_UNAVAILABLE"
+
+    /**
+     * Not a contract code (T4.34): the target paired the Device, but the phone could neither store its
+     * credential nor undo the Pair, so the Device may stay listed in the dashboard until the Shop
+     * removes it there. Pair again later.
+     */
+    const val CREDENTIAL_NOT_STORED = "CREDENTIAL_NOT_STORED"
+
+    /** Not a contract code (T4.34): the Profile was removed meanwhile; nothing was sent. */
+    const val PROFILE_NOT_FOUND = "PROFILE_NOT_FOUND"
 }
 
 /** [pairingCode] is a single-use secret (F-04): never logged, so [toString] hides it. */
