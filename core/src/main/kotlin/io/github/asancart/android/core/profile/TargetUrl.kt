@@ -23,7 +23,7 @@ object TargetUrl {
         /** Nothing typed. */
         BLANK,
 
-        /** Not an `http(s)://host[:port][/path]` address. */
+        /** Not an `http(s)://host[:port][/path]` address, the port from 1 to 65535 (T4.28). */
         INVALID,
 
         /** `http://` in a build that only takes HTTPS. */
@@ -44,6 +44,8 @@ object TargetUrl {
         if (host.isNullOrEmpty() || uri.rawUserInfo != null || uri.rawQuery != null || uri.rawFragment != null) {
             return Invalid(Reason.INVALID)
         }
+        // java.net.URI takes any port that fits an Int; a socket takes 1..65535 (-1: none typed).
+        if (uri.port != -1 && uri.port !in 1..65535) return Invalid(Reason.INVALID)
         if (scheme == "http" && !allowHttp) return Invalid(Reason.HTTPS_REQUIRED)
         val port = if (uri.port == -1) "" else ":${uri.port}"
         val path = uri.rawPath.orEmpty().trimEnd('/').removeSuffix("/v1/device").trimEnd('/')
