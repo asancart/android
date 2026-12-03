@@ -37,7 +37,10 @@ interface DeviceApi {
     suspend fun crashReport(report: CrashReport): ApiResult<Unit>
 }
 
-/** Every call either returns a value, a contract error (REQ-DEV-031), or never reached the target. */
+/**
+ * Every call either returns a value, a contract error (REQ-DEV-031), never reached the target, or was
+ * never sent because the phone has no usable Device credential for it.
+ */
 sealed interface ApiResult<out T> {
     data class Ok<T>(val value: T) : ApiResult<T>
 
@@ -53,12 +56,24 @@ sealed interface ApiResult<out T> {
         val retryAfterSec: Long? = null,
         val requestId: String? = null,
     ) : ApiResult<Nothing> {
-        /** REQ-DEV-030, REQ-APP-030: a `401` on an authenticated call means the credential is revoked. */
+        /**
+         * REQ-DEV-030, REQ-APP-030: a `401` the target sent to an authenticated call means the credential
+         * is revoked. Only a target's answer is an [Error] with a status; a credential the phone lost is
+         * [NoCredential].
+         */
         val unauthorized: Boolean get() = httpStatus == 401
     }
 
     /** Network error or no response: the queue keeps the item and retries (REQ-DEV-011). */
     data class Unreachable(val reason: String) : ApiResult<Nothing>
+
+    /**
+     * An authenticated call that was not sent: the phone holds no usable Device credential for it (none
+     * stored, its Keystore key lost, or a value that is no [DeviceCredential]). Not a `401`: the target
+     * refused nothing, so the Profile is not revoked (REQ-APP-030). It has to be paired again, and its
+     * Device may still be listed in the dashboard (T4.3 QA, qa-40 (d)).
+     */
+    data object NoCredential : ApiResult<Nothing>
 }
 
 /** Request-level error codes (device-api.md "Error codes"). */

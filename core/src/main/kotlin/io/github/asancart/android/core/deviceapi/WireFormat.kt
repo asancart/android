@@ -81,7 +81,8 @@ object WireFormat {
         val o = obj(Json.parseToJsonElement(body))
         return PairResponse(
             deviceId = o.string("device_id"),
-            deviceCredential = o.string("device_credential"),
+            // REQ-DEV-030: it goes in the Authorization header, so anything else is no credential (qa-40 (b)).
+            deviceCredential = o.string("device_credential").also { require(DeviceCredential.isValid(it)) { "device_credential is not a Bearer token" } },
             shop = obj(o["shop"]).let { ShopRef(it.string("id"), it.string("name")) },
             cards = cards(o),
             banks = banks(o),

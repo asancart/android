@@ -153,6 +153,8 @@ class CaptureService(
             }
             is ApiResult.Error -> log.warn("templates_refresh_failed", "http" to r.httpStatus, "code" to r.code)
             is ApiResult.Unreachable -> log.warn("templates_refresh_failed", "reason" to "unreachable")
+            // Parser Templates take no credential (REQ-DEV-004); only a DeviceApi that asks for one gets here.
+            ApiResult.NoCredential -> log.warn("templates_refresh_failed", "reason" to "no_credential")
         }
     }
 

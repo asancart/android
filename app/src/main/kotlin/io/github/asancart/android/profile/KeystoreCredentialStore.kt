@@ -18,9 +18,9 @@ import javax.crypto.spec.GCMParameterSpec
  * Device credentials (REQ-DEV-030) encrypted with AES-GCM under a key that never leaves the Android
  * Keystore (no Google services, REQ-APP-041), stored per Profile id in app-private preferences,
  * which backups never copy (`data_extraction_rules.xml`). A credential that can't be decrypted (the
- * key is gone) reads as none: the Profile then gets `401`-like treatment and is paired again
- * (REQ-APP-030). Written with `commit()`, so a pairing is on disk before the app says it worked; ACRA's
- * crash sender reads it from its own process (REQ-OPS-013).
+ * key is gone) reads as none: `ProfileConnections` then treats the Profile as credential lost, not as
+ * revoked, and it is paired again (T4.3 QA, qa-40 (d)). Written with `commit()`, so a pairing is on
+ * disk before the app says it worked; ACRA's crash sender reads it from its own process (REQ-OPS-013).
  */
 // commit(), not apply(): see above.
 @SuppressLint("ApplySharedPref")

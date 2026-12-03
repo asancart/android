@@ -30,8 +30,11 @@ object LogRedactor {
     /** A JWT (or JWE) anywhere, e.g. after `token refresh`: base64url `{"` header, then dotted parts. */
     private val JWT = Regex("(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]+(?:\\.[A-Za-z0-9_-]*){1,4}")
 
-    /** `Bearer …`, `Token …`, `credential …`: the word, then the secret. */
-    private val BEARER = Regex("(?i)\\b(Bearer|Basic|Token|credential)\\s+[A-Za-z0-9._~+/=-]+")
+    /**
+     * `Bearer …`, `Token …`, `credential …`: the word, then the secret, up to the next space or line
+     * break, so a credential with characters a token can't have is masked whole too (qa-40 (b)).
+     */
+    private val BEARER = Regex("(?i)\\b(Bearer|Basic|Token|credential)\\s+\\S+")
 
     /** A JSON `"code"`, e.g. the pairing code in the dashboard QR payload (dashboard-api.md Devices). */
     private val JSON_CODE = Regex("(?i)(\"code\"\\s*:\\s*\")([^\"]*)(\")")

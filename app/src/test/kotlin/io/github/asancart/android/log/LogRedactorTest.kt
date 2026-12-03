@@ -28,6 +28,22 @@ class LogRedactorTest {
     }
 
     @Test
+    fun aCredentialAfterBearerIsMaskedWholeWhateverItsCharacters() {
+        // qa-40 (b): a custom target's credential with characters a token can't have.
+        for (line in listOf(
+            "Unexpected char 0x7c at 9 in header value: Bearer dvc_x|tailpart",
+            "Authorization: Bearer dvc_abc:tailpart, next",
+            "credential dvc_q;tailpart was stored",
+            "Token abc\"tailpart",
+        )) {
+            val r = LogRedactor.redact(line)
+            leaks("tailpart", r)
+            leaks("dvc_", r)
+        }
+        assertTrue(LogRedactor.redact("Bearer dvc_abc:tailpart next").endsWith(" next"))
+    }
+
+    @Test
     fun pairingCodesAndCredentialsInPlainTextAreRemoved() {
         // QA's cases: secrets that are not written as key=value.
         val pairing = LogRedactor.redact("pairing code K7QM-2XPA expired")

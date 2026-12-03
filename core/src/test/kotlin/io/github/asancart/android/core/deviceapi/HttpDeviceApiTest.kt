@@ -4,6 +4,7 @@ import io.github.asancart.android.core.queue.TransferReport
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -113,8 +114,68 @@ class HttpDeviceApiTest {
     }
 
     @Test
-    fun `no credential means no request for an authenticated call`() = runTest {
-        assertTrue(assertIs<ApiResult.Error>(api(credential = null).cards()).unauthorized)
+    fun `a 401 is UNAUTHORIZED whatever its body says (REQ-DEV-030)`() = runTest {
+        server.answer(401, """{"error":{"code":"VALIDATION_FAILED","message":"m","request_id":"r-4"}}""")
+        val e = assertIs<ApiResult.Error>(api().cards())
+        assertEquals(ErrorCode.UNAUTHORIZED, e.code)
+        assertEquals("r-4", e.requestId)
+        server.answer(401, "<html>401</html>")
+        assertEquals(ErrorCode.UNAUTHORIZED, assertIs<ApiResult.Error>(api().unpair()).code)
+    }
+
+    @Test
+    fun `Retry-After is whole seconds, 0 or more, else none (REQ-DEV-035)`() = runTest {
+        val body = """{"error":{"code":"RATE_LIMITED","message":"m","request_id":"r-5"}}"""
+        for ((header, expected) in listOf("-1" to null, "abc" to null, "1.5" to null, "" to null, "0" to 0L, " 7 " to 7L)) {
+            server.answer(429, body, "Retry-After" to header)
+            assertEquals(expected, assertIs<ApiResult.Error>(api().cards()).retryAfterSec, "Retry-After '$header'")
+        }
+    }
+
+    @Test
+    fun `an authenticated call without a usable credential sends nothing and is NoCredential, not a 401`() = runTest {
+        val unusable = listOf(null, "", "dvc_x\r\nX-Evil: 1", "dvc_x\ny", "dvc_x\ty", "dvc_x y", "dvc_کلید", "dvc_x:y", "a".repeat(DeviceCredential.MAX_LENGTH + 1))
+        val one = listOf(TransferReport("a", listOf("ck_1"), 1, now))
+        for (credential in unusable) {
+            val a = api(credential = credential)
+            assertEquals(ApiResult.NoCredential, a.cards(), "cards, credential ${credential?.length}")
+            assertEquals(ApiResult.NoCredential, a.unpair())
+            assertEquals(ApiResult.NoCredential, a.heartbeat(HeartbeatRequest(0, "0.1.0", 0, null)))
+            assertEquals(ApiResult.NoCredential, a.submitReports(one))
+            assertEquals(ApiResult.NoCredential, a.crashReport(CrashReport("0.1.0", "14", null, "t", now)))
+        }
+        assertTrue(server.requests.isEmpty())
+    }
+
+    @Test
+    fun `a Pair answer whose credential can't be a Bearer token is INVALID_RESPONSE (REQ-DEV-030)`() = runTest {
+        val bad = listOf("dvc_x\r\nX-Evil: 1", "dvc_x\ny", "dvc_x\ty", "dvc_x y", "dvc_کلید", "dvc_x:y", "", "=abc", "a".repeat(DeviceCredential.MAX_LENGTH + 1))
+        for (credential in bad) {
+            server.answer(201, pairBody.replace("\"dvc_secret\"", JsonPrimitive(credential).toString()))
+            val e = assertIs<ApiResult.Error>(api(credential = null).pair(PairRequest("AAAA-BBBB", "n", "1")), "credential of ${credential.length}")
+            assertEquals(ErrorCode.INVALID_RESPONSE, e.code)
+            assertEquals(201, e.httpStatus)
+        }
+    }
+
+    @Test
+    fun `a Pair answer with a Bearer token of another shape is taken (DEC-010)`() = runTest {
+        val platform = "dvc_" + "Ab9_-".repeat(8) + "xyz"
+        for (credential in listOf(platform, "stub-credential", "abc.DEF~ghi+jk/l==", "a".repeat(DeviceCredential.MAX_LENGTH))) {
+            server.answer(201, pairBody.replace("\"dvc_secret\"", JsonPrimitive(credential).toString()))
+            assertEquals(credential, assertIs<ApiResult.Ok<PairResponse>>(api(credential = null).pair(PairRequest("AAAA-BBBB", "n", "1"))).value.deviceCredential)
+        }
+        assertEquals(47, platform.length)
+    }
+
+    @Test
+    fun `a request the platform refuses to build is a result, never an exception (qa-40 (b))`() = runTest {
+        val refusing = HttpDeviceApi(server.baseUrl, "dvc_ok", "ua", transport = { throw IllegalArgumentException("Illegal character(s) in message header value: Bearer dvc_ok") })
+        assertEquals(ApiResult.Unreachable("IllegalArgumentException"), refusing.cards())
+        assertEquals(ApiResult.Unreachable("IllegalArgumentException"), refusing.unpair())
+        assertEquals(ApiResult.Unreachable("IllegalArgumentException"), refusing.pair(PairRequest("AAAA-BBBB", "n", "1")))
+        // An address the URI parser refuses (a checked URISyntaxException on the JVM).
+        assertIs<ApiResult.Unreachable>(api(base = "http://bad host").cards())
         assertTrue(server.requests.isEmpty())
     }
 
