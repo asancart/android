@@ -15,10 +15,14 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.test.runTest
 import java.util.Collections
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.time.Instant
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -599,5 +603,85 @@ class ProfileConnectionsTest {
         } finally {
             io.close()
         }
+    }
+
+    // ---- T4.37: qa-51's surviving mutants A9, A13b ----------------------------------------------------
+
+    @Test
+    fun `a 401 to the Unpair that undoes a Pair counts as undone (T4_34, A9)`() = runTest {
+        val c = connectionsWith(FlakyStore().apply { putFails = true })
+        val a = repo.ensureDefaultProfile("a")
+        target(platform.baseUrl).unpairAnswer = ApiResult.Error(401, ErrorCode.UNAUTHORIZED, "")
+
+        val undone = assertIs<ApiResult.Error>(c.pair(a.id, "AAAA-AAAA", "n"))
+        assertEquals(201, undone.httpStatus)
+        assertEquals(ErrorCode.CREDENTIAL_STORE_UNAVAILABLE, undone.code)
+        assertEquals(listOf("pair cred=null", "unpair cred=${cred(platform.baseUrl)}"), target(platform.baseUrl).calls)
+        assertTrue(events.any { it.startsWith("pair_failed") && it.endsWith("device_still_listed=false") }, events.toString())
+        assertNull(repo.profiles.value.single().connection)
+    }
+
+    /**
+     * Reads as [mem] does. Once [armed], the next read takes its value, says so ([reading]), then waits
+     * up to [HOLD_MS] for [go] before it answers: a refresh preempted between reading the credential
+     * and applying its answer.
+     */
+    private class PausingStore : CredentialStore {
+        val mem = InMemoryCredentialStore()
+
+        @Volatile
+        var armed = false
+        val reading = CountDownLatch(1)
+        val go = CountDownLatch(1)
+
+        override fun read(profileId: String): CredentialRead {
+            val r = mem.read(profileId)
+            if (armed) {
+                armed = false
+                reading.countDown()
+                go.await(HOLD_MS, TimeUnit.MILLISECONDS)
+            }
+            return r
+        }
+
+        override fun put(profileId: String, credential: String) = mem.put(profileId, credential)
+
+        override fun delete(profileId: String) = mem.delete(profileId)
+
+        override fun retainOnly(profileIds: Set<String>) = mem.retainOnly(profileIds)
+
+        companion object {
+            const val HOLD_MS = 1_500L
+        }
+    }
+
+    @Test
+    fun `a Pair can't run between a refresh's check of its pairing and its 401, so the new pairing isn't revoked (T4_28, A13b)`() = runTest {
+        val store = PausingStore()
+        val c = connectionsWith(store)
+        val p = repo.ensureDefaultProfile("main")
+        c.pair(p.id, "AAAA-AAAA", "n")
+        val t = target(platform.baseUrl)
+        t.cardsStarted = CompletableDeferred()
+        t.cardsGate = CompletableDeferred()
+        t.cardsAnswer = ApiResult.Error(401, ErrorCode.UNAUTHORIZED, "")
+        val refresh = async { c.refreshCards(p.id) }
+        t.cardsStarted!!.await()
+        // The 401 is for the pairing the Profile has now; the refresh checks that, then is held.
+        store.armed = true
+        t.cardsGate!!.complete(Unit)
+        assertTrue(withContext(Dispatchers.IO) { store.reading.await(10, TimeUnit.SECONDS) })
+        // A Pair now must wait for the refresh to finish; were it let through, the 401 would land on it.
+        t.pairAnswer = ApiResult.Ok(PairResponse("dev-2", "dvc_second", ShopRef("s2", "فروشگاه دوم"), listOf(card1), listOf(melli)))
+        val pair = async { c.pair(p.id, "BBBB-BBBB", "n") }
+        launch { pair.await(); store.go.countDown() }
+
+        assertEquals(401, assertIs<ApiResult.Error>(refresh.await()).httpStatus)
+        val paired = assertIs<ApiResult.Ok<Profile>>(pair.await()).value
+        assertEquals("dev-2", paired.connection!!.deviceId)
+        val now = repo.profiles.value.single()
+        assertEquals("dev-2", now.connection!!.deviceId)
+        assertFalse(now.revoked, "the new pairing was marked revoked by the old pairing's 401")
+        assertEquals("dvc_second", store.mem.get(p.id))
     }
 }

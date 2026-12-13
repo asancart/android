@@ -1,16 +1,20 @@
 package io.github.asancart.android.profile
 
 import android.content.Context
+import android.util.Base64
 import io.github.asancart.android.core.profile.CredentialRead
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import java.security.GeneralSecurityException
+import java.security.KeyStore
+import java.security.KeyStoreException
 import java.security.ProviderException
 
 /**
@@ -110,5 +114,30 @@ class KeystoreCredentialStoreTest {
         cipher.broken = true
         assertEquals(CredentialRead.None, store.read("p1"))
         assertFalse(CredentialRead.Present("dvc_secret").toString().contains("dvc_secret"))
+    }
+
+    /** T4.37 (qa-51 A11): the real cipher, its Keystore lookup failing as with the daemon stopped. */
+    @Test
+    fun aKeystoreLookupThatFailsIsUnavailableNotLost() {
+        prefs.edit().putString("credential:p1", Base64.encodeToString(ByteArray(40) { 7 }, Base64.NO_WRAP)).commit()
+        for (failure in listOf<Exception>(
+            NullPointerException("Attempt to invoke interface method on a null object reference"),
+            KeyStoreException("Keystore daemon not reachable"),
+            ProviderException("Keystore operation failed"),
+        )) {
+            val cipher = AndroidKeystoreCipher(keyStore = { throw failure })
+            val thrown = assertThrows(KeystoreUnavailableException::class.java) { cipher.decrypt(ByteArray(40)) }
+            assertEquals(failure, thrown.cause)
+            assertEquals(CredentialRead.Unavailable, KeystoreCredentialStore(prefs, cipher).read("p1"))
+        }
+    }
+
+    /** ... while a Keystore that answers and has no key means the credential is lost for good. */
+    @Test
+    fun aKeystoreWithoutTheKeyReadsAsNone() {
+        prefs.edit().putString("credential:p1", Base64.encodeToString(ByteArray(40) { 7 }, Base64.NO_WRAP)).commit()
+        val cipher = AndroidKeystoreCipher(keyStore = { KeyStore.getInstance(KeyStore.getDefaultType()).apply { load(null) } })
+        assertThrows(GeneralSecurityException::class.java) { cipher.decrypt(ByteArray(40)) }
+        assertEquals(CredentialRead.None, KeystoreCredentialStore(prefs, cipher).read("p1"))
     }
 }
