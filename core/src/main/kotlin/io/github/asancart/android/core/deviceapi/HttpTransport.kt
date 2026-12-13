@@ -3,8 +3,17 @@ package io.github.asancart.android.core.deviceapi
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
+import java.io.InterruptedIOException
 import java.net.HttpURLConnection
+import java.net.SocketTimeoutException
 import java.net.URI
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import java.util.concurrent.FutureTask
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
+import kotlin.concurrent.thread
 
 /** One HTTP exchange. Blocking; [HttpDeviceApi] calls it off the main thread. */
 fun interface HttpTransport {
@@ -28,14 +37,42 @@ class HttpResponse(val status: Int, val headers: Map<String, String>, val body: 
  * [HttpTransport] over [HttpURLConnection], on the JVM and on Android, with no library and no Google
  * services (REQ-APP-041). Redirects are not followed, so a credential never goes to another address
  * than the target's (a `3xx` is answered as an error). Nothing is cached.
+ *
+ * Every call ends within [callTimeoutMs] (T4.28, my call: 60 s): the timeouts of [HttpURLConnection]
+ * bound connecting and each wait for a byte, not the whole exchange, so a target that sends one byte
+ * now and then could hold a call, and the Pair or removal waiting on it, for as long as it likes. The
+ * exchange runs on its own thread and the caller waits for it until the deadline; past it the call
+ * throws [CallTimeoutException], which [HttpDeviceApi] answers as unreachable, and the connection is
+ * closed aside. The caller never waits on the connection itself: on the JVM, closing it can wait
+ * behind a read in progress or behind the JDK's keep-alive cleaner draining the rest of the body. The
+ * exchange's own thread reads no more of the body after the deadline either.
  */
 class UrlConnectionTransport(
     private val connectTimeoutMs: Int = 15_000,
     private val readTimeoutMs: Int = 30_000,
     private val maxBodyBytes: Int = 8 * 1024 * 1024,
+    private val callTimeoutMs: Long = 60_000,
 ) : HttpTransport {
     override fun execute(request: HttpRequest): HttpResponse {
+        val deadlineAt = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(callTimeoutMs)
         val c = URI(request.url).toURL().openConnection() as HttpURLConnection
+        val exchange = FutureTask { exchange(c, request, deadlineAt) }
+        EXCHANGES.execute(exchange)
+        try {
+            return exchange.get(callTimeoutMs, TimeUnit.MILLISECONDS)
+        } catch (e: TimeoutException) {
+            closeAside(c)
+            throw CallTimeoutException(callTimeoutMs)
+        } catch (e: InterruptedException) {
+            closeAside(c)
+            Thread.currentThread().interrupt()
+            throw InterruptedIOException("call interrupted")
+        } catch (e: ExecutionException) {
+            throw e.cause ?: e
+        }
+    }
+
+    private fun exchange(c: HttpURLConnection, request: HttpRequest, deadlineAt: Long): HttpResponse {
         try {
             c.requestMethod = request.method
             c.instanceFollowRedirects = false
@@ -51,7 +88,7 @@ class UrlConnectionTransport(
             }
             val status = c.responseCode
             val stream = if (status >= 400) c.errorStream else runCatching { c.inputStream }.getOrNull()
-            val bytes = stream?.use { readCapped(it) } ?: ByteArray(0)
+            val bytes = stream?.use { readCapped(it, deadlineAt) } ?: ByteArray(0)
             val headers = c.headerFields.orEmpty()
                 .filterKeys { it != null }
                 .mapNotNull { (k, v) -> v.lastOrNull()?.let { k.lowercase() to it } }
@@ -62,10 +99,12 @@ class UrlConnectionTransport(
         }
     }
 
-    private fun readCapped(input: InputStream): ByteArray {
+    private fun readCapped(input: InputStream, deadlineAt: Long): ByteArray {
         val out = ByteArrayOutputStream()
         val buf = ByteArray(16 * 1024)
         while (true) {
+            // The caller has had its CallTimeoutException; reading on would only keep this thread busy.
+            if (System.nanoTime() - deadlineAt > 0) throw CallTimeoutException(callTimeoutMs)
             val n = input.read(buf)
             if (n < 0) break
             out.write(buf, 0, n)
@@ -73,4 +112,17 @@ class UrlConnectionTransport(
         }
         return out.toByteArray()
     }
+
+    private companion object {
+        /** Exchanges run here, on daemon threads, so a call the caller gave up on never keeps the app from ending. */
+        val EXCHANGES: ExecutorService = Executors.newCachedThreadPool { r -> Thread(r, "device-api-call").apply { isDaemon = true } }
+
+        /** Its own thread: closing can wait for a read in progress (see the class comment). */
+        fun closeAside(c: HttpURLConnection) {
+            thread(isDaemon = true, name = "device-api-close") { c.disconnect() }
+        }
+    }
 }
+
+/** A Device API exchange that ran past its overall deadline ([UrlConnectionTransport]). */
+class CallTimeoutException(deadlineMs: Long) : SocketTimeoutException("call over its $deadlineMs ms deadline")

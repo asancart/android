@@ -281,4 +281,11 @@ class HttpDeviceApiTest {
         val text = HttpRequest("GET", "http://x/v1/device/cards", mapOf("Authorization" to "Bearer dvc_secret"), null).toString()
         assertFalse(text.contains("dvc_secret"), text)
     }
+
+    @Test
+    fun `the caller's cancellation goes through, never answered as unreachable (qa-43 Q6)`() = runTest {
+        val api = HttpDeviceApi(server.baseUrl, "dvc_test_credential", "ua", transport = { throw java.util.concurrent.CancellationException("cancelled") })
+        kotlin.test.assertFailsWith<java.util.concurrent.CancellationException> { api.cards() }
+        kotlin.test.assertFailsWith<java.util.concurrent.CancellationException> { api.pair(PairRequest("AAAA-AAAA", "n", "0.1.0")) }
+    }
 }

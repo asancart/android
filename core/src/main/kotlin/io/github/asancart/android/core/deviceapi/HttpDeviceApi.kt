@@ -19,7 +19,8 @@ import java.util.concurrent.CancellationException
  * Every answer maps to [ApiResult]: a 2xx with the documented body is [ApiResult.Ok]; any other
  * status is [ApiResult.Error] with the REQ-DEV-031 body's `code`, `message` and `request_id` and a
  * `429`'s `Retry-After` (REQ-DEV-034, REQ-DEV-035); no answer is [ApiResult.Unreachable], and so is a
- * request the platform refuses to build. No call throws (qa-40 (b)). Nothing is logged here: callers
+ * request the platform refuses to build, and an exchange past the transport's overall deadline
+ * ([UrlConnectionTransport], T4.28). No call throws (qa-40 (b)), except the caller's own cancellation. Nothing is logged here: callers
  * log codes and statuses, never the credential, the pairing code or bodies (REQ-OPS-003, REQ-OPS-011).
  */
 class HttpDeviceApi(
