@@ -99,7 +99,8 @@ class UrlConnectionTransport(
         }
     }
 
-    private fun readCapped(input: InputStream, deadlineAt: Long): ByteArray {
+    /** Internal for its test (T4.37): what the exchange's own thread does once the caller has given up. */
+    internal fun readCapped(input: InputStream, deadlineAt: Long): ByteArray {
         val out = ByteArrayOutputStream()
         val buf = ByteArray(16 * 1024)
         while (true) {

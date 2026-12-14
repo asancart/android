@@ -107,9 +107,12 @@ class KeystoreUnavailableException(cause: Throwable) : RuntimeException("Android
 
 /**
  * AES-256-GCM with a key generated in, and kept by, the Android Keystore. Output: IV length (1 byte),
- * IV, ciphertext with its 128-bit tag.
+ * IV, ciphertext with its 128-bit tag. [keyStore] opens the Android Keystore; tests replace it (T4.37).
  */
-class AndroidKeystoreCipher(private val alias: String = "asancart-device-credentials") : SecretCipher {
+class AndroidKeystoreCipher(
+    private val alias: String = "asancart-device-credentials",
+    private val keyStore: () -> KeyStore = { KeyStore.getInstance(KEYSTORE).apply { load(null) } },
+) : SecretCipher {
     override fun encrypt(plain: ByteArray): ByteArray {
         val c = Cipher.getInstance(TRANSFORMATION)
         c.init(Cipher.ENCRYPT_MODE, existingKey() ?: newKey())
@@ -133,7 +136,7 @@ class AndroidKeystoreCipher(private val alias: String = "asancart-device-credent
     }
 
     private fun existingKey(): SecretKey? =
-        (KeyStore.getInstance(KEYSTORE).apply { load(null) }.getEntry(alias, null) as? KeyStore.SecretKeyEntry)?.secretKey
+        (keyStore().getEntry(alias, null) as? KeyStore.SecretKeyEntry)?.secretKey
 
     private fun newKey(): SecretKey = synchronized(LOCK) {
         existingKey() ?: KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE).run {

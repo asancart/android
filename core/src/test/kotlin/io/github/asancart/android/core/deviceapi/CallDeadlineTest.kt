@@ -9,14 +9,20 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayInputStream
 import java.io.Closeable
+import java.io.InputStream
+import java.net.ConnectException
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
@@ -135,5 +141,69 @@ class CallDeadlineTest {
             Thread.sleep(1_600)
             assertIs<ApiResult.Ok<CardsResponse>>(api.cards())
         }
+    }
+
+    // ---- T4.37: qa-51's surviving mutants A3, A4, A5, A16 ---------------------------------------------
+
+    @Test
+    fun `a call that ran past its deadline has its connection closed at once, not at the read timeout (A3)`() = runTest {
+        // Takes the request and never answers. The exchange's thread waits for the status line until the
+        // 20 s read timeout; only closing the connection aside ends it sooner.
+        ServerSocket(0, 50, InetAddress.getLoopbackAddress()).use { server ->
+            val closedAt = CountDownLatch(1)
+            thread(isDaemon = true, name = "silent-accept") {
+                runCatching {
+                    server.accept().use { s ->
+                        val input = s.getInputStream()
+                        while (input.read() >= 0) Unit // the request, then nothing until the client closes
+                        closedAt.countDown()
+                    }
+                }
+            }
+            val api = HttpDeviceApi(
+                "http://127.0.0.1:${server.localPort}",
+                "dvc_test_credential",
+                "ua",
+                transport = UrlConnectionTransport(readTimeoutMs = 20_000, callTimeoutMs = 500),
+            )
+            assertEquals(ApiResult.Unreachable("CallTimeoutException"), api.cards())
+            val t0 = System.nanoTime()
+            val closed = withContext(Dispatchers.IO) { closedAt.await(5, TimeUnit.SECONDS) }
+            assertTrue(closed, "the target still had the connection 5 s after the deadline")
+            val ms = (System.nanoTime() - t0) / 1_000_000
+            assertTrue(ms < 5_000, "connection closed $ms ms after the deadline")
+        }
+    }
+
+    @Test
+    fun `an exchange past its deadline reads no more of the body (A4)`() {
+        val reads = intArrayOf(0)
+        val body = object : InputStream() {
+            private val bytes = ByteArrayInputStream(ByteArray(64) { 'x'.code.toByte() })
+
+            override fun read(): Int = bytes.read().also { reads[0]++ }
+
+            override fun read(b: ByteArray, off: Int, len: Int): Int = bytes.read(b, off, len).also { reads[0]++ }
+        }
+        val t = UrlConnectionTransport(callTimeoutMs = 1_500)
+        assertFailsWith<CallTimeoutException> { t.readCapped(body, deadlineAt = System.nanoTime() - 1) }
+        assertEquals(0, reads[0])
+        // Before the deadline the whole body is read.
+        assertEquals(64, t.readCapped(ByteArrayInputStream(ByteArray(64)), deadlineAt = System.nanoTime() + 60_000_000_000).size)
+    }
+
+    @Test
+    fun `a failed exchange throws its own exception, so the call says what failed (A5)`() = runTest {
+        val closedPort = ServerSocket(0, 50, InetAddress.getLoopbackAddress()).use { it.localPort }
+        val url = "http://127.0.0.1:$closedPort"
+        val t = UrlConnectionTransport(connectTimeoutMs = 2_000, callTimeoutMs = 5_000)
+        assertFailsWith<ConnectException> { t.execute(HttpRequest("GET", "$url/v1/device/cards", emptyMap(), null)) }
+        assertEquals(ApiResult.Unreachable("ConnectException"), HttpDeviceApi(url, "dvc_test_credential", "ua", transport = t).cards())
+    }
+
+    @Test
+    fun `the default deadline is 60 s (T4_28, A16)`() {
+        val field = UrlConnectionTransport::class.java.getDeclaredField("callTimeoutMs").apply { isAccessible = true }
+        assertEquals(60_000L, field.getLong(UrlConnectionTransport()))
     }
 }
