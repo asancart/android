@@ -20,6 +20,7 @@ import org.acra.sender.ReportSender
 import org.acra.sender.ReportSenderException
 import org.acra.sender.ReportSenderFactory
 import java.io.File
+import java.security.MessageDigest
 import java.time.Duration
 import java.time.Instant
 import java.time.OffsetDateTime
@@ -184,15 +185,88 @@ data class CrashDefaults(val appVersion: String, val androidVersion: String, val
 /**
  * ACRA's sender, in ACRA's own process: each opted-in Profile's target over HTTP, with that Profile's
  * Device credential (REQ-DEV-057). A Profile not paired yet has none, so its send fails and ACRA keeps
- * the report for a later start; [CrashReportFiles] bounds what is kept.
+ * the report for a later start; [CrashReportFiles] bounds what is kept. Each report goes out once
+ * ([CrashDelivery], T4.35).
  */
 class CrashSender(private val context: Context) : ReportSender {
     override fun send(context: Context, errorContent: CrashReportData) {
         val prefs = CrashReportPrefs.of(this.context)
-        val crash = CrashUploader.crashOf({ errorContent.getString(it) }, CrashDefaults.ofThisDevice(), Instant.now())
+        val collected: (ReportField) -> String? = { errorContent.getString(it) }
+        val crash = CrashUploader.crashOf(collected, CrashDefaults.ofThisDevice(), Instant.now())
         val credentials = KeystoreCredentialStore.of(this.context)
-        val sent = CrashUploader { id, url -> HttpDeviceApi(url, credentials.get(id), AppContainer.USER_AGENT) }.upload(prefs.optedIn(), crash)
-        if (sent == null) throw ReportSenderException("no target accepted the crash report")
+        val uploader = CrashUploader { id, url -> HttpDeviceApi(url, credentials.get(id), AppContainer.USER_AGENT) }
+        val delivered = CrashDelivery(uploader, SentCrashReports.of(this.context)).deliver(CrashDelivery.reportKey(collected), prefs.optedIn(), crash)
+        if (!delivered) throw ReportSenderException("no target accepted the crash report")
+    }
+}
+
+/**
+ * Sends each crash report once (T4.35). ACRA can run two send jobs over the same stored reports: it
+ * schedules its one send job (JobScheduler id 0) at a crash and at a start that finds reports left, and
+ * scheduling it while it runs stops that job, whose thread sends on, while the new job lists the same
+ * files (qa-46: every report posted twice within the same millisecond on API 34). A report also goes
+ * out again when ACRA's process ends after a target took it but before ACRA deleted its file. So
+ * reports are sent one at a time in this process, and one a target already took ([sent]) counts as
+ * delivered without being sent again. Only an answer lost on its way back (the target took the
+ * report, the phone never heard) can still bring a report twice (REQ-DEV-057).
+ */
+class CrashDelivery(
+    private val uploader: CrashUploader,
+    private val sent: SentCrashReports,
+    private val clock: () -> Instant = Instant::now,
+) {
+    /** True when a target has the report (now or before, or no Profile opted in); false to keep it for later. */
+    fun deliver(key: String, optedIn: Map<String, String>, crash: CrashReport): Boolean = synchronized(LOCK) {
+        if (sent.contains(key)) return true
+        val accepted = uploader.upload(optedIn, crash) ?: return false
+        if (accepted > 0) sent.add(key, clock())
+        true
+    }
+
+    companion object {
+        /** One per process: ACRA's send jobs all run in its `:acra` process. */
+        private val LOCK = Any()
+
+        /**
+         * ACRA's report id, the same in every send of one stored report. Without one, the crash time and
+         * trace, which are stored with the report too.
+         */
+        fun reportKey(collected: (ReportField) -> String?): String {
+            val id = collected(ReportField.REPORT_ID)?.trim().orEmpty()
+            if (id.isNotEmpty() && id != "N/A") return id
+            val digest = MessageDigest.getInstance("SHA-256")
+                .digest((collected(ReportField.USER_CRASH_DATE).orEmpty() + "\n" + collected(ReportField.STACK_TRACE).orEmpty()).toByteArray())
+            return "sha256:" + digest.joinToString("") { "%02x".format(it) }
+        }
+    }
+}
+
+/**
+ * The crash reports a target took (T4.35), by [CrashDelivery.reportKey], in ACRA's process: report ids
+ * and times only, nothing of the crash. Kept [KEEP] (stored reports live at most
+ * [CrashReportFiles.MAX_AGE]) and at most [MAX_ENTRIES].
+ */
+// commit(): the record must be on disk before ACRA deletes the report file.
+@SuppressLint("ApplySharedPref")
+class SentCrashReports(private val prefs: SharedPreferences) {
+    fun contains(key: String): Boolean = prefs.contains(PREFIX + key)
+
+    fun add(key: String, now: Instant) {
+        val entries = prefs.all.filterKeys { it.startsWith(PREFIX) }.mapValues { (it.value as? Long) ?: 0L }
+        val cutoff = now.minus(KEEP).toEpochMilli()
+        val (old, recent) = entries.entries.partition { it.value < cutoff }
+        val surplus = recent.sortedByDescending { it.value }.drop(MAX_ENTRIES - 1)
+        val e = prefs.edit()
+        (old + surplus).forEach { e.remove(it.key) }
+        e.putLong(PREFIX + key, now.toEpochMilli()).commit()
+    }
+
+    companion object {
+        private const val PREFIX = "sent:"
+        val KEEP: Duration = CrashReportFiles.MAX_AGE.plusDays(1)
+        const val MAX_ENTRIES = 100
+
+        fun of(context: Context) = SentCrashReports(context.getSharedPreferences("crash_reports_sent", Context.MODE_PRIVATE))
     }
 }
 
