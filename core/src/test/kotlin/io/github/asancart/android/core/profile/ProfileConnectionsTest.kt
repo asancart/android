@@ -684,4 +684,24 @@ class ProfileConnectionsTest {
         assertFalse(now.revoked, "the new pairing was marked revoked by the old pairing's 401")
         assertEquals("dvc_second", store.mem.get(p.id))
     }
+
+    @Test
+    fun `a refresh answer arriving after the Profile was revoked changes nothing (T4_28, A8)`() = runTest {
+        val p = repo.ensureDefaultProfile("main")
+        connections.pair(p.id, "AAAA-AAAA", "n")
+        val t = target(platform.baseUrl)
+        t.cardsStarted = CompletableDeferred()
+        t.cardsGate = CompletableDeferred()
+        t.cardsAnswer = ApiResult.Ok(CardsResponse(listOf(card2), listOf(mellat)))
+        val refresh = async { connections.refreshCards(p.id) }
+        t.cardsStarted!!.await()
+        // Another call's 401 revokes the Profile while the refresh is out.
+        assertTrue(connections.markRevoked(p.id))
+        t.cardsGate!!.complete(Unit)
+        assertTrue(assertIs<ApiResult.Ok<Profile>>(refresh.await()).value.revoked)
+        val now = repo.profiles.value.single()
+        assertTrue(now.revoked)
+        assertEquals(listOf(card1), now.connection!!.cards)
+        assertTrue(events.any { it.startsWith("cards_refresh_stale") }, events.toString())
+    }
 }
