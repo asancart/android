@@ -14,6 +14,7 @@ fun UnparsedReason.label(): Int = when (this) {
     UnparsedReason.AMBIGUOUS_BINDING -> R.string.reason_short_ambiguous
     UnparsedReason.NO_TEMPLATES -> R.string.reason_short_no_templates
     UnparsedReason.NO_BINDING -> R.string.reason_short_no_binding
+    UnparsedReason.TEXT_TOO_LONG -> R.string.reason_short_text_too_long
 }
 
 @StringRes
@@ -25,4 +26,5 @@ fun UnparsedReason.explanation(): Int = when (this) {
     UnparsedReason.AMBIGUOUS_BINDING -> R.string.reason_ambiguous
     UnparsedReason.NO_TEMPLATES -> R.string.reason_no_templates
     UnparsedReason.NO_BINDING -> R.string.reason_no_binding
+    UnparsedReason.TEXT_TOO_LONG -> R.string.reason_text_too_long
 }

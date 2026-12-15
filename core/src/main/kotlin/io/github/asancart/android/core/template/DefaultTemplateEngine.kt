@@ -26,7 +26,14 @@ class DefaultTemplateEngine : TemplateEngine {
 
     override fun run(template: ParserTemplate, smsText: String, sender: String?, requiredFields: List<String>): TemplateResult {
         val normalized = Normalizer.normalizeText(smsText, template.normalize)
-        fun out(status: TemplateStatus, matched: Boolean = false, fields: Fields = Fields(), direction: MoneyDirection? = null, detail: String? = null) =
+        fun out(
+            status: TemplateStatus,
+            matched: Boolean = false,
+            fields: Fields = Fields(),
+            direction: MoneyDirection? = null,
+            detail: String? = null,
+            textTooLong: Boolean = false,
+        ) =
             TemplateResult(
                 templateName = template.name,
                 status = status,
@@ -39,6 +46,7 @@ class DefaultTemplateEngine : TemplateEngine {
                 channel = fields.channel,
                 normalizedText = normalized,
                 detail = detail,
+                textTooLong = textTooLong,
             )
 
         if (sender != null && Normalizer.jsTrim(sender).isNotEmpty() && !Normalizer.senderMatches(template.senderPatterns, sender)) {
@@ -49,6 +57,10 @@ class DefaultTemplateEngine : TemplateEngine {
             is Compiled.Failed -> return out(TemplateStatus.INVALID_TEMPLATE, detail = c.message)
             is Compiled.Ok -> c.regex
         }
+
+        // REQ-DEV-058 (T2.74): a normalized text over the cap is NO_MATCH for every template, without
+        // running the pattern; checked after the compile step, as the admin engine does.
+        if (normalized.length > MAX_TEXT_UNITS) return out(TemplateStatus.NO_MATCH, textTooLong = true)
 
         val m = regex.matchWhole(normalized) ?: return out(TemplateStatus.NO_MATCH)
 
@@ -122,6 +134,9 @@ class DefaultTemplateEngine : TemplateEngine {
     )
 
     companion object {
+        /** REQ-DEV-058: the longest normalized text (REQ-DEV-050) any engine matches, in UTF-16 units. */
+        const val MAX_TEXT_UNITS = 1000
+
         /** 2^53 − 1, JavaScript `Number.MAX_SAFE_INTEGER`: the most rials an amount may be (REQ-DEV-054). */
         const val MAX_RIALS = 9_007_199_254_740_991L
 

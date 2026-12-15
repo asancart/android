@@ -120,4 +120,23 @@ class SmsProcessorTest {
         val binding = CardBinding("Bank Mellat", "my-mellat", listOf("ck"))
         assertEquals(listOf("mellat-account", "mellat-otp", "my-mellat"), processor.templatesFor(binding, "Bank Mellat", templates + custom).map { it.name })
     }
+
+    @Test
+    fun `a text over 1,000 units goes to the unparsed list with that reason, 1,000 is read (REQ-DEV-058)`() {
+        // The deposit text padded on its last line: the whitespace step leaves single spaces, the pattern's [\d,]+ ends it.
+        val padded = sms(depositText + "0".repeat(1000 - depositText.length))
+        assertEquals(1000, padded.body.length)
+        val read = assertIs<CaptureDecision.Report>(processor.process(padded, listOf(profile()), templates).single())
+        assertTrue(read.report.amount > 0)
+
+        val over = sms(depositText + "0".repeat(1001 - depositText.length))
+        val u = assertIs<CaptureDecision.Unparsed>(processor.process(over, listOf(profile()), templates).single())
+        assertEquals(UnparsedReason.TEXT_TOO_LONG, u.reason)
+        // Both templates were tried, neither ran its pattern: the OTP template, which takes any text with its keyword, too.
+        assertEquals(listOf("mellat-account", "mellat-otp"), u.templatesTried)
+        val otpOver = sms("\u0631\u0645\u0632 " + "1".repeat(1000))
+        assertEquals(UnparsedReason.TEXT_TOO_LONG, assertIs<CaptureDecision.Unparsed>(processor.process(otpOver, listOf(profile()), templates).single()).reason)
+        // A re-read keeps it, with the same reason.
+        assertEquals(UnparsedReason.TEXT_TOO_LONG, assertIs<CaptureDecision.Unparsed>(processor.reread(over, profile(), templates)).reason)
+    }
 }
