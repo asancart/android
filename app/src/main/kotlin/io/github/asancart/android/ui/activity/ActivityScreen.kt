@@ -21,7 +21,10 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.asancart.android.R
+import io.github.asancart.android.capture.SentReport
 import io.github.asancart.android.core.capture.UnparsedSms
+import io.github.asancart.android.core.deviceapi.ReportResult
+import io.github.asancart.android.core.queue.TransferReport
 import io.github.asancart.android.ui.capture.label
 import io.github.asancart.android.ui.components.AcIcon
 import io.github.asancart.android.ui.components.BigTopBar
@@ -38,8 +41,8 @@ import io.github.asancart.android.ui.theme.Tone
 enum class ActivityTab { SENT, QUEUE, UNPARSED }
 
 /**
- * Activity (design screen 12): sent Transfer Reports, the queue (REQ-APP-014) and unparsed SMS
- * (REQ-APP-015). The sent and queue lists fill in with sending (T4.4).
+ * Activity (design screen 12): sent Transfer Reports with each target's answer (T4.4), the queue
+ * (REQ-APP-014) and unparsed SMS (REQ-APP-015). Amounts in rials; never an SMS text in the first two.
  */
 @Composable
 fun ActivityScreen(
@@ -48,6 +51,8 @@ fun ActivityScreen(
     unparsed: List<UnparsedSms>,
     onOpenUnparsed: (String) -> Unit,
     onRereadAll: () -> Unit,
+    sent: List<SentReport> = emptyList(),
+    queued: List<TransferReport> = emptyList(),
 ) {
     Column(Modifier.fillMaxSize()) {
         BigTopBar(stringResource(R.string.activity_title))
@@ -62,8 +67,18 @@ fun ActivityScreen(
         )
         ScreenBody(Modifier.padding(top = 10.dp)) {
             when (tab) {
-                ActivityTab.SENT -> Empty(stringResource(R.string.activity_sent_empty))
-                ActivityTab.QUEUE -> Empty(stringResource(R.string.activity_queue_empty))
+                ActivityTab.SENT ->
+                    if (sent.isEmpty()) {
+                        Empty(stringResource(R.string.activity_sent_empty))
+                    } else {
+                        ListGroup { sent.forEachIndexed { i, r -> SentRow(r, divider = i > 0) } }
+                    }
+                ActivityTab.QUEUE ->
+                    if (queued.isEmpty()) {
+                        Empty(stringResource(R.string.activity_queue_empty))
+                    } else {
+                        ListGroup { queued.forEachIndexed { i, r -> QueuedRow(r, divider = i > 0) } }
+                    }
                 ActivityTab.UNPARSED -> {
                     Text(stringResource(R.string.activity_unparsed_intro), style = AcTheme.type.small, color = AcTheme.colors.muted)
                     if (unparsed.isEmpty()) {
@@ -121,6 +136,49 @@ private fun UnparsedRow(u: UnparsedSms, divider: Boolean, onClick: () -> Unit) {
         }
         AcIcon(R.drawable.ic_chev, tint = AcTheme.colors.muted)
     }
+}
+
+@Composable
+private fun SentRow(r: SentReport, divider: Boolean) {
+    val context = LocalContext.current
+    val (icon, tone, result) = when (r.result) {
+        ReportResult.Outcome.ACCEPTED -> Triple(R.drawable.ic_check, Tone.OK, stringResource(R.string.sent_result_accepted))
+        ReportResult.Outcome.DUPLICATE -> Triple(R.drawable.ic_info, Tone.INFO, stringResource(R.string.sent_result_duplicate))
+        ReportResult.Outcome.REJECTED -> Triple(R.drawable.ic_info, Tone.BAD, stringResource(R.string.sent_result_rejected) + (rejectReason(r.reason)?.let { " · " + stringResource(it) } ?: ""))
+    }
+    ReportRow(icon, tone, r.amount, stringResource(R.string.sent_row_detail, TimeFormat.smsTime(context, r.smsTime), result), divider)
+}
+
+@Composable
+private fun QueuedRow(r: TransferReport, divider: Boolean) {
+    val context = LocalContext.current
+    ReportRow(R.drawable.ic_send, Tone.WARN, r.amount, stringResource(R.string.sent_row_detail, TimeFormat.smsTime(context, r.smsTime), stringResource(R.string.queue_row_waiting)), divider)
+}
+
+@Composable
+private fun ReportRow(icon: Int, tone: Tone, amount: Long, detail: String, divider: Boolean) {
+    if (divider) HorizontalDivider(thickness = 1.dp, color = AcTheme.colors.line)
+    Row(
+        modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        LeadIcon(icon, tone)
+        Column(Modifier.weight(1f)) {
+            Text(stringResource(R.string.amount_rials, PersianFormat.number(amount)), style = AcTheme.type.bodyMedium)
+            Text(detail, style = AcTheme.type.small, color = AcTheme.colors.muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+/** The target's REJECTED reason (device-api.md) in Persian; an unknown one shows nothing more. */
+private fun rejectReason(reason: String?): Int? = when (reason) {
+    "UNKNOWN_CARD_KEY" -> R.string.rejected_unknown_card
+    "MIXED_BANKS" -> R.string.rejected_mixed_banks
+    "MISSING_REFERENCE" -> R.string.rejected_missing_reference
+    "INVALID_AMOUNT" -> R.string.rejected_invalid_amount
+    "INVALID_ITEM" -> R.string.rejected_invalid_item
+    else -> null
 }
 
 /** The first line after a bank-name header, as in the design. */

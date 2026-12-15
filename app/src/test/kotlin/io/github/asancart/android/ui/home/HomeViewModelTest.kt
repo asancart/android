@@ -7,6 +7,15 @@ import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import io.github.asancart.android.core.profile.ApiTarget
 import io.github.asancart.android.core.profile.InMemoryProfileRepository
+import androidx.lifecycle.viewModelScope
+import io.github.asancart.android.capture.ProfileSendState
+import io.github.asancart.android.core.deviceapi.ErrorCode
+import io.github.asancart.android.core.heartbeat.Beat
+import io.github.asancart.android.core.queue.QueueStatus
+import io.github.asancart.android.core.queue.SendError
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+import java.time.Instant
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -41,5 +50,36 @@ class HomeViewModelTest {
         val vm = HomeViewModel(repo, { true })
         vm.setEnabled("p1", true)
         assertFalse(repo.profiles.value.single().enabled)
+    }
+
+    @Test
+    fun theTestButtonShowsTheTimeAndLatencyOrTheExactError() {
+        val at = Instant.parse("2026-12-15T08:00:00Z")
+        var answer: Beat = Beat.Sent(at, 87)
+        val vm = HomeViewModel(repo, { false }, sendTest = { answer })
+        val seen = mutableListOf<HomeUiState>()
+        vm.viewModelScope.launch { vm.state.collect { seen += it } }
+        vm.test("p1")
+        assertEquals(TestState.Ok(at, 87), vm.state.value.profiles.single().test)
+        answer = Beat.Failed(SendError.Unreachable("ConnectException"))
+        vm.test("p1")
+        assertEquals(TestState.Failed(SendError.Unreachable("ConnectException")), vm.state.value.profiles.single().test)
+    }
+
+    @Test
+    fun theCardShowsLastSmsLastSignalAndTheQueueErrorWhileItemsWait() {
+        val at = Instant.parse("2026-12-15T08:00:00Z")
+        val err = SendError.Answer(503, ErrorCode.HTTP_ERROR, "")
+        val sends = MutableStateFlow(mapOf("p1" to ProfileSendState(queue = QueueStatus(2, at, err), lastSmsAt = at, lastHeartbeatAt = at.plusSeconds(5))))
+        val queue = MutableStateFlow(mapOf("p1" to 3))
+        val vm = HomeViewModel(repo, { false }, queue, sends)
+        vm.viewModelScope.launch { vm.state.collect { } }
+        val card = vm.state.value.profiles.single()
+        assertEquals(3, card.queueLength)
+        assertEquals(at, card.lastSmsAt)
+        assertEquals(at.plusSeconds(5), card.lastSignalAt)
+        assertEquals(err, card.queueError)
+        queue.value = mapOf("p1" to 0)
+        assertEquals(null, vm.state.value.profiles.single().queueError)
     }
 }

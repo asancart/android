@@ -1,7 +1,7 @@
 package io.github.asancart.android.core.heartbeat
 
 /**
- * Per-Profile heartbeat setting (REQ-APP-004). Scheduling and the test button come in T4.4.
+ * Per-Profile heartbeat setting (REQ-APP-004). Sent by [HeartbeatSender] (T4.4).
  *
  * The interval is kept while the heartbeat is off, so turning it back on restores it.
  */

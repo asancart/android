@@ -97,6 +97,8 @@ fun MainShell(initialTab: Tab = Tab.HOME, initialActivityTab: ActivityTab = Acti
     var overlayKey by rememberSaveable { mutableStateOf<String?>(null) }
     val overlay = Overlay.restore(overlayKey)
     val unparsed by container.capture.unparsed.collectAsStateWithLifecycle()
+    val sentReports by container.sending.sent.collectAsStateWithLifecycle()
+    val queuedReports by container.sending.queued.collectAsStateWithLifecycle()
     var missingPermissions by remember { mutableStateOf(PermissionStatus.read(context, container.settings).requiredMissing) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { missingPermissions = PermissionStatus.read(context, container.settings).requiredMissing }
 
@@ -142,6 +144,8 @@ fun MainShell(initialTab: Tab = Tab.HOME, initialActivityTab: ActivityTab = Acti
                     unparsed = unparsed,
                     onOpenUnparsed = { overlayKey = Overlay.save(Overlay.Unparsed(it)) },
                     onRereadAll = { container.capture.reread() },
+                    sent = sentReports,
+                    queued = queuedReports.map { it.second },
                 )
                 Tab.TEMPLATES -> TemplatesScreen()
                 Tab.SETTINGS -> {
