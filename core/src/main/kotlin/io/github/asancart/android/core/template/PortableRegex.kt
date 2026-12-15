@@ -17,7 +17,8 @@ import java.util.regex.PatternSyntaxException
  * which replaces T2.19's empty-iteration rule; bounds read as numbers, T2.34). A quantifier bound
  * above 1000 is refused on anything (T2.59), read without overflow, so no library's own limit is
  * reached (ICU's is 2^24). A group that can repeat must be fixed or delimited (the loop rule,
- * T2.60, T2.66), so no match backtracks through exponentially many splits of a text.
+ * T2.60, T2.66; a delimited group holds only its delimiter and its variable item, T2.76), so no
+ * match backtracks through exponentially many splits of a text.
  *
  * Inside the dialect, the pattern is rewritten for `java.util.regex`, which on Android is ICU and
  * runs from API 24:
@@ -117,8 +118,10 @@ internal class DialectTranslator(private val src: String, private val foldAscii:
      * An item for the loop rule (T2.60). A character item (a character, `.`, an escape or a class)
      * has [matches]: whether it matches a character with flag `s`, with flag `i` or without it. A
      * literal character also has [literal], the character it stands for. A group has neither.
+     * [holds]: how many character items it holds (T2.76): one for a character item, those at any
+     * depth inside a group.
      */
-    private class LoopItem(val literal: String?, val matches: ((String) -> Boolean)?) {
+    private class LoopItem(val literal: String?, val matches: ((String) -> Boolean)?, val holds: Int = 1) {
         var quantified = false
     }
 
@@ -127,8 +130,9 @@ internal class DialectTranslator(private val src: String, private val foldAscii:
      * inside it at any depth, whether it is a lookahead, and what REQ-DEV-041 needs to know whether
      * it can match the empty string: whether it is zero-width (a lookahead or lookbehind), whether a
      * finished alternative can, and, for each item of the current alternative, whether it can. For
-     * the loop rule, at any depth inside it: whether it holds a `|`, how many variable quantifiers
-     * and which character items; and its own items in order with whether each is quantified.
+     * the loop rule, at any depth inside it: whether it holds a `|`, how many variable quantifiers,
+     * how many character items the items carrying them hold (T2.76) and which character items; and
+     * its own items in order with whether each is quantified.
      * A lookahead also keeps where its opener starts in the rewrite ([outStart]).
      */
     private class Frame(val named: Token?, val lookahead: Boolean = false, val zeroWidth: Boolean = false, val outStart: Int = -1) {
@@ -137,6 +141,9 @@ internal class DialectTranslator(private val src: String, private val foldAscii:
         var alternativeCanBeEmpty = false
         var bar = false
         var variables = 0
+
+        /** The character items held by the items that carry its variable quantifiers, at any depth (T2.76). */
+        var carried = 0
         val chars = ArrayList<LoopItem>()
         val sequence = ArrayList<LoopItem>()
 
@@ -152,12 +159,16 @@ internal class DialectTranslator(private val src: String, private val foldAscii:
          * quantifier inside it, at any depth) or delimited (no `|`, exactly one variable quantifier,
          * and as its first or last item an unquantified literal character that no other character
          * item inside the group matches). Every iteration then starts or ends at that character,
-         * which appears nowhere else in it, so a text splits into iterations one way only.
+         * which appears nowhere else in it, so a text splits into iterations one way only. T2.76:
+         * and every other character item inside the item that carries the variable quantifier, so
+         * the group's character items outnumber the carrier's by exactly one, the delimiter. ICU
+         * stalled on a fixed item beside them (`^(?:[\d,]+,\sK)+$`, 9 s at 101 characters, API 34).
          */
         fun fixedOrDelimited(): Boolean = when {
             bar -> false
             variables == 0 -> true
             variables > 1 -> false
+            chars.size != carried + 1 -> false
             else -> listOfNotNull(sequence.firstOrNull(), sequence.lastOrNull()).any { d ->
                 val c = d.literal
                 c != null && !d.quantified && chars.all { it === d || !it.matches!!(c) }
@@ -407,8 +418,13 @@ internal class DialectTranslator(private val src: String, private val foldAscii:
         if (items.isNotEmpty()) items[items.lastIndex] = minimumZero(q) || items.last()
         // T2.60: the item it repeats is quantified; a variable one counts in the current group (a
         // group's own quantifier counts in the group around it).
-        current().sequence.lastOrNull()?.quantified = true
-        if (variable(q)) current().variables++
+        val repeated = current().sequence.lastOrNull()
+        repeated?.quantified = true
+        if (variable(q)) {
+            current().variables++
+            // T2.76: the carrier's character items (one for a character item, all inside a group).
+            if (repeated != null) current().carried += repeated.holds
+        }
         out.append(q)
         val at = i
         i += len
@@ -543,8 +559,9 @@ internal class DialectTranslator(private val src: String, private val foldAscii:
         current().let { parent ->
             parent.bar = parent.bar || f.bar
             parent.variables += f.variables
+            parent.carried += f.carried
             parent.chars += f.chars
-            parent.sequence += LoopItem(null, null)
+            parent.sequence += LoopItem(null, null, f.chars.size)
         }
         open.lastOrNull()?.inner?.let { parent ->
             parent += f.inner
