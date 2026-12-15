@@ -96,11 +96,12 @@ class SendingService(
 
     /** App start: show the state, run what is due, and run again whenever a Profile changes. */
     fun start() {
+        // Only a change seen while the app runs: one already revoked at start was told before. Read
+        // now, before the first run, so a 401 in that run is a change too.
+        var revoked = profiles.profiles.value.filter { it.revoked }.map { it.id }.toSet()
         scope.launch { publish() }
         kick()
         scope.launch {
-            // Only a change seen while the app runs: one already revoked at start was told before.
-            var revoked = profiles.profiles.value.filter { it.revoked }.map { it.id }.toSet()
             profiles.profiles.collect { list ->
                 val now = list.filter { it.revoked }
                 for (p in now) if (p.id !in revoked) onRevoked(p)

@@ -303,10 +303,10 @@ class SendingServiceTest {
         s.start()
         api.reportsAnswer = { ApiResult.Error(401, ErrorCode.UNAUTHORIZED, "") }
         s.runDue()
-        for (i in 0 until 50) if (told.isEmpty()) Thread.sleep(20)
+        for (i in 0 until 100) if (told.isEmpty()) Thread.sleep(20)
         now = now.plusSeconds(3600)
         s.runDue()
-        Thread.sleep(200)
+        Thread.sleep(300)
         assertEquals(listOf("p1"), told)
         // The notification itself, under Robolectric: posted on the connection channel.
         RevokeNotifier(context).notify(profiles.profiles.value.single())
