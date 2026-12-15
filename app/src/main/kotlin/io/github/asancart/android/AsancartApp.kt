@@ -2,6 +2,8 @@ package io.github.asancart.android
 
 import android.app.Application
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
 import io.github.asancart.android.log.AcraSetup
 import io.github.asancart.android.log.CrashReportFiles
 import io.github.asancart.android.log.MainThreadCrashGuard
@@ -29,6 +31,20 @@ open class AsancartApp : Application() {
     /** Main-thread crashes go to [handler] before Android logs them (qa-40 (c)). Robolectric skips it. */
     protected open fun guardMainThread(handler: Thread.UncaughtExceptionHandler) = MainThreadCrashGuard.install(handler)
 
+    /** REQ-APP-013 "flush when the network returns", while the app runs; the send job covers the rest. */
+    protected open fun watchNetwork() {
+        val cm = getSystemService(ConnectivityManager::class.java) ?: return
+        try {
+            cm.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) {
+                    container.sending.onNetworkAvailable()
+                }
+            })
+        } catch (e: RuntimeException) {
+            container.log.warn("network_watch_failed", "reason" to e.javaClass.simpleName)
+        }
+    }
+
     override fun attachBaseContext(base: Context) {
         super.attachBaseContext(base)
         // REQ-OPS-013: ACRA, no Google services, collecting only AcraSetup.FIELDS. CrashRedaction masks
@@ -52,6 +68,9 @@ open class AsancartApp : Application() {
         guardMainThread(crash)
         // REQ-APP-011: every start re-scans the inbox from the last checkpoint.
         container.capture.start()
+        // T4.4: queues and heartbeats; when a network comes up, the queues flush (REQ-APP-013).
+        container.sending.start()
+        watchNetwork()
         appScope.launch {
             // Crash reports no target took stay bounded (T4.6 QA note).
             val stored = ReportLocator(this@AsancartApp)

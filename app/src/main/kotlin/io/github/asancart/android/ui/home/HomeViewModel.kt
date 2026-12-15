@@ -2,24 +2,41 @@ package io.github.asancart.android.ui.home
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import kotlinx.coroutines.flow.SharingStarted
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.stateIn
+import io.github.asancart.android.capture.ProfileSendState
+import io.github.asancart.android.core.heartbeat.Beat
 import io.github.asancart.android.core.profile.ApiTarget
 import io.github.asancart.android.core.profile.Profile
 import io.github.asancart.android.core.profile.ProfileRepository
 import io.github.asancart.android.core.profile.activationBlockers
+import io.github.asancart.android.core.queue.Flush
+import io.github.asancart.android.core.queue.SendError
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import java.time.Instant
 
-/** REQ-APP-029: one card per Profile, with its queue length (REQ-APP-014). Last SMS and heartbeat come with T4.4. */
+/**
+ * REQ-APP-029: one card per Profile, with its queue length and last send error (REQ-APP-014), time
+ * since the last SMS and heartbeat, the test heartbeat (REQ-APP-028) and the revoked or credential
+ * lost state (REQ-APP-030, REQ-APP-030a).
+ */
 class HomeViewModel(
     private val profiles: ProfileRepository,
     private val smsPermissionsGranted: () -> Boolean,
     private val queueSizes: StateFlow<Map<String, Int>> = MutableStateFlow(emptyMap()),
+    private val sendStates: StateFlow<Map<String, ProfileSendState>> = MutableStateFlow(emptyMap()),
+    /** Whether the Profile's credential is lost (REQ-APP-030a). */
+    private val credentialLost: (String) -> Boolean = { false },
+    /** One test heartbeat (REQ-APP-028); «دوباره امتحان کن» on a revoked Profile. */
+    private val sendTest: suspend (String) -> Beat = { Beat.NotSent(Beat.Why.GONE) },
 ) : ViewModel() {
-    val state: StateFlow<HomeUiState> = combine(profiles.profiles, queueSizes, ::toUiState)
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), toUiState(profiles.profiles.value, queueSizes.value))
+    private val tests = MutableStateFlow<Map<String, TestState>>(emptyMap())
+
+    val state: StateFlow<HomeUiState> = combine(profiles.profiles, queueSizes, sendStates, tests, ::toUiState)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), toUiState(profiles.profiles.value, queueSizes.value, sendStates.value, tests.value))
 
     /** REQ-APP-027: turning on is refused while a blocker remains; turning off always works. */
     fun setEnabled(id: String, enabled: Boolean) {
@@ -28,15 +45,41 @@ class HomeViewModel(
         profiles.setEnabled(id, enabled)
     }
 
-    private fun toUiState(list: List<Profile>, queue: Map<String, Int>): HomeUiState {
+    /** REQ-APP-028: sends one heartbeat now; never a Transfer Report. A second tap while it runs does nothing. */
+    fun test(id: String) {
+        if (tests.value[id] == TestState.Busy) return
+        tests.value = tests.value + (id to TestState.Busy)
+        viewModelScope.launch {
+            val result = when (val b = sendTest(id)) {
+                is Beat.Sent -> TestState.Ok(b.at, b.latencyMs)
+                is Beat.Failed -> TestState.Failed(b.error)
+                is Beat.Revoked -> TestState.Failed(b.error)
+                is Beat.NotSent -> TestState.NotSent(b.why)
+            }
+            tests.value = tests.value + (id to result)
+        }
+    }
+
+    private fun toUiState(list: List<Profile>, queue: Map<String, Int>, sends: Map<String, ProfileSendState>, testStates: Map<String, TestState>): HomeUiState {
         val granted = smsPermissionsGranted()
-        return HomeUiState(list.map { it.toCard(granted, queue[it.id] ?: 0) })
+        return HomeUiState(list.map { it.toCard(granted, queue[it.id] ?: 0, sends[it.id] ?: ProfileSendState(), testStates[it.id], credentialLost(it.id)) })
     }
 }
 
 data class HomeUiState(val profiles: List<ProfileCard>) {
-    /** "All Profiles that are on work" only makes sense once one is on. */
-    val showAllOk: Boolean get() = profiles.any { it.enabled }
+    /** "All Profiles that are on work" only makes sense once one is on, and not while one can't send. */
+    val showAllOk: Boolean get() = profiles.any { it.enabled } && profiles.none { it.enabled && (it.revoked || it.credentialLost) }
+}
+
+/** The test button's state on a card (REQ-APP-028). */
+sealed interface TestState {
+    data object Busy : TestState
+
+    data class Ok(val at: Instant, val latencyMs: Long) : TestState
+
+    data class Failed(val error: SendError) : TestState
+
+    data class NotSent(val why: Beat.Why) : TestState
 }
 
 data class ProfileCard(
@@ -51,9 +94,17 @@ data class ProfileCard(
     /** "Melli 4821" style labels of Cards with a Card Binding. */
     val boundCards: List<String>,
     val setupFinished: Boolean,
+    val paired: Boolean = false,
+    val revoked: Boolean = false,
+    val credentialLost: Boolean = false,
+    val lastSmsAt: Instant? = null,
+    val lastSignalAt: Instant? = null,
+    /** The queue's last send error while items wait (REQ-APP-014). */
+    val queueError: SendError? = null,
+    val test: TestState? = null,
 )
 
-private fun Profile.toCard(smsPermissionsGranted: Boolean, queueLength: Int): ProfileCard {
+private fun Profile.toCard(smsPermissionsGranted: Boolean, queueLength: Int, send: ProfileSendState, test: TestState?, lost: Boolean): ProfileCard {
     val connection = connection
     val boundKeys = cardBindings.flatMap { it.cardKeys }.toSet()
     val cards = connection?.cards.orEmpty()
@@ -69,5 +120,12 @@ private fun Profile.toCard(smsPermissionsGranted: Boolean, queueLength: Int): Pr
         boundCards = cards.filter { it.cardKey in boundKeys }.map { it.maskedNumber.takeLast(4) },
         // Design C1: setup is done once the Profile is paired and every paired Card has a binding.
         setupFinished = connection != null && cards.isNotEmpty() && cards.all { it.cardKey in boundKeys },
+        paired = paired,
+        revoked = revoked,
+        credentialLost = lost,
+        lastSmsAt = send.lastSmsAt,
+        lastSignalAt = send.lastHeartbeatAt,
+        queueError = send.queue.lastError?.takeIf { queueLength > 0 && send.queue.stopped != Flush.Stop.REVOKED },
+        test = test,
     )
 }

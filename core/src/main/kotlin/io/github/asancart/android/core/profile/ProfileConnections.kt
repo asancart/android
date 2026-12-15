@@ -222,6 +222,54 @@ class ProfileConnections(
     }
 
     /**
+     * What Transfer Reports and heartbeats (T4.4) may use for [profileId]: its Device API with its
+     * credential and the pairing it belongs to, or why there is none. They don't take the Pair/removal
+     * turn (REQ-APP-030 "Turns"). A revoked Profile still gets its API, [SendAccess.Ready.revoked] set:
+     * only «دوباره امتحان کن» (one heartbeat) calls it then (REQ-APP-030).
+     */
+    fun sendAccess(profileId: String): SendAccess {
+        val p = findOrNull(profileId) ?: return SendAccess.Gone
+        val c = p.connection ?: return SendAccess.NotPaired
+        return when (val r = read(p.id)) {
+            is CredentialRead.Present ->
+                if (DeviceCredential.isValid(r.value)) SendAccess.Ready(apiFor(p.target, r.value), c.deviceId, c.revokedAt != null)
+                else if (c.revokedAt != null) SendAccess.Revoked else SendAccess.CredentialLost
+            CredentialRead.None -> if (c.revokedAt != null) SendAccess.Revoked else SendAccess.CredentialLost
+            CredentialRead.Unavailable -> SendAccess.StoreUnavailable
+        }
+    }
+
+    /**
+     * REQ-APP-030 for a call made with the pairing [deviceId]: a `401` marks the Profile revoked only
+     * while that pairing is still the Profile's (a late `401` for an old credential never revokes a new
+     * pairing, T4.28). True when this call marked it.
+     */
+    fun markRevokedFor(profileId: String, deviceId: String): Boolean {
+        var marked = false
+        profiles.update(profileId) { p ->
+            val c = p.connection
+            if (c == null || c.revokedAt != null || c.deviceId != deviceId) p else p.copy(connection = c.copy(revokedAt = clock())).also { marked = true }
+        }
+        if (marked) events.event("profile_revoked", "profile_id" to profileId)
+        return marked
+    }
+
+    /**
+     * REQ-APP-030 «دوباره امتحان کن»: a heartbeat with the pairing [deviceId] succeeded, so the target
+     * takes the credential again (a `401` sent by a server fault) and the revoked state goes. True when
+     * it was revoked.
+     */
+    fun clearRevoked(profileId: String, deviceId: String): Boolean {
+        var cleared = false
+        profiles.update(profileId) { p ->
+            val c = p.connection
+            if (c == null || c.revokedAt == null || c.deviceId != deviceId) p else p.copy(connection = c.copy(revokedAt = null)).also { cleared = true }
+        }
+        if (cleared) events.event("profile_unrevoked", "profile_id" to profileId)
+        return cleared
+    }
+
+    /**
      * Removes a Profile (REQ-APP-040). A paired Profile that isn't revoked calls Unpair first
      * (REQ-DEV-009); a revoked one skips it. A `401` to Unpair means the target already refuses the
      * credential, so it counts as done. When Unpair fails otherwise, the Device stays listed in the
@@ -315,6 +363,29 @@ class ProfileConnections(
         /** REQ-DEV-001's success status, for a `201` whose credential is refused or can't be stored. */
         private const val PAIR_CREATED = 201
     }
+}
+
+/** What [ProfileConnections.sendAccess] found for Transfer Reports and heartbeats (T4.4). */
+sealed interface SendAccess {
+    /** Calls go to [api], with the credential of the pairing [deviceId]; [revoked]: a `401` revoked it (REQ-APP-030). */
+    class Ready(val api: DeviceApi, val deviceId: String, val revoked: Boolean) : SendAccess {
+        override fun toString(): String = "Ready(deviceId=$deviceId, revoked=$revoked)"
+    }
+
+    /** Revoked, and no usable credential left on the phone either: only pairing again helps. */
+    data object Revoked : SendAccess
+
+    /** REQ-APP-030a: paired, not revoked, no usable credential. No call, no retry. */
+    data object CredentialLost : SendAccess
+
+    /** The credential store can't be read right now (T4.34): retried as for an unreachable target. */
+    data object StoreUnavailable : SendAccess
+
+    /** Not paired yet: nothing to send to. */
+    data object NotPaired : SendAccess
+
+    /** The Profile was removed. */
+    data object Gone : SendAccess
 }
 
 /** The outcome of [ProfileConnections.remove]. */

@@ -7,6 +7,9 @@
     <uses-permission android:name="android.permission.READ_SMS" />
     <!-- The Device API over HTTPS (REQ-DEV-033, T4.3). -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Sending (T4.4, REQ-APP-013): the send job waits for a network and is kept across reboots. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- Permissions screen (REQ-APP-026): battery optimization exemption, notifications. -->
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
@@ -45,6 +48,11 @@
                 <action android:name="android.provider.Telephony.SMS_RECEIVED" />
             </intent-filter>
         </receiver>
+        <!-- T4.4: the job that sends queued Transfer Reports and heartbeats (JobScheduler, no Play Services). -->
+        <service
+            android:name=".sending.SendJobService"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
         <!-- REQ-OPS-012: the log export is shared as one file; only the exports folder is reachable. -->
         <provider
             android:name="androidx.core.content.FileProvider"

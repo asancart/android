@@ -6,6 +6,11 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import io.github.asancart.android.core.capture.UnparsedReason
 import io.github.asancart.android.core.capture.UnparsedSms
+import io.github.asancart.android.core.deviceapi.ReportResult
+import io.github.asancart.android.core.queue.Flush
+import io.github.asancart.android.core.queue.QueueStatus
+import io.github.asancart.android.core.queue.QueueStore
+import io.github.asancart.android.core.queue.SendError
 import io.github.asancart.android.core.queue.TransferReport
 import io.github.asancart.android.core.template.StoredTemplate
 import io.github.asancart.android.core.template.TemplateSchema
@@ -13,13 +18,14 @@ import java.time.Instant
 
 /**
  * Capture data on the phone, in app-private storage (backups are off): the unparsed list
- * (REQ-APP-015), the outgoing queue (REQ-APP-013; sending is T4.4), fingerprints of handled SMS,
- * the Parser Templates and the inbox checkpoint (REQ-APP-011). SMS text is kept only for unparsed
- * SMS and never leaves the Device (DEC-003).
+ * (REQ-APP-015), the outgoing queue (REQ-APP-013) with the reports it sent and each Profile's send
+ * and heartbeat state (T4.4), fingerprints of handled SMS, the Parser Templates and the inbox
+ * checkpoint (REQ-APP-011). SMS text is kept only for unparsed SMS and never leaves the Device
+ * (DEC-003).
  *
  * [name] null keeps the database in memory (tests).
  */
-class CaptureStore(context: Context, name: String? = "capture.db") : SQLiteOpenHelper(context, name, null, VERSION) {
+class CaptureStore(context: Context, name: String? = "capture.db") : SQLiteOpenHelper(context, name, null, VERSION), QueueStore {
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
             "CREATE TABLE unparsed (id TEXT PRIMARY KEY, profile_id TEXT NOT NULL, sender TEXT NOT NULL, body TEXT NOT NULL, " +
@@ -33,9 +39,29 @@ class CaptureStore(context: Context, name: String? = "capture.db") : SQLiteOpenH
         db.execSQL("CREATE INDEX seen_fingerprint ON seen (fingerprint)")
         db.execSQL("CREATE TABLE templates (id TEXT PRIMARY KEY, position INTEGER NOT NULL, bank_id TEXT, version INTEGER NOT NULL, custom INTEGER NOT NULL, body TEXT NOT NULL)")
         db.execSQL("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+        createSendTables(db)
     }
 
-    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        if (oldVersion < 2) createSendTables(db)
+    }
+
+    /**
+     * T4.4 (version 2): the reports the queue sent, with their result (Activity, REQ-APP-030: REJECTED
+     * ones show there), and per Profile its send retry state (REQ-APP-013, REQ-APP-014), last SMS and
+     * last heartbeat (REQ-APP-029).
+     */
+    private fun createSendTables(db: SQLiteDatabase) {
+        db.execSQL(
+            "CREATE TABLE sent (client_report_id TEXT PRIMARY KEY, profile_id TEXT NOT NULL, amount INTEGER NOT NULL, " +
+                "sms_time INTEGER NOT NULL, result TEXT NOT NULL, reason TEXT, sent_at INTEGER NOT NULL)",
+        )
+        db.execSQL("CREATE INDEX sent_profile ON sent (profile_id, sent_at)")
+        db.execSQL(
+            "CREATE TABLE profile_state (profile_id TEXT PRIMARY KEY, failures INTEGER NOT NULL DEFAULT 0, next_attempt_at INTEGER, " +
+                "last_error TEXT, stopped TEXT, last_sms_at INTEGER, last_heartbeat_at INTEGER, heartbeat_failed_at INTEGER, heartbeat_error TEXT)",
+        )
+    }
 
     /** Runs [block] in one SQLite transaction: its writes commit together, or none of them do. */
     fun <T> inTransaction(block: () -> T): T {
@@ -105,8 +131,11 @@ class CaptureStore(context: Context, name: String? = "capture.db") : SQLiteOpenH
     }
 
     /** Oldest first. */
-    fun pending(profileId: String): List<TransferReport> =
-        readableDatabase.query("outgoing", null, "profile_id = ?", arrayOf(profileId), null, null, "created_at ASC").use { c ->
+    fun pending(profileId: String): List<TransferReport> = pending(profileId, Int.MAX_VALUE)
+
+    /** The oldest [limit], oldest first (ties: insertion order). */
+    override fun pending(profileId: String, limit: Int): List<TransferReport> =
+        readableDatabase.query("outgoing", null, "profile_id = ?", arrayOf(profileId), null, null, "created_at ASC, rowid ASC", limit.toString()).use { c ->
             buildList {
                 while (c.moveToNext()) {
                     add(
@@ -122,6 +151,135 @@ class CaptureStore(context: Context, name: String? = "capture.db") : SQLiteOpenH
             }
         }
 
+    override fun pendingCount(profileId: String): Int =
+        readableDatabase.rawQuery("SELECT COUNT(*) FROM outgoing WHERE profile_id = ?", arrayOf(profileId)).use { c -> if (c.moveToFirst()) c.getInt(0) else 0 }
+
+    /** REQ-DEV-011: each item with a result leaves the queue and is kept as sent, in one transaction. */
+    override fun settle(profileId: String, results: List<Pair<TransferReport, ReportResult>>, at: Instant) {
+        inTransaction {
+            for ((report, result) in results) {
+                val gone = writableDatabase.delete("outgoing", "client_report_id = ? AND profile_id = ?", arrayOf(report.clientReportId, profileId))
+                if (gone == 0) continue
+                writableDatabase.insertWithOnConflict("sent", null, ContentValues().apply {
+                    put("client_report_id", report.clientReportId)
+                    put("profile_id", profileId)
+                    put("amount", report.amount)
+                    put("sms_time", report.smsTime.toEpochMilli())
+                    put("result", result.result.name)
+                    put("reason", result.reason)
+                    put("sent_at", at.toEpochMilli())
+                }, SQLiteDatabase.CONFLICT_REPLACE)
+            }
+            // Activity keeps the newest SENT_KEEP per Profile.
+            writableDatabase.execSQL(
+                "DELETE FROM sent WHERE profile_id = ? AND client_report_id NOT IN (SELECT client_report_id FROM sent WHERE profile_id = ? ORDER BY sent_at DESC LIMIT $SENT_KEEP)",
+                arrayOf(profileId, profileId),
+            )
+        }
+    }
+
+    /** Sent reports of every Profile, newest first (Activity). */
+    fun sent(limit: Int = SENT_KEEP): List<SentReport> =
+        readableDatabase.query("sent", null, null, null, null, null, "sent_at DESC, sms_time DESC", limit.toString()).use { c ->
+            buildList {
+                while (c.moveToNext()) {
+                    add(
+                        SentReport(
+                            clientReportId = c.getString(c.getColumnIndexOrThrow("client_report_id")),
+                            profileId = c.getString(c.getColumnIndexOrThrow("profile_id")),
+                            amount = c.getLong(c.getColumnIndexOrThrow("amount")),
+                            smsTime = Instant.ofEpochMilli(c.getLong(c.getColumnIndexOrThrow("sms_time"))),
+                            result = ReportResult.Outcome.valueOf(c.getString(c.getColumnIndexOrThrow("result"))),
+                            reason = c.getString(c.getColumnIndexOrThrow("reason")),
+                            sentAt = Instant.ofEpochMilli(c.getLong(c.getColumnIndexOrThrow("sent_at"))),
+                        ),
+                    )
+                }
+            }
+        }
+
+    /** Every queued report with its Profile, oldest first (Activity's queue tab). */
+    fun queued(): List<Pair<String, TransferReport>> =
+        readableDatabase.query("outgoing", null, null, null, null, null, "created_at ASC, rowid ASC").use { c ->
+            buildList {
+                while (c.moveToNext()) {
+                    add(
+                        c.getString(c.getColumnIndexOrThrow("profile_id")) to TransferReport(
+                            clientReportId = c.getString(c.getColumnIndexOrThrow("client_report_id")),
+                            cardKeys = c.getString(c.getColumnIndexOrThrow("card_keys")).split('\n'),
+                            amount = c.getLong(c.getColumnIndexOrThrow("amount")),
+                            smsTime = Instant.ofEpochMilli(c.getLong(c.getColumnIndexOrThrow("sms_time"))),
+                            reference = c.getString(c.getColumnIndexOrThrow("reference")),
+                        ),
+                    )
+                }
+            }
+        }
+
+    // Per-Profile send and heartbeat state (T4.4)
+
+    fun profileStates(): Map<String, ProfileSendState> =
+        readableDatabase.query("profile_state", null, null, null, null, null, null).use { c ->
+            buildMap {
+                while (c.moveToNext()) {
+                    fun long(col: String) = c.getColumnIndexOrThrow(col).let { if (c.isNull(it)) null else Instant.ofEpochMilli(c.getLong(it)) }
+                    fun str(col: String) = c.getString(c.getColumnIndexOrThrow(col))
+                    val id = str("profile_id")
+                    put(
+                        id,
+                        ProfileSendState(
+                            queue = QueueStatus(
+                                failures = c.getInt(c.getColumnIndexOrThrow("failures")),
+                                nextAttemptAt = long("next_attempt_at"),
+                                lastError = SendErrors.decode(str("last_error")),
+                                stopped = str("stopped")?.let { runCatching { Flush.Stop.valueOf(it) }.getOrNull() },
+                            ),
+                            lastSmsAt = long("last_sms_at"),
+                            lastHeartbeatAt = long("last_heartbeat_at"),
+                            heartbeatFailedAt = long("heartbeat_failed_at"),
+                            heartbeatError = SendErrors.decode(str("heartbeat_error")),
+                        ),
+                    )
+                }
+            }
+        }
+
+    fun setQueueStatus(profileId: String, q: QueueStatus) = upsertState(profileId, ContentValues().apply {
+        put("failures", q.failures)
+        put("next_attempt_at", q.nextAttemptAt?.toEpochMilli())
+        put("last_error", SendErrors.encode(q.lastError))
+        put("stopped", q.stopped?.name)
+    })
+
+    /** Keeps the latest: an inbox re-scan can handle an older SMS after a newer one. */
+    fun setLastSmsAt(profileId: String, at: Instant) {
+        inTransaction {
+            writableDatabase.insertWithOnConflict("profile_state", null, ContentValues().apply { put("profile_id", profileId) }, SQLiteDatabase.CONFLICT_IGNORE)
+            writableDatabase.execSQL(
+                "UPDATE profile_state SET last_sms_at = ? WHERE profile_id = ? AND (last_sms_at IS NULL OR last_sms_at < ?)",
+                arrayOf<Any>(at.toEpochMilli(), profileId, at.toEpochMilli()),
+            )
+        }
+    }
+
+    fun setHeartbeatSent(profileId: String, at: Instant) = upsertState(profileId, ContentValues().apply {
+        put("last_heartbeat_at", at.toEpochMilli())
+        putNull("heartbeat_failed_at")
+        putNull("heartbeat_error")
+    })
+
+    fun setHeartbeatFailed(profileId: String, at: Instant, error: SendError?) = upsertState(profileId, ContentValues().apply {
+        put("heartbeat_failed_at", at.toEpochMilli())
+        put("heartbeat_error", SendErrors.encode(error))
+    })
+
+    private fun upsertState(profileId: String, v: ContentValues) {
+        inTransaction {
+            writableDatabase.insertWithOnConflict("profile_state", null, ContentValues().apply { put("profile_id", profileId) }, SQLiteDatabase.CONFLICT_IGNORE)
+            writableDatabase.update("profile_state", v, "profile_id = ?", arrayOf(profileId))
+        }
+    }
+
     fun pendingCounts(): Map<String, Int> =
         readableDatabase.rawQuery("SELECT profile_id, COUNT(*) FROM outgoing GROUP BY profile_id", null).use { c ->
             buildMap { while (c.moveToNext()) put(c.getString(0), c.getInt(1)) }
@@ -135,6 +293,8 @@ class CaptureStore(context: Context, name: String? = "capture.db") : SQLiteOpenH
         inTransaction {
             writableDatabase.delete("outgoing", "profile_id = ?", arrayOf(profileId))
             writableDatabase.delete("unparsed", "profile_id = ?", arrayOf(profileId))
+            writableDatabase.delete("sent", "profile_id = ?", arrayOf(profileId))
+            writableDatabase.delete("profile_state", "profile_id = ?", arrayOf(profileId))
         }
     }
 
@@ -213,8 +373,51 @@ class CaptureStore(context: Context, name: String? = "capture.db") : SQLiteOpenH
     }
 
     companion object {
-        private const val VERSION = 1
+        /** 2: T4.4's sent and profile_state tables. */
+        private const val VERSION = 2
+
+        /** Sent reports kept per Profile for Activity. */
+        const val SENT_KEEP = 200
         const val KEY_INBOX_CHECKPOINT = "inbox_checkpoint"
         const val KEY_TEMPLATES_SINCE = "templates_since"
+    }
+}
+
+/** A Transfer Report the target answered (Activity): no Card Keys, reference or SMS data. */
+data class SentReport(
+    val clientReportId: String,
+    val profileId: String,
+    val amount: Long,
+    val smsTime: Instant,
+    val result: ReportResult.Outcome,
+    val reason: String?,
+    val sentAt: Instant,
+)
+
+/** A Profile's send and heartbeat state on the phone (REQ-APP-014, REQ-APP-029). */
+data class ProfileSendState(
+    val queue: QueueStatus = QueueStatus(),
+    val lastSmsAt: Instant? = null,
+    val lastHeartbeatAt: Instant? = null,
+    val heartbeatFailedAt: Instant? = null,
+    val heartbeatError: SendError? = null,
+)
+
+/** [SendError] as one text column: `A` status, code, Retry-After and message; `U` and the reason. */
+internal object SendErrors {
+    fun encode(e: SendError?): String? = when (e) {
+        null -> null
+        is SendError.Answer -> listOf("A", e.httpStatus.toString(), e.code, e.retryAfterSec?.toString().orEmpty(), e.message).joinToString("\u001F")
+        is SendError.Unreachable -> "U\u001F" + e.reason
+    }
+
+    fun decode(s: String?): SendError? {
+        if (s == null) return null
+        val f = s.split('\u001F', limit = 5)
+        return when {
+            f[0] == "U" && f.size == 2 -> SendError.Unreachable(f[1])
+            f[0] == "A" && f.size == 5 -> SendError.Answer(f[1].toIntOrNull() ?: 0, f[2], f[4], f[3].toLongOrNull())
+            else -> null
+        }
     }
 }

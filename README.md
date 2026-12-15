@@ -2,7 +2,7 @@
 
 Open-source SMS listener for [Asancart](https://github.com/asancart) (آسان‌کارت). It reads bank deposit SMS on the shop owner's phone, parses them on the device, and reports each deposit (amount, time, card, and a reference when the bank needs one) to Asancart or any backend that implements the Device API. Account balance and SMS text never leave the phone.
 
-Status: in development. Kotlin and Jetpack Compose, Persian right-to-left UI, Asancart theme, first screens (welcome, home with the default profile, activity, templates, settings), SMS capture and parsing, logging and crash reports, and the Device API client (pairing, Cards refresh, unpair). Profile setup screens and the send queue come next.
+Status: in development. Kotlin and Jetpack Compose, Persian right-to-left UI, Asancart theme, first screens (welcome, home with the default profile, activity, templates, settings), SMS capture and parsing, logging and crash reports, the Device API client (pairing, Cards refresh, unpair), and sending: the per-Profile queue with retries, heartbeats and the test heartbeat. Profile setup screens come next.
 
 ## Build
 
@@ -46,10 +46,11 @@ Packages:
 |---|---|
 | `core.profile` | Profiles (stored as JSON in app storage), API targets, Card Bindings, the rule for turning a profile on; pairing, Cards refresh and removal with unpair (`ProfileConnections`) |
 | `core.sms`, `core.template` | Incoming SMS, normalization and Parser Template engine (schema v1) |
-| `core.queue`, `core.heartbeat` | Transfer Reports, the per-target outgoing queue, heartbeat setting |
+| `core.queue`, `core.heartbeat` | Transfer Reports and the rules for sending them (`ReportSender`: batches, results, backoff, `401`), heartbeats (`HeartbeatSender`) |
 | `core.deviceapi` | Typed Device API (`/v1/device`): `HttpDeviceApi` over `HttpURLConnection` (no library), and an in-memory stub for tests and demos |
 | `profile` | Device credentials sealed with an Android Keystore key, per Profile |
-| `capture` | SMS receiver and inbox re-scan (Android side) |
+| `capture` | SMS receiver and inbox re-scan (Android side); the queue, sent reports and send state in SQLite |
+| `sending` | Runs the queues and heartbeats; one persisted JobScheduler job wakes the app when one is due and a network is up (survives reboots, waits out airplane mode) |
 | `log` | Rolling file log (5 × 1 MB), the log filter, log export, ACRA crash reports; never SMS text, balances or credentials |
 | `ui` | Screens, components and the theme (`ui/theme`, colours copied from the Asancart tokens) |
 

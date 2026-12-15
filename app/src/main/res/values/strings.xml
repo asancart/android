@@ -136,4 +136,37 @@
     <string name="crash_prompt_body">اگر برنامه از کار بیفتد، گزارش فنی آن برای آسان‌کارت فرستاده شود؟ متن پیامک، مبلغ، مانده و رمزها در آن نیست. بعداً در «تنظیمات»، بخش «گزارش‌ها» می‌توانید عوضش کنید.</string>
     <string name="crash_prompt_yes">بفرست</string>
     <string name="crash_prompt_no">نه</string>
+    <!-- Sending (T4.4): queue, heartbeat («سیگنال», REQ-APP-004), test (REQ-APP-028), revoked (REQ-APP-030). -->
+    <string name="since_now">همین حالا</string>
+    <string name="since_minutes">%1$s دقیقه</string>
+    <string name="since_hours">%1$s ساعت</string>
+    <string name="since_days">%1$s روز</string>
+    <string name="profile_test_signal">ارسال سیگنال آزمایشی</string>
+    <string name="profile_test_busy">در حال ارسال سیگنال…</string>
+    <string name="profile_test_ok_title">سیگنال رسید · %1$s</string>
+    <string name="profile_test_ok_body">این گوشی حالا در داشبورد فروشگاه آنلاین دیده می‌شود. زمان پاسخ %1$s میلی‌ثانیه.</string>
+    <string name="profile_test_bad_title">سیگنال نرسید</string>
+    <string name="profile_queue_error">آخرین ارسال: %1$s</string>
+    <string name="profile_revoked_title">سرویس دیگر این گوشی را نمی‌پذیرد</string>
+    <string name="profile_revoked_body">دستگاه در داشبورد لغو یا جدا شده است. واریزها در صف می‌مانند و چیزی از دست نمی‌رود. اگر فکر می‌کنید اشتباه شده، دوباره امتحان کنید؛ وگرنه گوشی را دوباره وصل کنید.</string>
+    <string name="notify_channel_connection">اتصال به سرویس</string>
+    <string name="notify_revoked_body">پروفایل «%1$s» دیگر ارسال نمی‌کند. واریزها در صف می‌مانند؛ برنامه را باز کنید.</string>
+    <string name="profile_try_again">دوباره امتحان کن</string>
+    <string name="profile_credential_lost_title">این پروفایل باید دوباره وصل شود</string>
+    <string name="profile_credential_lost_body">کلید اتصال روی این گوشی دیگر در دسترس نیست. واریزها در صف می‌مانند تا گوشی دوباره وصل شود.</string>
+    <string name="error_unreachable">به سرور نرسید. اینترنت گوشی را بررسی کنید.</string>
+    <string name="error_store_unavailable">حافظه امن گوشی موقتاً در دسترس نیست؛ کمی بعد دوباره امتحان می‌شود.</string>
+    <string name="error_http">سرور با خطای %1$s پاسخ داد.</string>
+    <string name="error_not_paired">این پروفایل هنوز وصل نشده است.</string>
+    <string name="sent_result_accepted">ثبت شد</string>
+    <string name="sent_result_duplicate">تکراری بود</string>
+    <string name="sent_result_rejected">پذیرفته نشد</string>
+    <string name="sent_row_detail">%1$s · %2$s</string>
+    <string name="queue_row_waiting">در انتظار ارسال</string>
+    <string name="amount_rials">%1$s ریال</string>
+    <string name="rejected_unknown_card">کارت در فروشگاه نیست یا تأیید نشده است</string>
+    <string name="rejected_mixed_banks">کارت‌ها از بانک‌های مختلف‌اند</string>
+    <string name="rejected_missing_reference">شماره پیگیری که بانک لازم دارد خوانده نشد</string>
+    <string name="rejected_invalid_amount">مبلغ معتبر نیست</string>
+    <string name="rejected_invalid_item">اطلاعات واریز ناقص بود</string>
 </resources>

@@ -66,6 +66,10 @@ class CaptureService(
     /** Pending Transfer Reports per Profile id (REQ-APP-014). */
     val queueSizes: StateFlow<Map<String, Int>> = queueState.asStateFlow()
 
+    /** Called after a Transfer Report was queued, so sending starts at once (T4.4, REQ-APP-013). */
+    @Volatile
+    var onQueued: () -> Unit = {}
+
     /** App start: templates if there are none yet, then the inbox re-scan (REQ-APP-011). */
     fun start(): Job = scope.launch {
         publish()
@@ -75,8 +79,10 @@ class CaptureService(
 
     /** From [SmsReceiver] (REQ-APP-010). */
     fun onReceived(messages: List<IncomingSms>): Job = scope.launch {
-        for (sms in messages) handleOnce(sms)
+        var queued = false
+        for (sms in messages) if (handleOnce(sms) == Handled.QUEUED) queued = true
         publish()
+        if (queued) onQueued()
     }
 
     fun rescan(): Job = scope.launch { rescanNow() }
@@ -89,6 +95,7 @@ class CaptureService(
         refreshTemplatesNow()
         val templates = store.templates().map { it.template }
         val entries = store.unparsed().filter { id == null || it.id == id }
+        var queued = false
         for (u in entries) {
             val profile = profiles.profiles.value.firstOrNull { it.id == u.profileId } ?: continue
             when (val d = processor.reread(u.sms, profile, templates)) {
@@ -99,6 +106,7 @@ class CaptureService(
                         store.deleteUnparsed(u.id)
                     }
                     log.info("unparsed_reread", "result" to "report", "profile_id" to d.profileId, "template" to d.templateName)
+                    queued = true
                 }
                 is CaptureDecision.Ignored -> {
                     store.deleteUnparsed(u.id)
@@ -111,6 +119,7 @@ class CaptureService(
             }
         }
         publish()
+        if (queued) onQueued()
     }
 
     /**
@@ -136,8 +145,11 @@ class CaptureService(
         publish()
     }
 
-    /** The Profile's queued Transfer Reports, oldest first (sending: T4.4). */
+    /** The Profile's queued Transfer Reports, oldest first. */
     fun pending(profileId: String): List<TransferReport> = store.pending(profileId)
+
+    /** Pending counts again, after the queue sent some (T4.4). */
+    fun refreshQueueSizes(): Job = scope.launch { publish() }
 
     /** Waits until everything queued before this call is done. */
     suspend fun idle() = withContext(dispatcher) {}
@@ -168,17 +180,25 @@ class CaptureService(
         }
         val rows = inbox.readSince(checkpoint)
         var handled = 0
-        for (row in rows) if (handleOnce(IncomingSms(row.address, row.body, Instant.ofEpochMilli(row.dateMillis)))) handled++
+        var queued = false
+        for (row in rows) {
+            val h = handleOnce(IncomingSms(row.address, row.body, Instant.ofEpochMilli(row.dateMillis)))
+            if (h != Handled.SEEN) handled++
+            if (h == Handled.QUEUED) queued = true
+        }
         rows.maxOfOrNull { it.dateMillis }?.let { store.setMeta(CaptureStore.KEY_INBOX_CHECKPOINT, it.toString()) }
         store.pruneSeen(now.minus(SEEN_KEEP))
         if (rows.isNotEmpty()) log.info("inbox_rescan", "rows" to rows.size, "handled" to handled)
         publish()
+        if (queued) onQueued()
     }
 
-    /** Handles [sms] unless the receiver or an earlier re-scan already did. True when handled now. */
-    private fun handleOnce(sms: IncomingSms): Boolean {
+    private enum class Handled { SEEN, DONE, QUEUED }
+
+    /** Handles [sms] unless the receiver or an earlier re-scan already did ([Handled.SEEN]). */
+    private fun handleOnce(sms: IncomingSms): Handled {
         val fp = fingerprint(sms)
-        if (store.seenNear(fp, sms.receivedAt, SAME_SMS_WINDOW.toMillis())) return false
+        if (store.seenNear(fp, sms.receivedAt, SAME_SMS_WINDOW.toMillis())) return Handled.SEEN
         val templates = store.templates().map { it.template }
         val decisions = processor.process(sms, profiles.profiles.value, templates)
         // One transaction: a crash before the SMS is marked seen leaves no queued report either, so
@@ -192,6 +212,8 @@ class CaptureService(
                 }
             }
             store.markSeen(fp, sms.receivedAt)
+            // REQ-APP-029 "time since last SMS": an SMS on one of the Profile's bound senders.
+            for (d in decisions) store.setLastSmsAt(d.profileId, sms.receivedAt)
         }
         for (d in decisions) {
             when (d) {
@@ -200,7 +222,7 @@ class CaptureService(
                 is CaptureDecision.Unparsed -> log.info("sms_unparsed", "profile_id" to d.profileId, "reason" to d.reason)
             }
         }
-        return true
+        return if (decisions.any { it is CaptureDecision.Report }) Handled.QUEUED else Handled.DONE
     }
 
     private fun publish() {

@@ -25,5 +25,19 @@ object TimeFormat {
         }
     }
 
+    /** Time since [at], as on Home's stats (REQ-APP-029): «همین حالا», «۵ دقیقه», «۳ ساعت», «۲ روز». */
+    fun since(context: Context, at: Instant, now: Instant = Instant.now()): String {
+        val s = java.time.Duration.between(at, now).seconds.coerceAtLeast(0)
+        return when {
+            s < 60 -> context.getString(R.string.since_now)
+            s < 3600 -> context.getString(R.string.since_minutes, PersianFormat.number(s / 60))
+            s < 86_400 -> context.getString(R.string.since_hours, PersianFormat.number(s / 3600))
+            else -> context.getString(R.string.since_days, PersianFormat.number(s / 86_400))
+        }
+    }
+
+    /** «۱۴:۲۱» */
+    fun clock(at: Instant): String = format("HH:mm", Date.from(at))
+
     private fun format(pattern: String, date: Date): String = SimpleDateFormat(pattern, PERSIAN).format(date)
 }

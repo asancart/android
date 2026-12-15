@@ -1,0 +1,196 @@
+package io.github.asancart.android.core.queue
+
+import io.github.asancart.android.core.deviceapi.ApiResult
+import io.github.asancart.android.core.deviceapi.ErrorCode
+import io.github.asancart.android.core.deviceapi.ReportResult
+import io.github.asancart.android.core.profile.EventSink
+import io.github.asancart.android.core.profile.SendAccess
+import java.time.Duration
+import java.time.Instant
+import kotlin.random.Random
+
+/**
+ * The outgoing queue on disk, one per Profile (one Profile is one API target, REQ-APP-020). The app
+ * keeps it in SQLite; tests in memory.
+ */
+interface QueueStore {
+    /** The oldest [limit] Transfer Reports of [profileId], oldest first. */
+    fun pending(profileId: String, limit: Int): List<TransferReport>
+
+    fun pendingCount(profileId: String): Int
+
+    /**
+     * REQ-DEV-011: every item with a result leaves the queue, in one transaction, and is recorded as
+     * sent with its result (REJECTED ones show in Activity, REQ-APP-030). Items already gone are skipped.
+     */
+    fun settle(profileId: String, results: List<Pair<TransferReport, ReportResult>>, at: Instant)
+}
+
+/**
+ * Sends a Profile's queue (REQ-APP-013, REQ-DEV-002, REQ-DEV-011): batches of at most
+ * [BATCH] in queue order, each with `device_time` set by the adapter per attempt. An item leaves the
+ * queue only with a result (ACCEPTED, DUPLICATE or REJECTED); on any other answer everything stays
+ * and the caller retries later ([Flush.Retry]). A resend keeps its `client_report_id`, so the target
+ * answers its original result (REQ-DEV-010) and nothing is reported twice.
+ *
+ * A `401` marks the Profile revoked for the pairing that sent it ([onUnauthorized]) and stops
+ * sending: no retry loop (REQ-APP-030). A Profile revoked or with its credential lost sends nothing
+ * (REQ-APP-030a); a credential store out of service is retried as an unreachable target (T4.34).
+ *
+ * Logs carry the Profile id, counts, results and error codes only: never amounts, Card Keys or the
+ * credential (REQ-OPS-011).
+ */
+class ReportSender(
+    private val store: QueueStore,
+    private val access: (profileId: String) -> SendAccess,
+    private val onUnauthorized: (profileId: String, deviceId: String) -> Unit,
+    private val events: EventSink = EventSink { _, _ -> },
+    private val clock: () -> Instant = Instant::now,
+) {
+    suspend fun flush(profileId: String): Flush {
+        var sent = 0
+        val settledIds = HashSet<String>()
+        while (true) {
+            val batch = store.pending(profileId, BATCH)
+            // A store that kept a settled item would make this loop forever; stop and try later instead.
+            if (batch.any { it.clientReportId in settledIds }) return retry(profileId, SendError.Answer(0, QUEUE_NOT_SETTLED, ""), sent)
+            if (batch.isEmpty()) {
+                if (sent > 0) events.event("queue_flushed", "profile_id" to profileId, "sent" to sent)
+                return Flush.Done(sent)
+            }
+            val a = when (val x = access(profileId)) {
+                is SendAccess.Ready -> if (x.revoked) return stopped(profileId, Flush.Stop.REVOKED, sent) else x
+                SendAccess.Revoked -> return stopped(profileId, Flush.Stop.REVOKED, sent)
+                SendAccess.CredentialLost -> return stopped(profileId, Flush.Stop.CREDENTIAL_LOST, sent)
+                SendAccess.NotPaired -> return stopped(profileId, Flush.Stop.NOT_PAIRED, sent)
+                SendAccess.Gone -> return stopped(profileId, Flush.Stop.GONE, sent)
+                SendAccess.StoreUnavailable -> return retry(profileId, SendError.Unreachable(STORE_UNAVAILABLE), sent)
+            }
+            when (val r = a.api.submitReports(batch)) {
+                is ApiResult.Ok -> {
+                    val byId = r.value.associateBy { it.clientReportId }
+                    val settled = batch.mapNotNull { item -> byId[item.clientReportId]?.let { item to it } }
+                    if (settled.size != batch.size) {
+                        // The adapter checks the count; results for other keys are an invalid answer.
+                        return retry(profileId, SendError.Answer(200, ErrorCode.INVALID_RESPONSE, ""), sent)
+                    }
+                    store.settle(profileId, settled, clock())
+                    settled.forEach { settledIds += it.first.clientReportId }
+                    sent += settled.size
+                    val counts = settled.groupingBy { it.second.result }.eachCount()
+                    events.event(
+                        "reports_sent",
+                        "profile_id" to profileId,
+                        "accepted" to (counts[ReportResult.Outcome.ACCEPTED] ?: 0),
+                        "duplicate" to (counts[ReportResult.Outcome.DUPLICATE] ?: 0),
+                        "rejected" to (counts[ReportResult.Outcome.REJECTED] ?: 0),
+                    )
+                    for ((_, res) in settled) {
+                        if (res.result == ReportResult.Outcome.REJECTED) events.event("report_rejected", "profile_id" to profileId, "reason" to res.reason)
+                    }
+                }
+                is ApiResult.Error -> {
+                    if (r.unauthorized) {
+                        onUnauthorized(profileId, a.deviceId)
+                        return stopped(profileId, Flush.Stop.REVOKED, sent)
+                    }
+                    return retry(profileId, SendError.Answer(r.httpStatus, r.code, r.message, r.retryAfterSec), sent)
+                }
+                is ApiResult.Unreachable -> return retry(profileId, SendError.Unreachable(r.reason), sent)
+                ApiResult.NoCredential -> return stopped(profileId, Flush.Stop.CREDENTIAL_LOST, sent)
+            }
+        }
+    }
+
+    private fun stopped(profileId: String, why: Flush.Stop, sent: Int): Flush {
+        events.event("queue_stopped", "profile_id" to profileId, "reason" to why.name.lowercase(), "sent" to sent, "pending" to store.pendingCount(profileId))
+        return Flush.Stopped(why, sent)
+    }
+
+    private fun retry(profileId: String, error: SendError, sent: Int): Flush {
+        events.event("queue_send_failed", "profile_id" to profileId, *error.logFields(), "sent" to sent, "pending" to store.pendingCount(profileId))
+        return Flush.Retry(error, sent)
+    }
+
+    companion object {
+        /** REQ-DEV-002: 1..100 items a request. */
+        const val BATCH = 100
+
+        /** [SendError.Unreachable.reason] when the credential store can't be read (T4.34). */
+        const val STORE_UNAVAILABLE = "credential_store_unavailable"
+
+        /** Not a contract code: the queue on the phone still held an item it had settled. */
+        const val QUEUE_NOT_SETTLED = "QUEUE_NOT_SETTLED"
+    }
+}
+
+/** The outcome of one [ReportSender.flush]. */
+sealed interface Flush {
+    /** Every item reached the target: the queue is empty. */
+    data class Done(val sent: Int) : Flush
+
+    /** Something stays: send again later, after [QueueStatus.nextAttemptAt]. */
+    data class Retry(val error: SendError, val sent: Int) : Flush
+
+    /** Nothing is sent until the user acts (pairs again) or the Profile changes; no retry loop. */
+    data class Stopped(val why: Stop, val sent: Int) : Flush
+
+    enum class Stop { REVOKED, CREDENTIAL_LOST, NOT_PAIRED, GONE }
+}
+
+/** Why a send or heartbeat didn't get through: what the app shows (REQ-APP-014, REQ-APP-028). */
+sealed interface SendError {
+    /** The target answered an error ([httpStatus] 0: found on the phone before a request). */
+    data class Answer(val httpStatus: Int, val code: String, val message: String, val retryAfterSec: Long? = null) : SendError
+
+    /** No answer: no network, the target down, a timeout, or the credential store out of service. */
+    data class Unreachable(val reason: String) : SendError
+
+    fun logFields(): Array<Pair<String, Any?>> = when (this) {
+        is Answer -> arrayOf("http" to httpStatus, "code" to code)
+        is Unreachable -> arrayOf("reason" to reason)
+    }
+}
+
+/**
+ * A queue's retry state (REQ-APP-013, REQ-APP-014): how many sends in a row failed, when to try
+ * again, the last error, and whether sending stopped for good until the user acts.
+ */
+data class QueueStatus(
+    val failures: Int = 0,
+    val nextAttemptAt: Instant? = null,
+    val lastError: SendError? = null,
+    val stopped: Flush.Stop? = null,
+) {
+    /** The status after [flush] ended at [now]. */
+    fun after(flush: Flush, now: Instant, random: Random = Random.Default): QueueStatus = when (flush) {
+        is Flush.Done -> QueueStatus()
+        is Flush.Stopped -> QueueStatus(stopped = flush.why, lastError = lastError)
+        is Flush.Retry -> {
+            // Something got through: the target is up again, so the backoff starts over.
+            val n = if (flush.sent > 0) 1 else failures + 1
+            QueueStatus(n, now.plus(Backoff.delay(n, flush.error, random)), flush.error)
+        }
+    }
+}
+
+/**
+ * REQ-DEV-011 backoff (my call): 30 s after the first failure, doubling up to 30 minutes, ±20 % so
+ * many phones don't retry in step. A `429` waits its `Retry-After` when that is longer. An unreachable
+ * target waits at most 5 minutes: the app also sends at once when the network returns (REQ-APP-013).
+ */
+object Backoff {
+    val FIRST: Duration = Duration.ofSeconds(30)
+    val MAX: Duration = Duration.ofMinutes(30)
+    val MAX_UNREACHABLE: Duration = Duration.ofMinutes(5)
+
+    fun delay(failures: Int, error: SendError?, random: Random = Random.Default): Duration {
+        val cap = if (error is SendError.Unreachable) MAX_UNREACHABLE else MAX
+        val base = FIRST.multipliedBy(1L shl (failures - 1).coerceIn(0, 16)).coerceAtMost(cap)
+        val jittered = Duration.ofMillis((base.toMillis() * (0.8 + 0.4 * random.nextDouble())).toLong())
+        val retryAfter = (error as? SendError.Answer)?.retryAfterSec?.let { Duration.ofSeconds(it) }
+        return if (retryAfter != null && retryAfter > jittered) retryAfter else jittered
+    }
+
+    private fun Duration.coerceAtMost(max: Duration) = if (this > max) max else this
+}
