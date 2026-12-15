@@ -73,6 +73,8 @@ class RegexDialectCases(json: String = resource()) {
         for (e in refused) {
             val c = e.jsonObject
             val pattern = c.string("pattern")!!
+            // T2.76: a refused case may name the template's flags; the dialect check reads none.
+            val flags = c.string("flags") ?: ""
             val tokens = c.strings("tokens")
             fun bad(m: String) {
                 failures += "refused ${show(pattern)}: $m"
@@ -80,14 +82,14 @@ class RegexDialectCases(json: String = resource()) {
             val found = PortableRegex.dialectViolations(pattern)
             if (found != tokens) bad("tokens ${found.map(::show)}, expected ${tokens.map(::show)}")
             try {
-                PortableRegex.compile(pattern)
+                PortableRegex.compile(pattern, flags)
                 bad("compiled")
             } catch (x: PortableRegex.DialectViolation) {
                 if (x.tokens != tokens) bad("exception tokens ${x.tokens.map(::show)}")
             } catch (x: PortableRegex.InvalidPattern) {
                 bad("code regex instead of dialect: ${x.message}")
             }
-            val errors = schemaErrors(pattern, "")
+            val errors = schemaErrors(pattern, flags)
             val dialect = errors.filter { it.code == TemplateSchema.Code.DIALECT }
             if (dialect.map { it.detail } != tokens || dialect.any { it.path != "pattern" }) bad("schema dialect errors $dialect")
             if (errors.any { it.code == TemplateSchema.Code.REGEX }) bad("schema also reports regex: $errors")

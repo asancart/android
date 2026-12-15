@@ -9,7 +9,7 @@ import kotlin.test.assertTrue
 /**
  * REQ-DEV-041's empty-match rule (T2.32, which replaces T2.19's empty-iteration rule; bounds read as
  * numbers, T2.34), lookahead rule (T2.23), bound rule (T2.59), exactly-once rule (T2.58) and loop
- * rule (T2.60, T2.66), as device-api.md states them. The doc's examples first, then the admin engine's and the server
+ * rule (T2.60, T2.66, T2.76), as device-api.md states them. The doc's examples first, then the admin engine's and the server
  * port's own cases (frontend `dialectRules.test.ts`, backend `EmptyMatchRuleTest`,
  * `LookaheadRuleTest`, `BoundRuleTest`). The shared `regex-dialect-cases.json` holds them too, for
  * every engine, on the JVM and on ICU.
@@ -160,7 +160,7 @@ class DialectRulesTest {
         // An alternative can when every item in it can.
         refused("^(?:a?b*(?:c|))+$", "+")
         refused("^(?:a?b*c)+$", "+") // can't match empty; refused by the loop rule (T2.60)
-        inside("^(?:,a?bc)+$") // delimited by the comma (T2.60)
+        refused("^(?:,a?bc)+$", "+") // delimited by the comma (T2.60), but b and c sit beside a? (T2.76)
     }
 
     @Test
@@ -391,6 +391,65 @@ class DialectRulesTest {
     }
 
     @Test
+    fun `loop rule - a delimited group holds only its delimiter and its variable item, the doc's refused examples (T2-76)`() {
+        // ICU stalled on these (qa-35, docs-14): a character item beside the delimiter and the variable item.
+        refused("^(?:[\\d,]+,\\sK)+$", "+")
+        refused("^(?:([\\d,]+,)\\sK){1,}$", "{1,}")
+        refused("^(?:[a-]+\\S\\n)*$", "*")
+        refused("^x(?:[a-]+\\S\\n){0,}$", "{0,}")
+        refused("^(?:(\\d+,)\\sK)+$", "+")
+        refused("^(?:K([\\d,]+,))+$", "+")
+        // The rule reads no flags: the same with flag i.
+        assertEquals(listOf("*"), assertFailsWith<PortableRegex.DialectViolation> { PortableRegex.compile("^(?:[a-]+\\S\\n)*$", "i") }.tokens)
+        // Lazy and bounded quantifiers, the token as written.
+        refused("^(?:[\\d,]+,\\sK)+?$", "+?")
+        refused("^(?:[\\d,]+,\\sK){2,5}$", "{2,5}")
+        refused("^(?:[\\d,]+?,\\sK){10}$", "{10}")
+    }
+
+    @Test
+    fun `loop rule - a delimited group holds only its delimiter and its variable item, the doc's allowed examples (T2-76)`() {
+        allowed("^(?:-(?:ab)+)*$", "-ab-abab")
+        noMatch("^(?:-(?:ab)+)*$", "-a")
+        allowed("^(?:[\\d,]+K)+$", "7,K77,K")
+        noMatch("^(?:[\\d,]+K)+$", "7,K!")
+        allowed("^(?:K[\\d,]+)+$", "K7,K7")
+        noMatch("^(?:K[\\d,]+)+$", "7,")
+        allowed("^(?:a(?:b?){1})+$", "aab")
+        // The T2.60 examples stay allowed, the official loop among them.
+        inside("^\\d+(?:\\.\\d+)+$")
+        inside("^(?:[^\\n]*\\n)*x$")
+        inside("^(?:,\\d+){0,3}$")
+        inside("^(?:k[^k]+)+$")
+    }
+
+    @Test
+    fun `loop rule - the carrier holds every other character item, at any depth (T2-76)`() {
+        // The carrier is a group: all its character items count, nested ones and lookaheads too.
+        inside("^(?:-(?:a(?:b)c)+)+$")
+        inside("^(?:-(?:a(?=b)b)+)+$")
+        inside("^(?:,(?:\\d+))+$") // the carrier sits inside an unquantified group
+        inside("^(?:,(?:(?:\\d)+))+$")
+        inside("^(?:(?:ab)+c)+$")
+        inside("^(?:a(?:b?){1})+$")
+        // A fixed item beside them, first, last, inside another group or a lookahead, quantified or not.
+        refused("^(?:,a?bc)+$", "+")
+        refused("^(?:,a{1,3}b)+$", "+")
+        refused("^(?:,(?=\\d+)\\d)+$", "+")
+        refused("^(?:,(?:x)\\d+)+$", "+")
+        refused("^(?:,x{2}\\d+)+$", "+")
+        refused("^(?:,\\d+(?=y))+$", "+")
+        refused("^(?:k\\d{2,}x)+$", "+") // T2.60 allowed it
+        refused("^(?:-(?:ab)+c)*$", "*")
+        refused("^(?:-(?:a(?:b?){1})c)+$", "+")
+        // A fixed group (no variable quantifier) may hold anything.
+        inside("^(?:,\\d{3}x)+$")
+        // A refused item is a character item too: only its own token, the group stays delimited or not by count.
+        refused("^(?:,\\w\\d+)+$", "\\w", "+")
+        refused("^(?:x\\w+)+$", "\\w")
+    }
+
+    @Test
     fun `loop rule - n greater than m is not a variable quantifier (T2-66)`() {
         // A fixed group: inside the dialect, and {2,1} doesn't compile, code regex.
         inside("^(?:a{2,1})+$")
@@ -402,7 +461,7 @@ class DialectRulesTest {
         refused("^(?:\\d\\d{1,3})+$", "+")
         inside("^(?:a{1,3}b)+$") // delimited by its last b
         inside("^(?:a{3,003}b)+$")
-        inside("^(?:,a{1,3}b)+$")
+        refused("^(?:,a{1,3}b)+$", "+") // b beside the delimiter and the variable item (T2.76)
     }
 
     @Test
@@ -422,7 +481,8 @@ class DialectRulesTest {
         inside("^(?:,(?:\\d+))+$")
         refused("^(?:,(?:\\d+)?)+$", "+") // the inner + and the inner group's ?
         refused("^(?:,(?:\\d|x))+$", "+") // a | at any depth
-        inside("^(?:,(?=\\d+)\\d)+$") // the lookahead's + is the one variable quantifier
+        inside("^(?:,(?=\\d+))+$") // the lookahead's + is the one variable quantifier
+        refused("^(?:,(?=\\d+)\\d)+$", "+") // and \d beside it (T2.76)
         refused("^(?:,(?=a|b)\\d+)+$", "+") // a | in a lookahead
         refused("^(?:,(?=,)\\d+)+$", "+") // the lookahead's , matches the delimiter
         // The inner group, fixed itself, makes the outer one vary.
@@ -443,7 +503,8 @@ class DialectRulesTest {
         refused("^(?:.\\d+)+$", "+") // nor .
         refused("^(?:,{2}\\d+)+$", "+") // a quantified one isn't a delimiter
         refused("^(?:(?:,)\\d+)+$", "+") // nor is a group
-        inside("^(?:,(?:x)\\d+)+$")
+        inside("^(?:,(?:\\d)+)+$")
+        refused("^(?:,(?:x)\\d+)+$", "+") // x beside the delimiter and the variable item (T2.76)
     }
 
     @Test
