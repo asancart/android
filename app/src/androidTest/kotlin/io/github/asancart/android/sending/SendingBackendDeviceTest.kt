@@ -37,7 +37,8 @@ import java.time.Instant
  * T4.4 on a device against a running backend (wt/tools/logs/T4.4-a11/e2e.sh seeds a Shop with a
  * VERIFIED Card and pairing codes and passes them as instrumentation arguments; without them each
  * test is skipped). Arguments: `sendBaseUrl` (the target as typed), `sendCardKey`, `sendCode`, and
- * for the app's own steps `sendReportId`.
+ * for the app's own steps `sendReportId` and `sendAmount`. Every report has its own amount: the same
+ * amount, Card and time again would be a DUPLICATE of the first (REQ-DEV-013).
  *
  * [queueResultsIdempotencyAndOffline] runs its own sender on the device's storage. The `app...`
  * steps use the app as installed (its Profiles, queue and send job) and leave the rest to the script:
@@ -85,7 +86,8 @@ class SendingBackendDeviceTest {
         val connections = ProfileConnections(profiles, credentials, { tt, c -> HttpDeviceApi(tt.baseUrl, c, AppContainer.USER_AGENT) }, BuildConfig.VERSION_NAME, { "own" })
         val own = profiles.ensureDefaultProfile("own")
         profiles.save(own.copy(target = t))
-        assertTrue(connections.pair(own.id, code!!, Build.MODEL) is ApiResult.Ok)
+        val paired = connections.pair(own.id, code!!, Build.MODEL)
+        assertTrue(paired.toString(), paired is ApiResult.Ok)
         profiles.update(own.id) { it.copy(enabled = true, enabledAt = Instant.now(), heartbeat = HeartbeatSetting(true, 600)) }
         val jobs = object : SendJobs(context) {
             override fun schedule(at: Instant?, now: Instant) = Unit
@@ -150,7 +152,8 @@ class SendingBackendDeviceTest {
         assumeTrue("not an e2e step", baseUrl != null && code != null && reportId != null && args.getString("sendStep") == "pair-and-queue")
         val p = app.profiles.profiles.value.firstOrNull { it.id == APP_PROFILE } ?: Profile(id = APP_PROFILE, name = "e2e", target = target())
         app.profiles.save(p)
-        assertTrue(app.connections.pair(APP_PROFILE, code!!, Build.MODEL) is ApiResult.Ok)
+        val paired = app.connections.pair(APP_PROFILE, code!!, Build.MODEL)
+        assertTrue(paired.toString(), paired is ApiResult.Ok)
         app.profiles.update(APP_PROFILE) { it.copy(enabled = true, enabledAt = Instant.now()) }
         queue(reportId!!)
     }
@@ -164,7 +167,8 @@ class SendingBackendDeviceTest {
     }
 
     private suspend fun queue(reportId: String) {
-        app.captureStore.enqueue(APP_PROFILE, report(reportId), Instant.now())
+        val amount = args.getString("sendAmount")!!.toLong()
+        app.captureStore.enqueue(APP_PROFILE, report(reportId, amount = amount), Instant.now())
         app.sending.runDue()
         assertEquals(1, app.captureStore.pendingCount(APP_PROFILE))
         val q = app.sending.queueStatus(APP_PROFILE)
@@ -190,7 +194,7 @@ class SendingBackendDeviceTest {
         assertEquals(0, app.captureStore.pendingCount(APP_PROFILE))
         val sent = app.captureStore.sent().filter { it.profileId == APP_PROFILE }
         Log.i(TAG, "app sent: ${sent.map { "${it.clientReportId} ${it.result}" }}")
-        assertTrue(sent.isNotEmpty() && sent.all { it.result == ReportResult.Outcome.ACCEPTED })
+        assertTrue(sent.toString(), sent.isNotEmpty() && sent.all { it.result == ReportResult.Outcome.ACCEPTED })
     }
 
     companion object {
