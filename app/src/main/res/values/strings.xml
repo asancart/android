@@ -149,6 +149,8 @@
     <string name="profile_queue_error">آخرین ارسال: %1$s</string>
     <string name="profile_revoked_title">سرویس دیگر این گوشی را نمی‌پذیرد</string>
     <string name="profile_revoked_body">دستگاه در داشبورد لغو یا جدا شده است. واریزها در صف می‌مانند و چیزی از دست نمی‌رود. اگر فکر می‌کنید اشتباه شده، دوباره امتحان کنید؛ وگرنه گوشی را دوباره وصل کنید.</string>
+    <string name="notify_channel_connection">اتصال به سرویس</string>
+    <string name="notify_revoked_body">پروفایل «%1$s» دیگر ارسال نمی‌کند. واریزها در صف می‌مانند؛ برنامه را باز کنید.</string>
     <string name="profile_try_again">دوباره امتحان کن</string>
     <string name="profile_credential_lost_title">این پروفایل باید دوباره وصل شود</string>
     <string name="profile_credential_lost_body">کلید اتصال روی این گوشی دیگر در دسترس نیست. واریزها در صف می‌مانند تا گوشی دوباره وصل شود.</string>

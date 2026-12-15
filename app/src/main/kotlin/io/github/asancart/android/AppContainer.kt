@@ -17,6 +17,7 @@ import io.github.asancart.android.log.AppLog
 import io.github.asancart.android.log.CrashReportPrefs
 import io.github.asancart.android.log.FileLog
 import io.github.asancart.android.profile.KeystoreCredentialStore
+import io.github.asancart.android.sending.RevokeNotifier
 import io.github.asancart.android.sending.SendJobs
 import io.github.asancart.android.sending.SendingService
 import io.github.asancart.android.settings.SettingsStore
@@ -95,6 +96,7 @@ class AppContainer(
         log = log,
         appVersion = BuildConfig.VERSION_NAME,
         onQueueChanged = { capture.refreshQueueSizes() },
+        onRevoked = RevokeNotifier(app)::notify,
     )
 
     init {

@@ -54,6 +54,8 @@ class SendingService(
     appVersion: String,
     /** Pending counts changed: the capture's queue sizes are published again. */
     private val onQueueChanged: () -> Unit = {},
+    /** A Profile became revoked, by any call's `401` (REQ-APP-030: one notification). */
+    private val onRevoked: (Profile) -> Unit = {},
     private val clock: () -> Instant = Instant::now,
     private val random: Random = Random.Default,
 ) {
@@ -96,6 +98,15 @@ class SendingService(
     fun start() {
         scope.launch { publish() }
         kick()
+        scope.launch {
+            // Only a change seen while the app runs: one already revoked at start was told before.
+            var revoked = profiles.profiles.value.filter { it.revoked }.map { it.id }.toSet()
+            profiles.profiles.collect { list ->
+                val now = list.filter { it.revoked }
+                for (p in now) if (p.id !in revoked) onRevoked(p)
+                revoked = now.map { it.id }.toSet()
+            }
+        }
         scope.launch {
             // Switch, pairing, revoked state or heartbeat setting changed: queues and heartbeats follow.
             profiles.profiles.map { list -> list.map { Triple(it.id, it.connection, Pair(it.enabled, it.heartbeat)) } }

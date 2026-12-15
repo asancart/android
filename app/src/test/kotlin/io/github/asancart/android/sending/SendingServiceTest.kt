@@ -294,4 +294,23 @@ class SendingServiceTest {
         store.close()
         context.deleteDatabase("t44-v1.db")
     }
+
+    @Test
+    fun aProfileRevokedWhileTheAppRunsIsNotifiedOnce() = runBlocking<Unit> {
+        val store = CaptureStore(context, null).apply { queue(1) }
+        val told = Collections.synchronizedList(mutableListOf<String>())
+        val s = SendingService(store, profiles, connections, jobs, AppLog.forBuild(false), "0.1.0", clock = { now }, random = mid, onRevoked = { told += it.id })
+        s.start()
+        api.reportsAnswer = { ApiResult.Error(401, ErrorCode.UNAUTHORIZED, "") }
+        s.runDue()
+        for (i in 0 until 50) if (told.isEmpty()) Thread.sleep(20)
+        now = now.plusSeconds(3600)
+        s.runDue()
+        Thread.sleep(200)
+        assertEquals(listOf("p1"), told)
+        // The notification itself, under Robolectric: posted on the connection channel.
+        RevokeNotifier(context).notify(profiles.profiles.value.single())
+        val nm = context.getSystemService(android.app.NotificationManager::class.java)
+        assertEquals(1, org.robolectric.Shadows.shadowOf(nm).allNotifications.size)
+    }
 }
