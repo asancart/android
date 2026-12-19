@@ -33,6 +33,11 @@ configurations.configureEach {
 // never committed. The fixture tests skip when it is missing.
 sourceSets.named("test") { resources.srcDir(rootProject.file("fixtures")) }
 
+// REQ-DEV-058 (T2.74): the JDK's java.util.regex recurses per iteration of a repeated group, so the engine's JVM
+// tests run every match on a thread with a 32 MB stack, where the JDK matches what ICU (the Device) and the admin
+// engine match. Android needs no such thread: ICU keeps its backtrack stack on the heap.
+tasks.test { jvmArgs("-Xss32m") }
+
 dependencies {
     api(libs.kotlinx.coroutines.core)
     implementation(libs.kotlinx.serialization.json)

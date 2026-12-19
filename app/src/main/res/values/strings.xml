@@ -84,6 +84,7 @@
     <string name="reason_short_ambiguous">دو شنونده یک فرستنده دارند</string>
     <string name="reason_short_no_templates">قالبی برای این فرستنده نیست</string>
     <string name="reason_short_no_binding">شنونده‌ای برای این فرستنده نیست</string>
+    <string name="reason_short_text_too_long">پیامک بیش از اندازه بلند است</string>
     <string name="reason_no_match">متن با هیچ‌کدام از قالب‌های این فرستنده جور نشد. احتمالاً بانک شکل پیامک را عوض کرده است.</string>
     <string name="reason_bad_amount">یک قالب متن را خواند، ولی مبلغ آن یک عدد درست نبود.</string>
     <string name="reason_direction">یک قالب متن را خواند، ولی نوع تراکنش نه در فهرست واریزهاست و نه در فهرست برداشت‌ها.</string>
@@ -91,6 +92,7 @@
     <string name="reason_ambiguous">در این پروفایل دو شنونده کارت این فرستنده را گوش می‌دهند و معلوم نیست واریز مال کدام کارت است. کارت‌ها را در یک شنونده بگذارید.</string>
     <string name="reason_no_templates">هنوز هیچ قالبی برای این فرستنده روی گوشی نیست. قالب‌ها را به‌روز کنید.</string>
     <string name="reason_no_binding">این پروفایل دیگر شنونده‌ای برای این فرستنده ندارد.</string>
+    <string name="reason_text_too_long">این پیامک بیش از ۱۰۰۰ نویسه دارد. قالب‌ها فقط پیامک‌های کوتاه‌تر را می‌خوانند و پیامک واریز بانک هیچ‌وقت این‌قدر بلند نیست.</string>
     <string name="time_today">امروز %1$s</string>
     <string name="time_yesterday">دیروز %1$s</string>
 
