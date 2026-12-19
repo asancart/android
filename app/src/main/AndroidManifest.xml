@@ -7,7 +7,7 @@
     <uses-permission android:name="android.permission.READ_SMS" />
     <!-- The Device API over HTTPS (REQ-DEV-033, T4.3). -->
     <uses-permission android:name="android.permission.INTERNET" />
-    <!-- Sending (T4.4, REQ-APP-013): the send job waits for a network and is kept across reboots. -->
+    <!-- Sending (T4.4, REQ-APP-013): the send job waits for a network and is set again after a reboot. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- Permissions screen (REQ-APP-026): battery optimization exemption, notifications. -->
@@ -46,6 +46,14 @@
             android:permission="android.permission.BROADCAST_SMS">
             <intent-filter>
                 <action android:name="android.provider.Telephony.SMS_RECEIVED" />
+            </intent-filter>
+        </receiver>
+        <!-- T4.4: a new wake-up after a reboot, whatever the phone's clock did. Only the system may deliver it. -->
+        <receiver
+            android:name=".sending.BootReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
             </intent-filter>
         </receiver>
         <!-- T4.4: the job that sends queued Transfer Reports and heartbeats (JobScheduler, no Play Services). -->

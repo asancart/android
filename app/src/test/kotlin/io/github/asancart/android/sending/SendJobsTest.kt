@@ -2,8 +2,12 @@ package io.github.asancart.android.sending
 
 import android.app.job.JobInfo
 import android.app.job.JobScheduler
+import android.content.BroadcastReceiver
+import android.content.Intent
+import io.github.asancart.android.AsancartApp
 import io.github.asancart.android.core.time.DeviceClock
 import io.github.asancart.android.core.time.Moment
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -121,5 +125,17 @@ class SendJobsTest {
         boot++
         jobs().set(min(2))
         assertTrue(pending().values.contains(120L))
+    }
+
+    /** The system keeps a job across a reboot by the wall clock; set back, that can be days away (API 24). */
+    @Test
+    fun afterARebootTheAppSetsAWakeUpOfItsOwn() = runBlocking<Unit> {
+        (context as AsancartApp).container.sending.kick().join()
+        assertTrue(pending().isEmpty())
+        val boot = Intent(Intent.ACTION_BOOT_COMPLETED)
+        val receiver = context.packageManager.queryBroadcastReceivers(Intent(boot).setPackage(context.packageName), 0)
+            .single { it.activityInfo.name.startsWith("io.github.asancart") }.activityInfo.name
+        (Class.forName(receiver).getDeclaredConstructor().newInstance() as BroadcastReceiver).onReceive(context, boot)
+        assertEquals(listOf(SendingService.GUARD.seconds), pending().values.toList())
     }
 }
