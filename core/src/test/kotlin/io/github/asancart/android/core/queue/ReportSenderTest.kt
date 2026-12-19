@@ -7,6 +7,8 @@ import io.github.asancart.android.core.deviceapi.ReportResult
 import io.github.asancart.android.core.deviceapi.StubDeviceApi
 import io.github.asancart.android.core.profile.SendAccess
 import kotlinx.coroutines.test.runTest
+import io.github.asancart.android.core.time.Moment
+import io.github.asancart.android.core.time.Wait
 import java.time.Duration
 import java.time.Instant
 import kotlin.random.Random
@@ -97,7 +99,7 @@ class ReportSenderTest {
         assertEquals(Flush.Stopped(Flush.Stop.REVOKED, 0), f)
         assertEquals(listOf("p/dev1"), revoked)
         assertEquals(3, q.pendingCount("p"))
-        assertEquals(QueueStatus(stopped = Flush.Stop.REVOKED), QueueStatus().after(f, now))
+        assertEquals(QueueStatus(stopped = Flush.Stop.REVOKED), QueueStatus().after(f, Moment(now, 0, 1)))
     }
 
     @Test
@@ -188,13 +190,40 @@ class ReportSenderTest {
             override fun nextDouble() = 0.5
         }
         val e = SendError.Unreachable("x")
-        val s1 = QueueStatus().after(Flush.Retry(e, 0), now, mid)
-        assertEquals(QueueStatus(1, now.plusSeconds(30), e), s1)
-        val s2 = s1.after(Flush.Retry(e, 0), now, mid)
+        val at = Moment(now, 5_000, 1)
+        val s1 = QueueStatus().after(Flush.Retry(e, 0), at, mid)
+        assertEquals(QueueStatus(1, Wait(at, Duration.ofSeconds(30)), e), s1)
+        val s2 = s1.after(Flush.Retry(e, 0), at, mid)
         assertEquals(2, s2.failures)
-        assertEquals(now.plusSeconds(60), s2.nextAttemptAt)
-        assertEquals(1, s2.after(Flush.Retry(e, sent = 100), now, mid).failures)
-        assertEquals(QueueStatus(), s2.after(Flush.Done(3), now))
-        assertNull(s2.after(Flush.Stopped(Flush.Stop.CREDENTIAL_LOST, 0), now).nextAttemptAt)
+        assertEquals(Wait(at, Duration.ofSeconds(60)), s2.retry)
+        assertEquals(1, s2.after(Flush.Retry(e, sent = 100), at, mid).failures)
+        assertEquals(QueueStatus(), s2.after(Flush.Done(3), at))
+        assertNull(s2.after(Flush.Stopped(Flush.Stop.CREDENTIAL_LOST, 0), at).retry)
+    }
+
+    @Test
+    fun `a Retry-After is capped at an hour, a negative one is none`() {
+        val low = object : Random() {
+            override fun nextBits(bitCount: Int) = 0
+            override fun nextDouble() = 0.0
+        }
+        fun wait(retryAfter: Long?) = Backoff.delay(1, SendError.Answer(429, ErrorCode.RATE_LIMITED, "", retryAfter), low)
+        assertEquals(Duration.ofSeconds(3599), wait(3599))
+        for (huge in listOf(3600L, 3601, 86_400L * 30, 1_000_000_000, 9_200_000_000_000_000, 100_000_000_000_000_000, Long.MAX_VALUE)) {
+            assertEquals(Duration.ofHours(1), wait(huge), "Retry-After $huge")
+        }
+        for (none in listOf(null, 0L, -1, Long.MIN_VALUE)) assertEquals(Duration.ofSeconds(24), wait(none), "Retry-After $none")
+    }
+
+    @Test
+    fun `a phone that can't write the results down keeps the batch, to send again under the same ids`() = runTest {
+        val full = object : QueueStore {
+            override fun pending(profileId: String, limit: Int) = listOf(report(1))
+            override fun pendingCount(profileId: String) = 1
+            override fun settle(profileId: String, results: List<Pair<TransferReport, ReportResult>>, at: Instant): Unit = throw IllegalStateException("disk full")
+        }
+        val t = Target(accept, accept)
+        assertEquals(Flush.Retry(SendError.Answer(0, ReportSender.QUEUE_NOT_SETTLED, ""), 0), sender(full, SendAccess.Ready(t.api, "dev1", revoked = false)).flush("p"))
+        assertEquals(1, t.batches.size)
     }
 }

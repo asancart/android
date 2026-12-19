@@ -220,5 +220,6 @@ private fun notSent(why: Beat.Why): Int = when (why) {
 internal fun describe(e: SendError): String = when (e) {
     is SendError.Unreachable ->
         if (e.reason == ReportSender.STORE_UNAVAILABLE) stringResource(R.string.error_store_unavailable) else stringResource(R.string.error_unreachable)
-    is SendError.Answer -> e.message.ifBlank { stringResource(R.string.error_http, PersianFormat.digits(e.httpStatus.toString())) }
+    // Status 0: no request failed, the phone couldn't write its own state down.
+    is SendError.Answer -> if (e.httpStatus == 0) stringResource(R.string.error_phone_storage) else e.message.ifBlank { stringResource(R.string.error_http, PersianFormat.digits(e.httpStatus.toString())) }
 }

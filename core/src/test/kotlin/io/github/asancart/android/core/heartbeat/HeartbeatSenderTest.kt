@@ -12,7 +12,9 @@ import io.github.asancart.android.core.profile.Profile
 import io.github.asancart.android.core.profile.SendAccess
 import io.github.asancart.android.core.queue.SendError
 import kotlinx.coroutines.test.runTest
+import io.github.asancart.android.core.time.Moment
 import java.time.Instant
+import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -114,21 +116,75 @@ class HeartbeatSenderTest {
         assertTrue(revokedCalls.isEmpty())
     }
 
+    private val mid = object : Random() {
+        override fun nextBits(bitCount: Int) = 0
+        override fun nextDouble() = 0.5
+    }
+
+    private fun at(sec: Long) = Moment(now.plusSeconds(sec), 1_000_000 + sec * 1000, 1)
+
+    private fun left(p: Profile, s: HeartbeatStatus, sec: Long) = HeartbeatSender.untilDue(p, s, at(sec))?.seconds
+
     @Test
-    fun `next due time - at once the first time, then every interval, a minute after a failure`() {
+    fun `due at once the first time, then every interval`() {
         val p = profile()
-        assertEquals(Instant.EPOCH, HeartbeatSender.nextDue(p, null, null))
-        assertEquals(now.plusSeconds(300), HeartbeatSender.nextDue(p, now, null))
-        assertEquals(now.plusSeconds(300), HeartbeatSender.nextDue(p, now, now.minusSeconds(10)))
-        // Failed after the last success: a minute later, unless the interval comes later still.
-        assertEquals(now.plusSeconds(300), HeartbeatSender.nextDue(p, now, now.plusSeconds(10)))
-        assertEquals(now.plusSeconds(4000 + 60), HeartbeatSender.nextDue(p, now, now.plusSeconds(4000)))
-        assertEquals(now.plusSeconds(60), HeartbeatSender.nextDue(p, null, now))
-        // An interval under a minute can't be set (60..86400), so a minute is the shortest retry.
-        assertEquals(now.plusSeconds(60 + 60), HeartbeatSender.nextDue(profile(heartbeat = HeartbeatSetting(true, 60)), null, now.plusSeconds(60)))
-        assertNull(HeartbeatSender.nextDue(profile(enabled = false), now, null))
-        assertNull(HeartbeatSender.nextDue(profile(heartbeat = HeartbeatSetting(false, 300)), now, null))
-        assertNull(HeartbeatSender.nextDue(profile(revoked = true), now, null))
-        assertNull(HeartbeatSender.nextDue(profile(paired = false), now, null))
+        assertEquals(0L, left(p, HeartbeatStatus(), 0))
+        val sent = HeartbeatStatus().after(Beat.Sent(now, 42), test = false, intervalSec = 300, now = at(0))
+        assertEquals(now, sent.lastSentAt)
+        assertEquals(300L, left(p, sent, 0))
+        assertEquals(1L, left(p, sent, 299))
+        assertEquals(0L, left(p, sent, 4000))
+        // The interval is the Profile's now, not the one when it was sent.
+        assertEquals(40L, left(profile(heartbeat = HeartbeatSetting(true, 60)), sent, 20))
+        assertNull(left(profile(enabled = false), sent, 0))
+        assertNull(left(profile(heartbeat = HeartbeatSetting(false, 300)), sent, 0))
+        assertNull(left(profile(revoked = true), sent, 0))
+        assertNull(left(profile(paired = false), sent, 0))
+    }
+
+    @Test
+    fun `failures back off like the queue, jittered, never later than the interval`() {
+        fun waits(intervalSec: Int, error: SendError, random: Random): List<Long> {
+            var s = HeartbeatStatus()
+            return (1..8).map {
+                s = s.after(Beat.Failed(error), test = false, intervalSec = intervalSec, now = at(0), random = random)
+                s.retry!!.length.seconds
+            }
+        }
+        val high = object : Random() {
+            override fun nextBits(bitCount: Int) = 0
+            override fun nextDouble() = 1.0
+        }
+        val down = SendError.Answer(503, ErrorCode.HTTP_ERROR, "")
+        assertEquals(listOf(30L, 60, 120, 240, 250, 250, 250, 250), waits(300, down, mid))
+        assertEquals(listOf(36L, 72, 144, 288, 300, 300, 300, 300), waits(300, down, high).map { it + if (it == 299L) 1 else 0 })
+        assertEquals(listOf(30L, 50, 50, 50, 50, 50, 50, 50), waits(60, down, mid))
+        assertEquals(listOf(30L, 60, 120, 240, 480, 960, 1800, 1800), waits(86_400, down, mid))
+        assertEquals(listOf(30L, 60, 120, 240, 300, 300, 300, 300), waits(86_400, SendError.Unreachable("x"), mid))
+        // A longer Retry-After goes past the interval, up to the cap.
+        assertEquals(3600L, waits(300, SendError.Answer(429, ErrorCode.RATE_LIMITED, "", 3600), mid).first())
+        assertEquals(3600L, waits(300, SendError.Answer(429, ErrorCode.RATE_LIMITED, "", Long.MAX_VALUE), mid).first())
+    }
+
+    @Test
+    fun `success starts over, a revoke leaves no retry, a failed test leaves the backoff but obeys Retry-After`() {
+        val down = Beat.Failed(SendError.Answer(503, ErrorCode.HTTP_ERROR, ""))
+        val sent = HeartbeatStatus().after(Beat.Sent(now, 1), test = false, intervalSec = 300, now = at(0))
+        val failed = sent.after(down, test = false, intervalSec = 300, now = at(300), random = mid)
+        assertEquals(1, failed.failures)
+        assertEquals(now, failed.lastSentAt)
+        assertEquals(30L, left(profile(), failed, 300))
+
+        val tested = failed.after(down, test = true, intervalSec = 300, now = at(310), random = mid)
+        assertEquals(1, tested.failures)
+        assertEquals(20L, left(profile(), tested, 310))
+        val limited = failed.after(Beat.Failed(SendError.Answer(429, ErrorCode.RATE_LIMITED, "", 90)), test = true, intervalSec = 300, now = at(310), random = mid)
+        assertEquals(90L, left(profile(), limited, 310))
+        assertEquals(failed, failed.after(Beat.NotSent(Beat.Why.GONE), test = true, intervalSec = 300, now = at(310)))
+        // A periodic one that couldn't be sent isn't tried again at once either.
+        assertEquals(2, failed.after(Beat.NotSent(Beat.Why.CREDENTIAL_LOST), test = false, intervalSec = 300, now = at(330), random = mid).failures)
+
+        assertNull(failed.after(Beat.Revoked(SendError.Answer(401, ErrorCode.UNAUTHORIZED, "")), test = false, intervalSec = 300, now = at(330)).retry)
+        assertEquals(HeartbeatStatus(lastSentAt = now, since = at(330)), failed.after(Beat.Sent(now, 1), test = true, intervalSec = 300, now = at(330)))
     }
 }

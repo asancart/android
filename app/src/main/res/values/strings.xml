@@ -156,6 +156,7 @@
     <string name="profile_credential_lost_body">کلید اتصال روی این گوشی دیگر در دسترس نیست. واریزها در صف می‌مانند تا گوشی دوباره وصل شود.</string>
     <string name="error_unreachable">به سرور نرسید. اینترنت گوشی را بررسی کنید.</string>
     <string name="error_store_unavailable">حافظه امن گوشی موقتاً در دسترس نیست؛ کمی بعد دوباره امتحان می‌شود.</string>
+    <string name="error_phone_storage">نوشتن روی حافظهٔ گوشی ممکن نشد. فضای خالی گوشی را بررسی کنید.</string>
     <string name="error_http">سرور با خطای %1$s پاسخ داد.</string>
     <string name="error_not_paired">این پروفایل هنوز وصل نشده است.</string>
     <string name="sent_result_accepted">ثبت شد</string>

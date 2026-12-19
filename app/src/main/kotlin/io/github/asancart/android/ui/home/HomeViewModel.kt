@@ -124,7 +124,7 @@ private fun Profile.toCard(smsPermissionsGranted: Boolean, queueLength: Int, sen
         revoked = revoked,
         credentialLost = lost,
         lastSmsAt = send.lastSmsAt,
-        lastSignalAt = send.lastHeartbeatAt,
+        lastSignalAt = send.heartbeat.lastSentAt,
         queueError = send.queue.lastError?.takeIf { queueLength > 0 && send.queue.stopped != Flush.Stop.REVOKED },
         test = test,
     )

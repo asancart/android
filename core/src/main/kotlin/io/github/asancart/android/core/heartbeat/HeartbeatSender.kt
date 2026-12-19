@@ -5,10 +5,14 @@ import io.github.asancart.android.core.deviceapi.HeartbeatRequest
 import io.github.asancart.android.core.profile.EventSink
 import io.github.asancart.android.core.profile.Profile
 import io.github.asancart.android.core.profile.SendAccess
+import io.github.asancart.android.core.queue.Backoff
 import io.github.asancart.android.core.queue.ReportSender
 import io.github.asancart.android.core.queue.SendError
+import io.github.asancart.android.core.time.Moment
+import io.github.asancart.android.core.time.Wait
 import java.time.Duration
 import java.time.Instant
+import kotlin.random.Random
 
 /**
  * Heartbeats (REQ-DEV-003, REQ-APP-004, REQ-APP-028). A periodic one goes every `interval_sec` while
@@ -84,21 +88,14 @@ class HeartbeatSender(
         fun periodic(profile: Profile): Boolean = profile.enabled && profile.paired && !profile.revoked && profile.heartbeat.enabled
 
         /**
-         * When [profile]'s next periodic heartbeat is due, given the last one that got through ([last])
-         * and the last attempt that failed ([lastFailure], retried after [RETRY] or the interval if
-         * shorter); null when it has none. A Profile that never sent one is due at once.
+         * How long until [profile]'s next periodic heartbeat, given its [status]; null when it has
+         * none. A Profile that never sent one is due at once (zero).
          */
-        fun nextDue(profile: Profile, last: Instant?, lastFailure: Instant?): Instant? {
+        fun untilDue(profile: Profile, status: HeartbeatStatus, now: Moment): Duration? {
             if (!periodic(profile)) return null
-            val interval = Duration.ofSeconds(profile.heartbeat.intervalSec.toLong())
-            val byInterval = last?.plus(interval) ?: Instant.EPOCH
-            if (lastFailure == null || (last != null && !lastFailure.isAfter(last))) return byInterval
-            val retry = lastFailure.plus(if (interval < RETRY) interval else RETRY)
-            return if (retry > byInterval) retry else byInterval
+            val interval = status.since?.let { Wait(it, Duration.ofSeconds(profile.heartbeat.intervalSec.toLong())).remaining(now) } ?: Duration.ZERO
+            return maxOf(interval, status.retry?.remaining(now) ?: Duration.ZERO)
         }
-
-        /** A failed periodic heartbeat is tried again after a minute, or its interval if that is shorter. */
-        val RETRY: Duration = Duration.ofMinutes(1)
     }
 }
 
@@ -117,4 +114,40 @@ sealed interface Beat {
     data class NotSent(val why: Why) : Beat
 
     enum class Why { REVOKED, CREDENTIAL_LOST, NOT_PAIRED, GONE }
+}
+
+/**
+ * A Profile's heartbeat state: the last one that got through (for the app, [lastSentAt]; for timing,
+ * [since]), and how the ones after it failed.
+ */
+data class HeartbeatStatus(
+    val lastSentAt: Instant? = null,
+    val since: Moment? = null,
+    val failures: Int = 0,
+    val retry: Wait? = null,
+    val error: SendError? = null,
+) {
+    /**
+     * The status after [beat] at [now]. A failed periodic heartbeat is retried with the queue's
+     * [Backoff], but never later than its [intervalSec] (jitter included), so a target that comes back
+     * hears from the Device within one interval, well inside the three of REQ-DEV-020; only a longer
+     * `Retry-After` goes past it. A failed [test] is the user's own call: it leaves the backoff as it
+     * was, apart from its `Retry-After`.
+     */
+    fun after(beat: Beat, test: Boolean, intervalSec: Int, now: Moment, random: Random = Random.Default): HeartbeatStatus {
+        val failed = when (beat) {
+            is Beat.Sent -> return HeartbeatStatus(lastSentAt = beat.at, since = now)
+            // No retry loop until the Profile is connected again (REQ-APP-030).
+            is Beat.Revoked -> return copy(failures = 0, retry = null, error = beat.error)
+            is Beat.Failed -> beat.error
+            is Beat.NotSent -> if (test) return this else null
+        }
+        if (test) {
+            val asked = Backoff.retryAfter(failed)
+            return copy(error = failed, retry = if (asked > (retry?.remaining(now) ?: Duration.ZERO)) Wait(now, asked) else retry)
+        }
+        val n = failures + 1
+        val longest = Backoff.withinJitter(Duration.ofSeconds(intervalSec.toLong()))
+        return copy(failures = n, retry = Wait(now, Backoff.delay(n, failed, random, longest)), error = failed ?: error)
+    }
 }

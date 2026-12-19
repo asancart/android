@@ -70,6 +70,13 @@ class CaptureService(
     @Volatile
     var onQueued: () -> Unit = {}
 
+    /**
+     * Runs a write that queues Transfer Reports; sending makes sure first that the app will be woken to
+     * send them, so a process that ends right after the write leaves no report waiting (T4.4).
+     */
+    @Volatile
+    var queueing: (write: () -> Unit) -> Unit = { it() }
+
     /** App start: templates if there are none yet, then the inbox re-scan (REQ-APP-011). */
     fun start(): Job = scope.launch {
         publish()
@@ -101,9 +108,11 @@ class CaptureService(
             when (val d = processor.reread(u.sms, profile, templates)) {
                 is CaptureDecision.Report -> {
                     // Together: a report queued while its unparsed entry stays could be queued twice.
-                    store.inTransaction {
-                        store.enqueue(d.profileId, d.report, clock())
-                        store.deleteUnparsed(u.id)
+                    queueing {
+                        store.inTransaction {
+                            store.enqueue(d.profileId, d.report, clock())
+                            store.deleteUnparsed(u.id)
+                        }
                     }
                     log.info("unparsed_reread", "result" to "report", "profile_id" to d.profileId, "template" to d.templateName)
                     queued = true
@@ -203,18 +212,22 @@ class CaptureService(
         val decisions = processor.process(sms, profiles.profiles.value, templates)
         // One transaction: a crash before the SMS is marked seen leaves no queued report either, so
         // the next re-scan (REQ-APP-011) queues it once, not again under a new client_report_id.
-        store.inTransaction {
-            for (d in decisions) {
-                when (d) {
-                    is CaptureDecision.Report -> store.enqueue(d.profileId, d.report, clock())
-                    is CaptureDecision.Ignored -> Unit
-                    is CaptureDecision.Unparsed -> store.insertUnparsed(UnparsedSms(UUID.randomUUID().toString(), d.profileId, sms.sender, sms.body, sms.receivedAt, d.reason, d.templateName, d.templatesTried))
+        val write = {
+            store.inTransaction {
+                for (d in decisions) {
+                    when (d) {
+                        is CaptureDecision.Report -> store.enqueue(d.profileId, d.report, clock())
+                        is CaptureDecision.Ignored -> Unit
+                        is CaptureDecision.Unparsed -> store.insertUnparsed(UnparsedSms(UUID.randomUUID().toString(), d.profileId, sms.sender, sms.body, sms.receivedAt, d.reason, d.templateName, d.templatesTried))
+                    }
                 }
+                store.markSeen(fp, sms.receivedAt)
+                // REQ-APP-029 "time since last SMS": an SMS on one of the Profile's bound senders.
+                for (d in decisions) store.setLastSmsAt(d.profileId, sms.receivedAt)
             }
-            store.markSeen(fp, sms.receivedAt)
-            // REQ-APP-029 "time since last SMS": an SMS on one of the Profile's bound senders.
-            for (d in decisions) store.setLastSmsAt(d.profileId, sms.receivedAt)
         }
+        val reports = decisions.any { it is CaptureDecision.Report }
+        if (reports) queueing(write) else write()
         for (d in decisions) {
             when (d) {
                 is CaptureDecision.Report -> log.info("report_queued", "profile_id" to d.profileId, "template" to d.templateName)
@@ -222,7 +235,7 @@ class CaptureService(
                 is CaptureDecision.Unparsed -> log.info("sms_unparsed", "profile_id" to d.profileId, "reason" to d.reason)
             }
         }
-        return if (decisions.any { it is CaptureDecision.Report }) Handled.QUEUED else Handled.DONE
+        return if (reports) Handled.QUEUED else Handled.DONE
     }
 
     private fun publish() {

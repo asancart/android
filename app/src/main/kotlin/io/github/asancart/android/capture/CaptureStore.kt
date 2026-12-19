@@ -7,6 +7,7 @@ import android.database.sqlite.SQLiteOpenHelper
 import io.github.asancart.android.core.capture.UnparsedReason
 import io.github.asancart.android.core.capture.UnparsedSms
 import io.github.asancart.android.core.deviceapi.ReportResult
+import io.github.asancart.android.core.heartbeat.HeartbeatStatus
 import io.github.asancart.android.core.queue.Flush
 import io.github.asancart.android.core.queue.QueueStatus
 import io.github.asancart.android.core.queue.QueueStore
@@ -14,6 +15,9 @@ import io.github.asancart.android.core.queue.SendError
 import io.github.asancart.android.core.queue.TransferReport
 import io.github.asancart.android.core.template.StoredTemplate
 import io.github.asancart.android.core.template.TemplateSchema
+import io.github.asancart.android.core.time.Moment
+import io.github.asancart.android.core.time.Wait
+import java.time.Duration
 import java.time.Instant
 
 /**
@@ -58,8 +62,9 @@ class CaptureStore(context: Context, name: String? = "capture.db") : SQLiteOpenH
         )
         db.execSQL("CREATE INDEX sent_profile ON sent (profile_id, sent_at)")
         db.execSQL(
-            "CREATE TABLE profile_state (profile_id TEXT PRIMARY KEY, failures INTEGER NOT NULL DEFAULT 0, next_attempt_at INTEGER, " +
-                "last_error TEXT, stopped TEXT, last_sms_at INTEGER, last_heartbeat_at INTEGER, heartbeat_failed_at INTEGER, heartbeat_error TEXT)",
+            "CREATE TABLE profile_state (profile_id TEXT PRIMARY KEY, failures INTEGER NOT NULL DEFAULT 0, retry TEXT, " +
+                "last_error TEXT, stopped TEXT, last_sms_at INTEGER, last_heartbeat_at INTEGER, heartbeat_since TEXT, " +
+                "heartbeat_failures INTEGER NOT NULL DEFAULT 0, heartbeat_retry TEXT, heartbeat_error TEXT)",
         )
     }
 
@@ -230,25 +235,35 @@ class CaptureStore(context: Context, name: String? = "capture.db") : SQLiteOpenH
                         ProfileSendState(
                             queue = QueueStatus(
                                 failures = c.getInt(c.getColumnIndexOrThrow("failures")),
-                                nextAttemptAt = long("next_attempt_at"),
+                                retry = Waits.decode(str("retry")),
                                 lastError = SendErrors.decode(str("last_error")),
                                 stopped = str("stopped")?.let { runCatching { Flush.Stop.valueOf(it) }.getOrNull() },
                             ),
                             lastSmsAt = long("last_sms_at"),
-                            lastHeartbeatAt = long("last_heartbeat_at"),
-                            heartbeatFailedAt = long("heartbeat_failed_at"),
-                            heartbeatError = SendErrors.decode(str("heartbeat_error")),
+                            heartbeat = HeartbeatStatus(
+                                lastSentAt = long("last_heartbeat_at"),
+                                since = Waits.decodeMoment(str("heartbeat_since")),
+                                failures = c.getInt(c.getColumnIndexOrThrow("heartbeat_failures")),
+                                retry = Waits.decode(str("heartbeat_retry")),
+                                error = SendErrors.decode(str("heartbeat_error")),
+                            ),
                         ),
                     )
                 }
             }
         }
 
-    fun setQueueStatus(profileId: String, q: QueueStatus) = upsertState(profileId, ContentValues().apply {
-        put("failures", q.failures)
-        put("next_attempt_at", q.nextAttemptAt?.toEpochMilli())
-        put("last_error", SendErrors.encode(q.lastError))
-        put("stopped", q.stopped?.name)
+    /** [state]'s queue and heartbeat; the last SMS has its own write ([setLastSmsAt]). */
+    fun setSendState(profileId: String, state: ProfileSendState) = upsertState(profileId, ContentValues().apply {
+        put("failures", state.queue.failures)
+        put("retry", Waits.encode(state.queue.retry))
+        put("last_error", SendErrors.encode(state.queue.lastError))
+        put("stopped", state.queue.stopped?.name)
+        put("last_heartbeat_at", state.heartbeat.lastSentAt?.toEpochMilli())
+        put("heartbeat_since", Waits.encode(state.heartbeat.since))
+        put("heartbeat_failures", state.heartbeat.failures)
+        put("heartbeat_retry", Waits.encode(state.heartbeat.retry))
+        put("heartbeat_error", SendErrors.encode(state.heartbeat.error))
     })
 
     /** Keeps the latest: an inbox re-scan can handle an older SMS after a newer one. */
@@ -261,17 +276,6 @@ class CaptureStore(context: Context, name: String? = "capture.db") : SQLiteOpenH
             )
         }
     }
-
-    fun setHeartbeatSent(profileId: String, at: Instant) = upsertState(profileId, ContentValues().apply {
-        put("last_heartbeat_at", at.toEpochMilli())
-        putNull("heartbeat_failed_at")
-        putNull("heartbeat_error")
-    })
-
-    fun setHeartbeatFailed(profileId: String, at: Instant, error: SendError?) = upsertState(profileId, ContentValues().apply {
-        put("heartbeat_failed_at", at.toEpochMilli())
-        put("heartbeat_error", SendErrors.encode(error))
-    })
 
     private fun upsertState(profileId: String, v: ContentValues) {
         inTransaction {
@@ -398,10 +402,26 @@ data class SentReport(
 data class ProfileSendState(
     val queue: QueueStatus = QueueStatus(),
     val lastSmsAt: Instant? = null,
-    val lastHeartbeatAt: Instant? = null,
-    val heartbeatFailedAt: Instant? = null,
-    val heartbeatError: SendError? = null,
+    val heartbeat: HeartbeatStatus = HeartbeatStatus(),
 )
+
+/** [Wait] as one text column: length, then its [Moment] (wall clock, time since boot, boot count); milliseconds. */
+internal object Waits {
+    fun encode(w: Wait?): String? = w?.let { "${it.length.toMillis()}|${encode(it.from)}" }
+
+    fun encode(m: Moment?): String? = m?.let { "${it.wall.toEpochMilli()}|${it.elapsedMs}|${it.boot}" }
+
+    /** Null, so nothing to wait for, when [s] isn't one. */
+    fun decode(s: String?): Wait? {
+        val length = s?.substringBefore('|')?.toLongOrNull() ?: return null
+        return decodeMoment(s.substringAfter('|'))?.let { Wait(it, Duration.ofMillis(length)) }
+    }
+
+    fun decodeMoment(s: String?): Moment? {
+        val f = s?.split('|')?.map { it.toLongOrNull() ?: return null } ?: return null
+        return if (f.size == 3) Moment(Instant.ofEpochMilli(f[0]), f[1], f[2].toInt()) else null
+    }
+}
 
 /** [SendError] as one text column: `A` status, code, Retry-After and message; `U` and the reason. */
 internal object SendErrors {

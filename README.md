@@ -47,10 +47,11 @@ Packages:
 | `core.profile` | Profiles (stored as JSON in app storage), API targets, Card Bindings, the rule for turning a profile on; pairing, Cards refresh and removal with unpair (`ProfileConnections`) |
 | `core.sms`, `core.template` | Incoming SMS, normalization and Parser Template engine (schema v1) |
 | `core.queue`, `core.heartbeat` | Transfer Reports and the rules for sending them (`ReportSender`: batches, results, backoff, `401`), heartbeats (`HeartbeatSender`) |
+| `core.time` | Waits measured with the time since boot, so a change of the phone's clock moves none |
 | `core.deviceapi` | Typed Device API (`/v1/device`): `HttpDeviceApi` over `HttpURLConnection` (no library), and an in-memory stub for tests and demos |
 | `profile` | Device credentials sealed with an Android Keystore key, per Profile |
 | `capture` | SMS receiver and inbox re-scan (Android side); the queue, sent reports and send state in SQLite |
-| `sending` | Runs the queues and heartbeats; one persisted JobScheduler job wakes the app when one is due and a network is up (survives reboots, waits out airplane mode) |
+| `sending` | Runs the queues and heartbeats; persisted JobScheduler jobs wake the app when one is due and a network is up (they survive reboots and wait out airplane mode), and one is set before a report is queued or sent, so a process that ends leaves none waiting |
 | `log` | Rolling file log (5 × 1 MB), the log filter, log export, ACRA crash reports; never SMS text, balances or credentials |
 | `ui` | Screens, components and the theme (`ui/theme`, colours copied from the Asancart tokens) |
 

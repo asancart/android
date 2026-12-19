@@ -9,11 +9,14 @@ import io.github.asancart.android.core.profile.Profile
 import io.github.asancart.android.core.profile.ProfileConnections
 import io.github.asancart.android.core.profile.ProfileRepository
 import io.github.asancart.android.core.profile.SendAccess
+import io.github.asancart.android.core.queue.Backoff
 import io.github.asancart.android.core.queue.Flush
 import io.github.asancart.android.core.queue.QueueStatus
 import io.github.asancart.android.core.queue.ReportSender
 import io.github.asancart.android.core.queue.SendError
 import io.github.asancart.android.core.queue.TransferReport
+import io.github.asancart.android.core.time.DeviceClock
+import io.github.asancart.android.core.time.Moment
 import io.github.asancart.android.log.AppLog
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -29,19 +32,24 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import java.time.Instant
+import java.time.Duration
+import kotlin.coroutines.cancellation.CancellationException
 import kotlin.random.Random
 
 /**
  * Sending on the phone (T4.4): each Profile's outgoing queue (REQ-APP-013, REQ-DEV-011) and its
  * periodic heartbeat (REQ-APP-004, REQ-DEV-003), plus the test heartbeat (REQ-APP-028).
  *
- * [runDue] sends every queue whose retry time has come and every heartbeat that is due, then asks
- * [jobs] to wake the app at the next such time once a network is up. That job is persisted, so it
+ * [runDue] sends every queue whose retry wait is over and every heartbeat that is due, then asks
+ * [jobs] to wake the app when the next one is, once a network is up. That job is persisted, so it
  * survives a reboot, and it waits for a network, so nothing is tried in airplane mode; when the
  * network returns the job runs and the queue flushes. A queued report also sends at once ([kick]).
  * The queue itself is on disk ([CaptureStore]); an item leaves it only with a result, and a resend
  * keeps its `client_report_id`, so a report reaches the target once (REQ-DEV-010).
+ *
+ * The process can end at any moment, so the wake-up is set first: before a report is written to the
+ * queue ([queueing]) and before a run's first call. A queued report always has one. Waits are
+ * measured with the time since boot ([DeviceClock]), so a change of the phone's clock moves none.
  *
  * One run at a time ([mutex]); the test heartbeat doesn't wait for it.
  */
@@ -56,11 +64,18 @@ class SendingService(
     private val onQueueChanged: () -> Unit = {},
     /** A Profile became revoked, by any call's `401` (REQ-APP-030: one notification). */
     private val onRevoked: (Profile) -> Unit = {},
-    private val clock: () -> Instant = Instant::now,
+    private val clock: DeviceClock,
     private val random: Random = Random.Default,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, e -> log.error("sending_failed", e) })
     private val mutex = Mutex()
+    private val sendStates = SendStates(store, log)
+
+    /** Runs in a row that failed as a whole (the database can't be read). */
+    private var failedRuns = 0
+
+    /** Held while the next wake-up is worked out and set, and while a report is queued ([queueing]). */
+    private val wakeLock = Any()
 
     private val statesFlow = MutableStateFlow<Map<String, ProfileSendState>>(emptyMap())
     private val sentFlow = MutableStateFlow<List<SentReport>>(emptyList())
@@ -80,18 +95,18 @@ class SendingService(
         access = connections::sendAccess,
         onUnauthorized = { id, device -> connections.markRevokedFor(id, device) },
         events = { name, fields -> log.info(name, *fields) },
-        clock = clock,
+        clock = { clock.now().wall },
     )
 
     private val heartbeats = HeartbeatSender(
         access = connections::sendAccess,
         appVersion = appVersion,
         queueLength = store::pendingCount,
-        lastSmsAt = { id -> store.profileStates()[id]?.lastSmsAt },
+        lastSmsAt = { id -> sendStates.get(id).lastSmsAt },
         onUnauthorized = { id, device -> connections.markRevokedFor(id, device) },
         onAccepted = { id, device, wasRevoked -> if (wasRevoked) connections.clearRevoked(id, device) },
         events = { name, fields -> log.info(name, *fields) },
-        clock = clock,
+        clock = { clock.now().wall },
     )
 
     /** App start: show the state, run what is due, and run again whenever a Profile changes. */
@@ -118,26 +133,35 @@ class SendingService(
     /** Run now: a report was queued, a Profile changed, or the network came back. */
     fun kick(): Job = scope.launch { runDue() }
 
+    /** A wake-up within [GUARD], whatever is set now. */
+    fun guard() = queueing {}
+
     /**
-     * REQ-APP-013 "flush when the network returns": queues that failed for want of a network are
-     * tried at once, not after their backoff.
+     * Runs [write], which queues reports, with a wake-up set before it: if the process ends right after
+     * the write, the job still sends them. No run can drop that wake-up in between, as [schedule] waits.
      */
-    fun onNetworkAvailable(): Job = scope.launch {
-        for ((id, s) in store.profileStates()) {
-            if (s.queue.lastError is SendError.Unreachable && s.queue.nextAttemptAt != null) store.setQueueStatus(id, s.queue.copy(nextAttemptAt = clock()))
-        }
-        runDue()
+    fun queueing(write: () -> Unit) = synchronized(wakeLock) {
+        wake { jobs.ensure(GUARD) }
+        write()
     }
 
-    /** The job's run: everything due, then [done] (the job finishes), then the next wake-up. */
-    fun runFromJob(done: () -> Unit): Job = scope.launch {
-        try {
-            runDue(fromJob = true)
-        } finally {
-            done()
-            jobs.finished()
-            schedule()
+    /**
+     * REQ-APP-013 "flush when the network returns": queues and heartbeats that failed for want of a
+     * network are tried at once, not after their backoff.
+     */
+    fun onNetworkAvailable(): Job = scope.launch {
+        for ((id, s) in sendStates.all()) {
+            val queue = s.queue.lastError is SendError.Unreachable && s.queue.retry != null
+            val heartbeat = s.heartbeat.error is SendError.Unreachable && s.heartbeat.retry != null
+            if (!queue && !heartbeat) continue
+            sendStates.update(id) {
+                it.copy(
+                    queue = if (queue) it.queue.copy(retry = null) else it.queue,
+                    heartbeat = if (heartbeat) it.heartbeat.copy(retry = null) else it.heartbeat,
+                )
+            }
         }
+        runDue()
     }
 
     /**
@@ -147,45 +171,99 @@ class SendingService(
     suspend fun test(profileId: String): Beat {
         val profile = profiles.profiles.value.firstOrNull { it.id == profileId } ?: return Beat.NotSent(Beat.Why.GONE)
         val beat = heartbeats.send(profile, test = true)
-        record(profileId, beat)
+        record(profile, beat, test = true)
         publish()
         if (beat is Beat.Sent) kick()
         return beat
     }
 
-    suspend fun runDue(fromJob: Boolean = false) {
-        mutex.withLock {
-            val now = clock()
-            val states = store.profileStates()
-            for (p in profiles.profiles.value) {
-                val s = states[p.id] ?: ProfileSendState()
-                // REQ-APP-027: a Profile that is off sends nothing; its queue waits on disk.
-                if (!p.enabled) continue
-                if (!canSend(p.id)) {
-                    // Revoked, credential lost or not paired: no call and no retry loop (REQ-APP-030, REQ-APP-030a).
-                    if (store.pendingCount(p.id) > 0 && s.queue.stopped == null) store.setQueueStatus(p.id, s.queue.after(reports.flush(p.id), clock(), random))
-                    continue
+    suspend fun runDue() = mutex.withLock {
+        try {
+            schedule()
+            val list = profiles.profiles.value
+            sendStates.keepOnly(list.map { it.id }.toSet())
+            for (p in list) {
+                try {
+                    runProfile(p)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    // Its state can't be read. That never stops the others.
+                    log.error("profile_run_failed", e, "profile_id" to p.id)
                 }
-                val at = s.queue.nextAttemptAt
-                if (store.pendingCount(p.id) > 0 && (at == null || !at.isAfter(now))) {
-                    val flush = reports.flush(p.id)
-                    store.setQueueStatus(p.id, s.queue.after(flush, clock(), random))
-                    if (flush.sentCount() > 0) onQueueChanged()
-                }
-                val due = HeartbeatSender.nextDue(p, s.lastHeartbeatAt, s.heartbeatFailedAt)
-                if (due != null && !due.isAfter(now)) record(p.id, heartbeats.send(currentOf(p), test = false))
             }
-            // Profiles removed meanwhile keep nothing here (CaptureStore.deleteProfileData).
             publish()
+            schedule()
+            failedRuns = 0
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // The database can't be read at all: try the whole run again later.
+            log.error("send_run_failed", e)
+            failedRuns++
+            synchronized(wakeLock) { wake { jobs.set(Backoff.delay(failedRuns, null, random)) } }
         }
-        if (!fromJob) schedule()
     }
 
+    private suspend fun runProfile(p: Profile) {
+        // REQ-APP-027: a Profile that is off sends nothing; its queue waits on disk.
+        if (!p.enabled) return
+        val now = clock.now()
+        // After a reboot the waits go on in this boot's time.
+        sendStates.update(p.id) { it.inBootOf(now) }
+        val s = sendStates.get(p.id)
+        if (!canSend(p.id)) {
+            // Revoked, credential lost or not paired: no call and no retry loop (REQ-APP-030, REQ-APP-030a).
+            if (store.pendingCount(p.id) > 0 && s.queue.stopped == null) flush(p)
+            return
+        }
+        if (store.pendingCount(p.id) > 0 && s.queue.retry?.over(now) != false) {
+            step(p, { it.copy(queue = it.queue.after(Flush.Retry(FAILED_HERE, 0), clock.now(), random)) }) { flush(p) }
+        }
+        val due = HeartbeatSender.untilDue(p, s.heartbeat, now)
+        if (due != null && due.isZero) {
+            step(p, { it.copy(heartbeat = it.heartbeat.after(Beat.Failed(FAILED_HERE), false, p.heartbeat.intervalSec, clock.now(), random)) }) {
+                record(p, heartbeats.send(currentOf(p), test = false), test = false)
+            }
+        }
+    }
+
+    /** One call for [p]; a failure on the phone itself backs off like one of the target's. */
+    private suspend fun step(p: Profile, failed: (ProfileSendState) -> ProfileSendState, block: suspend () -> Unit) {
+        try {
+            block()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            log.error("profile_send_failed", e, "profile_id" to p.id)
+            sendStates.update(p.id, failed)
+        }
+    }
+
+    private suspend fun flush(p: Profile) {
+        val flush = reports.flush(p.id)
+        sendStates.update(p.id) { it.copy(queue = it.queue.after(flush, clock.now(), random)) }
+        if (flush.sentCount() > 0) onQueueChanged()
+    }
+
+    private fun ProfileSendState.inBootOf(now: Moment) = copy(
+        queue = queue.copy(retry = queue.retry?.inBootOf(now)),
+        heartbeat = heartbeat.copy(since = heartbeat.since?.inBootOf(now), retry = heartbeat.retry?.inBootOf(now)),
+    )
+
     /** Calls can be made for [profileId] now, or are to be retried (the credential store out of service, T4.34). */
-    private fun canSend(profileId: String): Boolean = when (val a = connections.sendAccess(profileId)) {
-        is SendAccess.Ready -> !a.revoked
-        SendAccess.StoreUnavailable -> true
-        else -> false
+    private fun canSend(profileId: String): Boolean {
+        val access = try {
+            connections.sendAccess(profileId)
+        } catch (e: RuntimeException) {
+            log.error("send_access_failed", e, "profile_id" to profileId)
+            SendAccess.StoreUnavailable
+        }
+        return when (access) {
+            is SendAccess.Ready -> !access.revoked
+            SendAccess.StoreUnavailable -> true
+            else -> false
+        }
     }
 
     private fun Flush.sentCount() = when (this) {
@@ -197,38 +275,62 @@ class SendingService(
     /** The Profile as it is now: a flush before may have marked it revoked. */
     private fun currentOf(p: Profile): Profile = profiles.profiles.value.firstOrNull { it.id == p.id } ?: p
 
-    private fun record(profileId: String, beat: Beat) {
-        when (beat) {
-            is Beat.Sent -> store.setHeartbeatSent(profileId, beat.at)
-            is Beat.Failed -> store.setHeartbeatFailed(profileId, clock(), beat.error)
-            is Beat.Revoked -> store.setHeartbeatFailed(profileId, clock(), beat.error)
-            is Beat.NotSent -> Unit
+    private fun record(p: Profile, beat: Beat, test: Boolean) =
+        sendStates.update(p.id) { it.copy(heartbeat = it.heartbeat.after(beat, test, p.heartbeat.intervalSec, clock.now(), random)) }
+
+    /**
+     * Sets the wake-up for the next queue or heartbeat that is due. What is due now wakes the app after
+     * [GUARD]: when a run starts, that covers a process that ends during it; when one ends, it is for
+     * whatever the run couldn't settle, so wake-ups never follow each other without a pause.
+     */
+    private fun schedule() {
+        // Outside the lock: the credential store can be slow, and a report being queued doesn't wait for it.
+        val sending = profiles.profiles.value.filter { it.enabled && canSend(it.id) }
+        synchronized(wakeLock) {
+            val next = nextWake(sending)
+            wake { jobs.set(next) }
         }
     }
 
-    /** The next time a queue or heartbeat is due; the job wakes the app then, once a network is up. */
-    private fun schedule() {
-        val now = clock()
-        val states = store.profileStates()
-        var next: Instant? = null
-        fun consider(t: Instant) {
-            if (next == null || t < next) next = t
+    private fun nextWake(sending: List<Profile>): Duration? {
+        val now = clock.now()
+        val states = sendStates.all()
+        var next: Duration? = null
+        fun consider(left: Duration) {
+            val d = if (left.isZero) GUARD else left
+            if (next.let { it == null || d < it }) next = d
         }
-        for (p in profiles.profiles.value) {
-            if (!p.enabled || !canSend(p.id)) continue
+        for (p in sending) {
             val s = states[p.id] ?: ProfileSendState()
-            if (store.pendingCount(p.id) > 0) consider(s.queue.nextAttemptAt ?: now)
-            HeartbeatSender.nextDue(p, s.lastHeartbeatAt, s.heartbeatFailedAt)?.let(::consider)
+            if (store.pendingCount(p.id) > 0) consider(s.queue.retry?.remaining(now) ?: Duration.ZERO)
+            HeartbeatSender.untilDue(p, s.heartbeat, now)?.let(::consider)
         }
-        jobs.schedule(next, now)
+        return next
+    }
+
+    /** A scheduler that refuses must not stop a report from being queued or sent. */
+    private fun wake(set: () -> Unit) {
+        try {
+            set()
+        } catch (e: RuntimeException) {
+            log.error("send_job_not_set", e)
+        }
     }
 
     private fun publish() {
-        statesFlow.value = store.profileStates()
+        statesFlow.value = sendStates.all()
         sentFlow.value = store.sent()
         queuedFlow.value = store.queued()
     }
 
     /** The current [QueueStatus] of [profileId]; for tests. */
-    fun queueStatus(profileId: String): QueueStatus = store.profileStates()[profileId]?.queue ?: QueueStatus()
+    fun queueStatus(profileId: String): QueueStatus = sendStates.get(profileId).queue
+
+    companion object {
+        /** The wake-up that covers a run: if the process ends during it, sending goes on after this. */
+        val GUARD: Duration = Duration.ofMinutes(1)
+
+        /** Not a contract code: the phone itself failed around the call (its database, its Keystore). */
+        private val FAILED_HERE = SendError.Answer(0, "FAILED_ON_PHONE", "")
+    }
 }

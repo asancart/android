@@ -5,8 +5,11 @@ import io.github.asancart.android.core.deviceapi.ErrorCode
 import io.github.asancart.android.core.deviceapi.ReportResult
 import io.github.asancart.android.core.profile.EventSink
 import io.github.asancart.android.core.profile.SendAccess
+import io.github.asancart.android.core.time.Moment
+import io.github.asancart.android.core.time.Wait
 import java.time.Duration
 import java.time.Instant
+import kotlin.coroutines.cancellation.CancellationException
 import kotlin.random.Random
 
 /**
@@ -74,7 +77,15 @@ class ReportSender(
                         // The adapter checks the count; results for other keys are an invalid answer.
                         return retry(profileId, SendError.Answer(200, ErrorCode.INVALID_RESPONSE, ""), sent)
                     }
-                    store.settle(profileId, settled, clock())
+                    try {
+                        store.settle(profileId, settled, clock())
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        // The phone couldn't write it down (disk full): the whole batch stays and goes
+                        // again later under the same ids, which the target answers as before (REQ-DEV-010).
+                        return retry(profileId, SendError.Answer(0, QUEUE_NOT_SETTLED, ""), sent)
+                    }
                     settled.forEach { settledIds += it.first.clientReportId }
                     sent += settled.size
                     val counts = settled.groupingBy { it.second.result }.eachCount()
@@ -119,7 +130,7 @@ class ReportSender(
         /** [SendError.Unreachable.reason] when the credential store can't be read (T4.34). */
         const val STORE_UNAVAILABLE = "credential_store_unavailable"
 
-        /** Not a contract code: the queue on the phone still held an item it had settled. */
+        /** Not a contract code: the phone couldn't take a sent item off its queue. */
         const val QUEUE_NOT_SETTLED = "QUEUE_NOT_SETTLED"
     }
 }
@@ -129,7 +140,7 @@ sealed interface Flush {
     /** Every item reached the target: the queue is empty. */
     data class Done(val sent: Int) : Flush
 
-    /** Something stays: send again later, after [QueueStatus.nextAttemptAt]. */
+    /** Something stays: send again later, after [QueueStatus.retry]. */
     data class Retry(val error: SendError, val sent: Int) : Flush
 
     /** Nothing is sent until the user acts (pairs again) or the Profile changes; no retry loop. */
@@ -153,44 +164,53 @@ sealed interface SendError {
 }
 
 /**
- * A queue's retry state (REQ-APP-013, REQ-APP-014): how many sends in a row failed, when to try
- * again, the last error, and whether sending stopped for good until the user acts.
+ * A queue's retry state (REQ-APP-013, REQ-APP-014): how many sends in a row failed, the wait before
+ * the next one (null: none), the last error, and whether sending stopped until the user acts.
  */
 data class QueueStatus(
     val failures: Int = 0,
-    val nextAttemptAt: Instant? = null,
+    val retry: Wait? = null,
     val lastError: SendError? = null,
     val stopped: Flush.Stop? = null,
 ) {
     /** The status after [flush] ended at [now]. */
-    fun after(flush: Flush, now: Instant, random: Random = Random.Default): QueueStatus = when (flush) {
+    fun after(flush: Flush, now: Moment, random: Random = Random.Default): QueueStatus = when (flush) {
         is Flush.Done -> QueueStatus()
         is Flush.Stopped -> QueueStatus(stopped = flush.why, lastError = lastError)
         is Flush.Retry -> {
             // Something got through: the target is up again, so the backoff starts over.
             val n = if (flush.sent > 0) 1 else failures + 1
-            QueueStatus(n, now.plus(Backoff.delay(n, flush.error, random)), flush.error)
+            QueueStatus(n, Wait(now, Backoff.delay(n, flush.error, random)), flush.error)
         }
     }
 }
 
 /**
  * REQ-DEV-011 backoff (my call): 30 s after the first failure, doubling up to 30 minutes, ±20 % so
- * many phones don't retry in step. A `429` waits its `Retry-After` when that is longer. An unreachable
- * target waits at most 5 minutes: the app also sends at once when the network returns (REQ-APP-013).
+ * many phones don't retry in step. A `Retry-After` that is longer is waited out, up to
+ * [MAX_RETRY_AFTER]: a wrong one must not park a queue. An unreachable target waits at most 5
+ * minutes: the app also sends at once when the network returns (REQ-APP-013).
  */
 object Backoff {
     val FIRST: Duration = Duration.ofSeconds(30)
     val MAX: Duration = Duration.ofMinutes(30)
     val MAX_UNREACHABLE: Duration = Duration.ofMinutes(5)
+    val MAX_RETRY_AFTER: Duration = Duration.ofHours(1)
 
-    fun delay(failures: Int, error: SendError?, random: Random = Random.Default): Duration {
-        val cap = if (error is SendError.Unreachable) MAX_UNREACHABLE else MAX
-        val base = FIRST.multipliedBy(1L shl (failures - 1).coerceIn(0, 16)).coerceAtMost(cap)
-        val jittered = Duration.ofMillis((base.toMillis() * (0.8 + 0.4 * random.nextDouble())).toLong())
-        val retryAfter = (error as? SendError.Answer)?.retryAfterSec?.let { Duration.ofSeconds(it) }
-        return if (retryAfter != null && retryAfter > jittered) retryAfter else jittered
+    private const val JITTER = 0.2
+
+    /** The wait after the [failures]th failure in a row; [longest] caps the backoff, not a `Retry-After`. */
+    fun delay(failures: Int, error: SendError?, random: Random = Random.Default, longest: Duration = MAX): Duration {
+        val cap = minOf(longest, if (error is SendError.Unreachable) MAX_UNREACHABLE else MAX)
+        val base = minOf(FIRST.multipliedBy(1L shl (failures - 1).coerceIn(0, 16)), cap)
+        val jittered = Duration.ofMillis((base.toMillis() * (1 - JITTER + 2 * JITTER * random.nextDouble())).toLong())
+        return maxOf(jittered, retryAfter(error))
     }
 
-    private fun Duration.coerceAtMost(max: Duration) = if (this > max) max else this
+    /** [error]'s `Retry-After`, at most [MAX_RETRY_AFTER]; zero when it has none, or a negative one. */
+    fun retryAfter(error: SendError?): Duration =
+        Duration.ofSeconds(((error as? SendError.Answer)?.retryAfterSec ?: 0).coerceIn(0, MAX_RETRY_AFTER.seconds))
+
+    /** The backoff base whose longest jittered wait is [d]. */
+    fun withinJitter(d: Duration): Duration = Duration.ofMillis((d.toMillis() / (1 + JITTER)).toLong())
 }

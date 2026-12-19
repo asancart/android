@@ -11,6 +11,7 @@ import androidx.lifecycle.viewModelScope
 import io.github.asancart.android.capture.ProfileSendState
 import io.github.asancart.android.core.deviceapi.ErrorCode
 import io.github.asancart.android.core.heartbeat.Beat
+import io.github.asancart.android.core.heartbeat.HeartbeatStatus
 import io.github.asancart.android.core.queue.QueueStatus
 import io.github.asancart.android.core.queue.SendError
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -70,7 +71,7 @@ class HomeViewModelTest {
     fun theCardShowsLastSmsLastSignalAndTheQueueErrorWhileItemsWait() {
         val at = Instant.parse("2026-12-15T08:00:00Z")
         val err = SendError.Answer(503, ErrorCode.HTTP_ERROR, "")
-        val sends = MutableStateFlow(mapOf("p1" to ProfileSendState(queue = QueueStatus(2, at, err), lastSmsAt = at, lastHeartbeatAt = at.plusSeconds(5))))
+        val sends = MutableStateFlow(mapOf("p1" to ProfileSendState(queue = QueueStatus(2, null, err), lastSmsAt = at, heartbeat = HeartbeatStatus(lastSentAt = at.plusSeconds(5)))))
         val queue = MutableStateFlow(mapOf("p1" to 3))
         val vm = HomeViewModel(repo, { false }, queue, sends)
         vm.viewModelScope.launch { vm.state.collect { } }

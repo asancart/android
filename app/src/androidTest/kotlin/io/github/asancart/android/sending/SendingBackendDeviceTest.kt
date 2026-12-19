@@ -31,6 +31,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.time.Duration
 import java.time.Instant
 
 /**
@@ -90,11 +91,12 @@ class SendingBackendDeviceTest {
         assertTrue(paired.toString(), paired is ApiResult.Ok)
         profiles.update(own.id) { it.copy(enabled = true, enabledAt = Instant.now(), heartbeat = HeartbeatSetting(true, 600)) }
         val jobs = object : SendJobs(context) {
-            override fun schedule(at: Instant?, now: Instant) = Unit
+            override fun set(delay: Duration?) = Unit
+            override fun ensure(delay: Duration) = Unit
         }
         context.deleteDatabase("sending-backend-test.db")
         val store = CaptureStore(context, "sending-backend-test.db")
-        val sending = SendingService(store, profiles, connections, jobs, AppLog.forBuild(false), BuildConfig.VERSION_NAME)
+        val sending = SendingService(store, profiles, connections, jobs, AppLog.forBuild(false), BuildConfig.VERSION_NAME, clock = AndroidDeviceClock(context))
 
         // Two reports: one for the Shop's Card, one for a Card Key the Shop doesn't have.
         val good = "a4400000-0000-4000-8000-00000000a001"
@@ -108,7 +110,7 @@ class SendingBackendDeviceTest {
         assertEquals(ReportResult.Outcome.REJECTED, results[unknown]!!.result)
         assertEquals("UNKNOWN_CARD_KEY", results[unknown]!!.reason)
         // The periodic heartbeat went with it: interval 600, the queue was 2 long when it left or 0 after.
-        assertNotNull(store.profileStates()[own.id]!!.lastHeartbeatAt)
+        assertNotNull(store.profileStates()[own.id]!!.heartbeat.lastSentAt)
 
         // REQ-DEV-010: the same report again (a resend after a lost answer) gets its original result.
         store.enqueue(own.id, report(good), Instant.now())
@@ -173,9 +175,35 @@ class SendingBackendDeviceTest {
         assertEquals(1, app.captureStore.pendingCount(APP_PROFILE))
         val q = app.sending.queueStatus(APP_PROFILE)
         assertNotNull(q.lastError)
-        val job = context.getSystemService(JobScheduler::class.java).getPendingJob(SendJobs.JOB_ID)
+        val job = pendingJobs().firstOrNull()
         assertNotNull("the send job waits", job)
-        Log.i(TAG, "queued $reportId: failures ${q.failures}, next ${q.nextAttemptAt}, error ${q.lastError?.logFields()?.toList()}, job persisted ${job!!.isPersisted}")
+        Log.i(TAG, "queued $reportId: failures ${q.failures}, next after ${q.retry?.length}, error ${q.lastError?.logFields()?.toList()}, job persisted ${job!!.isPersisted}")
+    }
+
+    private fun pendingJobs() = context.getSystemService(JobScheduler::class.java).allPendingJobs.filter { it.id in SendJobs.JOB_IDS }
+
+    /**
+     * Queues [sendReportId] as an SMS does and leaves while the target holds its answer back: the
+     * instrumentation's end takes the process with it. `sendHeartbeat` on or off; the wake-up must be
+     * there either way, so the script sees the report sent again without the app opened.
+     */
+    @Test
+    fun appQueueHeld() = runBlocking<Unit> {
+        val reportId = args.getString("sendReportId")
+        assumeTrue("not an e2e step", cardKey != null && reportId != null && args.getString("sendStep") == "queue-held")
+        val heartbeat = args.getString("sendHeartbeat") == "on"
+        app.profiles.update(APP_PROFILE) { it.copy(heartbeat = HeartbeatSetting(heartbeat, 300)) }
+        app.sending.runDue()
+        Thread.sleep(1_500)
+        Log.i(TAG, "before: heartbeat $heartbeat, pending ${app.captureStore.pendingCount(APP_PROFILE)}, jobs ${pendingJobs().map { "${it.id} in ${it.minLatencyMillis} ms" }}")
+        val report = report(reportId!!, amount = args.getString("sendAmount")!!.toLong())
+        app.sending.queueing { app.captureStore.enqueue(APP_PROFILE, report, Instant.now()) }
+        app.sending.kick()
+        Thread.sleep(6_000)
+        assertEquals("the request is still held", 1, app.captureStore.pendingCount(APP_PROFILE))
+        val jobs = pendingJobs()
+        Log.i(TAG, "held: heartbeat $heartbeat, jobs ${jobs.map { "${it.id} in ${it.minLatencyMillis} ms" }}; the process ends now")
+        assertTrue("a wake-up waits", jobs.any { it.minLatencyMillis <= SendingService.GUARD.plusSeconds(5).toMillis() })
     }
 
     /** REQ-APP-028: the test heartbeat of the app's Profile, as the button sends it. */

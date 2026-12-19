@@ -27,7 +27,6 @@ import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -49,37 +48,55 @@ class SendingDeviceTest {
     fun clean() {
         context.deleteDatabase(db)
         // Back to the app's own wake-up.
-        scheduler.cancel(SendJobs.JOB_ID)
+        SendJobs.JOB_IDS.forEach(scheduler::cancel)
         (context.applicationContext as AsancartApp).container.sending.kick()
     }
 
+    private fun pending() = scheduler.allPendingJobs.filter { it.id in SendJobs.JOB_IDS }
+
     @Test
     fun theSendJobIsPersistedAndWaitsForANetwork() {
+        SendJobs.JOB_IDS.forEach(scheduler::cancel)
         val jobs = SendJobs(context)
-        val now = Instant.now()
-        jobs.schedule(now.plus(Duration.ofMinutes(10)), now)
-        val job = scheduler.getPendingJob(SendJobs.JOB_ID)
-        assertNotNull(job)
-        assertTrue(job!!.isPersisted)
+        jobs.set(Duration.ofMinutes(10))
+        val job = pending().single()
+        assertTrue(job.isPersisted)
         if (Build.VERSION.SDK_INT >= 28) assertNotNull(job.requiredNetwork) else assertEquals(JobInfo.NETWORK_TYPE_ANY, @Suppress("DEPRECATION") job.networkType)
-        assertTrue(job.minLatencyMillis in Duration.ofMinutes(9).toMillis()..Duration.ofMinutes(10).toMillis())
+        assertEquals(Duration.ofMinutes(10).toMillis(), job.minLatencyMillis)
         assertEquals(SendJobService::class.java.name, job.service.className)
 
-        // About the same time again: left as it is, so a burst of SMS doesn't keep pushing it back.
-        jobs.schedule(now.plus(Duration.ofMinutes(10)).plusSeconds(1), now.plusSeconds(1))
-        assertEquals(job.minLatencyMillis, scheduler.getPendingJob(SendJobs.JOB_ID)!!.minLatencyMillis)
+        // About the same time again: left as it is, so a burst of SMS doesn't write it again and again.
+        jobs.set(Duration.ofMinutes(10).plusSeconds(2))
+        assertEquals(job.minLatencyMillis, pending().single().minLatencyMillis)
 
-        // While the job runs nothing replaces it (rescheduling would stop it); afterwards it may.
-        jobs.started()
-        jobs.schedule(now.plusSeconds(5), now)
-        assertEquals(job.minLatencyMillis, scheduler.getPendingJob(SendJobs.JOB_ID)!!.minLatencyMillis)
-        jobs.finished()
-        jobs.schedule(now.plusSeconds(5), now)
-        assertTrue(scheduler.getPendingJob(SendJobs.JOB_ID)!!.minLatencyMillis <= 5_000)
+        // While it runs, the next one is set beside it, never in its place.
+        jobs.started(job.id)
+        jobs.set(Duration.ofMinutes(5))
+        assertEquals(SendJobs.JOB_IDS.toSet(), pending().map { it.id }.toSet())
+        assertEquals(job.minLatencyMillis, scheduler.getPendingJob(job.id)!!.minLatencyMillis)
+        jobs.finished(job.id)
+        scheduler.cancel(job.id)
 
-        // Nothing to send: no job.
-        jobs.schedule(null, now)
-        assertNull(scheduler.getPendingJob(SendJobs.JOB_ID))
+        // A new process reads what is set; nothing to send: no job.
+        SendJobs(context).ensure(Duration.ofMinutes(6))
+        assertEquals(Duration.ofMinutes(5).toMillis(), pending().single().minLatencyMillis)
+        SendJobs(context).set(null)
+        assertTrue(pending().isEmpty())
+    }
+
+    /** The system's own start of the job, in this process: the run ends it and leaves the next wake-up. */
+    @Test
+    fun aJobThatFiresRunsAndIsNeverReplacedWhileItRuns() {
+        SendJobs.JOB_IDS.forEach(scheduler::cancel)
+        val app = (context.applicationContext as AsancartApp).container
+        app.sendJobs.set(Duration.ofSeconds(2))
+        val id = pending().single().id
+        // Nothing is paired here, so its run finds nothing to send and takes away every wake-up.
+        for (i in 0 until 90) {
+            if (pending().isEmpty()) break
+            Thread.sleep(1_000)
+        }
+        assertTrue("job $id still there: ${pending().map { it.id }}", pending().isEmpty())
     }
 
     @Test
@@ -102,12 +119,13 @@ class SendingDeviceTest {
         }
         val connections = ProfileConnections(profiles, credentials, { _, _ -> api }, "0.1.0", { "p" })
         val jobs = object : SendJobs(context) {
-            override fun schedule(at: Instant?, now: Instant) = Unit
+            override fun set(delay: Duration?) = Unit
+            override fun ensure(delay: Duration) = Unit
         }
         val store = CaptureStore(context, db)
         val ids = (1..3).map { UUID.randomUUID().toString() }
         ids.forEach { store.enqueue("p1", TransferReport(it, listOf("ck_melli"), 25_000_000, Instant.now()), Instant.now()) }
-        val sending = SendingService(store, profiles, connections, jobs, AppLog.forBuild(false), "0.1.0")
+        val sending = SendingService(store, profiles, connections, jobs, AppLog.forBuild(false), "0.1.0", clock = AndroidDeviceClock(context))
 
         sending.runDue()
         assertEquals(3, store.pendingCount("p1"))
@@ -120,7 +138,7 @@ class SendingDeviceTest {
         assertEquals(1, again.profileStates()["p1"]!!.queue.failures)
 
         down = false
-        val after = SendingService(again, profiles, connections, jobs, AppLog.forBuild(false), "0.1.0")
+        val after = SendingService(again, profiles, connections, jobs, AppLog.forBuild(false), "0.1.0", clock = AndroidDeviceClock(context))
         after.onNetworkAvailable().join()
         assertEquals(0, again.pendingCount("p1"))
         assertEquals(listOf(ids, ids), batches)
