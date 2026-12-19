@@ -106,8 +106,15 @@ class HttpDeviceApi(
             httpStatus = r.status,
             code = code,
             message = parsed?.message.orEmpty(),
-            retryAfterSec = r.header("Retry-After")?.trim()?.toLongOrNull()?.takeIf { it >= 0 },
+            retryAfterSec = retryAfterSec(r.header("Retry-After")),
             requestId = parsed?.requestId,
         )
+    }
+
+    /** Whole seconds, 0 or more (REQ-DEV-035); anything else is none. More than a `Long` holds is its largest. */
+    private fun retryAfterSec(header: String?): Long? {
+        val digits = header?.trim().orEmpty()
+        if (digits.isEmpty() || digits.any { it !in '0'..'9' }) return null
+        return digits.toLongOrNull() ?: Long.MAX_VALUE
     }
 }

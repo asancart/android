@@ -11,11 +11,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.SpanStyle
@@ -29,7 +31,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.asancart.android.LocalAppContainer
 import io.github.asancart.android.R
+import io.github.asancart.android.core.heartbeat.Beat
+import io.github.asancart.android.core.queue.ReportSender
+import io.github.asancart.android.core.queue.SendError
 import io.github.asancart.android.ui.components.AcBanner
+import io.github.asancart.android.ui.components.AcIcon
 import io.github.asancart.android.ui.components.AcCard
 import io.github.asancart.android.ui.components.AcPill
 import io.github.asancart.android.ui.components.AcSwitch
@@ -39,25 +45,44 @@ import io.github.asancart.android.ui.components.ScreenBody
 import io.github.asancart.android.ui.components.SectionTitle
 import io.github.asancart.android.ui.components.StatRow
 import io.github.asancart.android.ui.format.PersianFormat
+import io.github.asancart.android.ui.format.TimeFormat
 import io.github.asancart.android.ui.theme.AcTheme
 import io.github.asancart.android.ui.theme.AsancartMark
 import io.github.asancart.android.ui.theme.Tone
+import java.time.Instant
 
 @Composable
 fun HomeRoute(onOpenUnparsed: () -> Unit) {
     val container = LocalAppContainer.current
-    val vm = viewModel { HomeViewModel(container.profiles, container.smsPermissions::granted, container.capture.queueSizes) }
+    val vm = viewModel {
+        HomeViewModel(
+            container.profiles,
+            container.smsPermissions::granted,
+            container.capture.queueSizes,
+            container.sending.states,
+            container.connections::credentialLost,
+            container.sending::test,
+        )
+    }
     val state by vm.state.collectAsStateWithLifecycle()
     val unparsed by container.capture.unparsed.collectAsStateWithLifecycle()
-    HomeScreen(state, unparsedCount = unparsed.size, onToggle = vm::setEnabled, onOpenUnparsed = onOpenUnparsed)
+    HomeScreen(state, unparsedCount = unparsed.size, onToggle = vm::setEnabled, onOpenUnparsed = onOpenUnparsed, onTest = vm::test)
 }
 
 /**
- * Home (design screen 10, REQ-APP-029), with the unparsed-SMS banner (REQ-APP-015). Not yet here:
- * the new-Profile button and "continue setup" (pairing, T4.3) and the failing-Profile banner (T4.4).
+ * Home (design screen 10, REQ-APP-029), with the unparsed-SMS banner (REQ-APP-015), each Profile's
+ * send state and test heartbeat (T4.4, REQ-APP-028) and the revoked or credential-lost banner
+ * (REQ-APP-030, REQ-APP-030a). Not yet here: the new-Profile button and "continue setup" (T4.22).
  */
 @Composable
-fun HomeScreen(state: HomeUiState, unparsedCount: Int, onToggle: (String, Boolean) -> Unit, onOpenUnparsed: () -> Unit) {
+fun HomeScreen(
+    state: HomeUiState,
+    unparsedCount: Int,
+    onToggle: (String, Boolean) -> Unit,
+    onOpenUnparsed: () -> Unit,
+    onTest: (String) -> Unit = {},
+    now: Instant = Instant.now(),
+) {
     Column(Modifier.fillMaxSize()) {
         HomeHeader()
         ScreenBody {
@@ -71,7 +96,7 @@ fun HomeScreen(state: HomeUiState, unparsedCount: Int, onToggle: (String, Boolea
                 )
             }
             SectionTitle(stringResource(R.string.home_section_profiles))
-            for (profile in state.profiles) ProfileCardView(profile, onToggle)
+            for (profile in state.profiles) ProfileCardView(profile, onToggle, onTest, now)
         }
     }
 }
@@ -91,8 +116,9 @@ private fun HomeHeader() {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ProfileCardView(profile: ProfileCard, onToggle: (String, Boolean) -> Unit) {
+private fun ProfileCardView(profile: ProfileCard, onToggle: (String, Boolean) -> Unit, onTest: (String) -> Unit, now: Instant) {
     val c = AcTheme.colors
+    val context = LocalContext.current
     val none = "—"
     val notConnected = stringResource(R.string.profile_not_connected)
     AcCard {
@@ -126,9 +152,18 @@ private fun ProfileCardView(profile: ProfileCard, onToggle: (String, Boolean) ->
         }
         StatRow(
             PersianFormat.number(profile.queueLength.toLong()) to stringResource(R.string.profile_stat_queue),
-            none to stringResource(R.string.profile_stat_last_sms),
-            none to stringResource(R.string.profile_stat_last_signal),
+            (profile.lastSmsAt?.let { TimeFormat.since(context, it, now) } ?: none) to stringResource(R.string.profile_stat_last_sms),
+            (profile.lastSignalAt?.let { TimeFormat.since(context, it, now) } ?: none) to stringResource(R.string.profile_stat_last_signal),
         )
+        when {
+            profile.revoked -> AcBanner(R.drawable.ic_lock, stringResource(R.string.profile_revoked_title), tone = Tone.BAD, body = stringResource(R.string.profile_revoked_body))
+            profile.credentialLost -> AcBanner(R.drawable.ic_lock, stringResource(R.string.profile_credential_lost_title), tone = Tone.BAD, body = stringResource(R.string.profile_credential_lost_body))
+            profile.queueError != null -> Text(
+                stringResource(R.string.profile_queue_error, describe(profile.queueError)),
+                style = AcTheme.type.small,
+                color = c.muted,
+            )
+        }
         val showChips = profile.boundCards.isNotEmpty() || !profile.enabled
         if (showChips) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -137,5 +172,54 @@ private fun ProfileCardView(profile: ProfileCard, onToggle: (String, Boolean) ->
             }
         }
         if (!profile.setupFinished) AcPill(stringResource(R.string.profile_setup_unfinished), Tone.WARN)
+        if (profile.paired && !profile.credentialLost) TestSignal(profile, onTest)
     }
+}
+
+/** REQ-APP-028: «ارسال سیگنال آزمایشی» and its result; on a revoked Profile «دوباره امتحان کن» (REQ-APP-030). */
+@Composable
+private fun TestSignal(profile: ProfileCard, onTest: (String) -> Unit) {
+    when (val t = profile.test) {
+        TestState.Busy -> AcBanner(R.drawable.ic_send, stringResource(R.string.profile_test_busy), tone = Tone.INFO)
+        is TestState.Ok -> AcBanner(
+            R.drawable.ic_check,
+            stringResource(R.string.profile_test_ok_title, PersianFormat.digits(TimeFormat.clock(t.at))),
+            tone = Tone.OK,
+            body = stringResource(R.string.profile_test_ok_body, PersianFormat.number(t.latencyMs)),
+        )
+        is TestState.Failed -> AcBanner(R.drawable.ic_info, stringResource(R.string.profile_test_bad_title), tone = Tone.BAD, body = describe(t.error))
+        is TestState.NotSent -> AcBanner(R.drawable.ic_info, stringResource(R.string.profile_test_bad_title), tone = Tone.BAD, body = stringResource(notSent(t.why)))
+        null -> Unit
+    }
+    OutlinedButton(
+        onClick = { onTest(profile.id) },
+        enabled = profile.test != TestState.Busy,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        AcIcon(R.drawable.ic_send, tint = AcTheme.colors.primaryText)
+        Text(
+            stringResource(if (profile.revoked) R.string.profile_try_again else R.string.profile_test_signal),
+            style = AcTheme.type.button,
+            color = AcTheme.colors.primaryText,
+            modifier = Modifier.padding(start = 8.dp),
+        )
+    }
+}
+
+private fun notSent(why: Beat.Why): Int = when (why) {
+    Beat.Why.REVOKED -> R.string.profile_revoked_title
+    Beat.Why.CREDENTIAL_LOST -> R.string.profile_credential_lost_title
+    Beat.Why.NOT_PAIRED, Beat.Why.GONE -> R.string.error_not_paired
+}
+
+/**
+ * The error as the user reads it (REQ-APP-014, REQ-APP-028): the target's own message when it sent
+ * one (Persian on the Platform), else what happened, with the HTTP status.
+ */
+@Composable
+internal fun describe(e: SendError): String = when (e) {
+    is SendError.Unreachable ->
+        if (e.reason == ReportSender.STORE_UNAVAILABLE) stringResource(R.string.error_store_unavailable) else stringResource(R.string.error_unreachable)
+    // Status 0: no request failed, the phone couldn't write its own state down.
+    is SendError.Answer -> if (e.httpStatus == 0) stringResource(R.string.error_phone_storage) else e.message.ifBlank { stringResource(R.string.error_http, PersianFormat.digits(e.httpStatus.toString())) }
 }

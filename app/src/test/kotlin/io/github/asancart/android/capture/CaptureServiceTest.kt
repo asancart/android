@@ -129,6 +129,27 @@ class CaptureServiceTest {
     }
 
     @Test
+    fun everyWriteThatQueuesAReportGoesThroughTheWakeUpFirst() {
+        val store = CaptureStore(context, null)
+        val api = Templates(ready = false)
+        val s = service(store, api)
+        val before = mutableListOf<Int>()
+        s.queueing = { write ->
+            before += store.pendingCounts()["p1"] ?: 0
+            write()
+            assertEquals(before.last() + 1, store.pendingCounts()["p1"])
+        }
+        // No template yet: nothing queued, so nothing to wake for.
+        s.sync { onReceived(listOf(IncomingSms("700717", deposit, t0))) }
+        assertTrue(before.isEmpty())
+        api.ready = true
+        s.sync { reread() }
+        s.sync { onReceived(listOf(IncomingSms("700717", deposit, t0.plusSeconds(7200)))) }
+        assertEquals(listOf(0, 1), before)
+        assertEquals(2, store.pendingCounts()["p1"])
+    }
+
+    @Test
     fun theReceiverAndTheRescanNeverHandleOneSmsTwice() {
         val store = CaptureStore(context, null)
         val s = service(store)

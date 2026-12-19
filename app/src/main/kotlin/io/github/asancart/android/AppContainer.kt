@@ -17,6 +17,10 @@ import io.github.asancart.android.log.AppLog
 import io.github.asancart.android.log.CrashReportPrefs
 import io.github.asancart.android.log.FileLog
 import io.github.asancart.android.profile.KeystoreCredentialStore
+import io.github.asancart.android.sending.AndroidDeviceClock
+import io.github.asancart.android.sending.RevokeNotifier
+import io.github.asancart.android.sending.SendJobs
+import io.github.asancart.android.sending.SendingService
 import io.github.asancart.android.settings.SettingsStore
 import java.io.File
 
@@ -28,6 +32,7 @@ class AppContainer(
     context: Context,
     deviceApiFor: ((ApiTarget, String?) -> DeviceApi)? = null,
     credentials: CredentialStore? = null,
+    sendJobs: SendJobs? = null,
 ) {
     private val app = context.applicationContext
 
@@ -62,7 +67,9 @@ class AppContainer(
      * SMS capture: receiver, inbox re-scan, unparsed list, outgoing queue (REQ-APP-010..017). The
      * official Parser Templates come from the Platform (REQ-DEV-004, no credential).
      */
-    val capture = CaptureService(CaptureStore(app), profiles, AndroidInbox(app, smsPermissions), this.deviceApiFor(platform, null), log)
+    val captureStore = CaptureStore(app)
+
+    val capture = CaptureService(captureStore, profiles, AndroidInbox(app, smsPermissions), this.deviceApiFor(platform, null), log)
 
     /** Pair, Cards refresh, revoked state and removal with Unpair (T4.3). */
     val connections = ProfileConnections(
@@ -78,7 +85,27 @@ class AppContainer(
         events = { name, fields -> log.info(name, *fields) },
     )
 
+    private val deviceClock = AndroidDeviceClock(app)
+
+    /** The JobScheduler jobs that wake the app to send (T4.4). */
+    val sendJobs: SendJobs = sendJobs ?: SendJobs(app, deviceClock)
+
+    /** The outgoing queues and heartbeats (T4.4, REQ-APP-013, REQ-APP-004, REQ-APP-028). */
+    val sending = SendingService(
+        store = captureStore,
+        profiles = profiles,
+        connections = connections,
+        jobs = this.sendJobs,
+        log = log,
+        appVersion = BuildConfig.VERSION_NAME,
+        onQueueChanged = { capture.refreshQueueSizes() },
+        onRevoked = RevokeNotifier(app)::notify,
+        clock = deviceClock,
+    )
+
     init {
+        capture.queueing = sending::queueing
+        capture.onQueued = { sending.kick() }
         // REQ-APP-021: the app never opens empty; the first launch already has its default Profile.
         val profile = profiles.ensureDefaultProfile(app.getString(R.string.profile_default_name))
         log.info("profile_ready", "profile_id" to profile.id)
