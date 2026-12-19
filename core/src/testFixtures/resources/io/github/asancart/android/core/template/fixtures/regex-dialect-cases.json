@@ -1,13 +1,13 @@
 {
  "about": [
-  "REQ-DEV-041 regex dialect cases (asancart documents api/device-api.md: T2.15, T3.55, T2.16, T3.56, T2.17, T2.18, T2.19, T2.23, T2.32, T2.34, T2.58, T2.59, T2.60, T2.66), the shared case set every engine runs. Not SMS data.",
+  "REQ-DEV-041 regex dialect cases (asancart documents api/device-api.md: T2.15, T3.55, T2.16, T3.56, T2.17, T2.18, T2.19, T2.23, T2.32, T2.34, T2.58, T2.59, T2.60, T2.66, T2.76), the shared case set every engine runs. Not SMS data.",
   "allowed: inside the dialect; each text is matched after REQ-DEV-050's always-on steps, as a full match: the text matches ^(?:P)$ (REQ-DEV-041); groups lists named groups for some texts, each of which must match (T4.24; null: did not take part).",
   "flag i folds ASCII letters only (T2.18): every engine rewrites the pattern (k to [kK], [a-f] to [a-fA-F]) and compiles it without its own case-insensitive option.",
-  "refused: outside the dialect; tokens are the code dialect details, one per distinct token, in order of first occurrence.",
+  "refused: outside the dialect; tokens are the code dialect details, one per distinct token, in order of first occurrence. flags (default \"\") are the template's flags; the dialect check reads none, so the tokens are the same with any.",
   "empty-match rule (T2.19, T2.32): a group of any kind that can match the empty string takes only {1}, {1,1}, {0} or {0,0}, lazy or not, bounds read as numbers (T2.34); any other quantifier is refused, the quantifier as written as token. Lookahead rule (T2.23): a named group inside (?= or (?! is refused, its opener as token.",
   "exactly-once rule (T2.58): a named group at any depth inside a group quantified {1} or {1,1} (numeric value, lazy or not) is refused, its opener as token, as inside a group that can repeat (T3.56). A named group itself quantified {1} stays allowed.",
   "bound rule (T2.59): a quantifier {n}, {n,} or {n,m} with n or m above 1000, read as a number without overflow (leading zeros dropped), n > m included, is refused on anything, the quantifier as written as token (a lazy ? included; a possessive one as possessive only).",
-  "loop rule (T2.60, T2.66): a group that can repeat (upper bound above 1 or open) must be fixed (no | and no variable quantifier inside, at any depth) or delimited (no |, exactly one variable quantifier, and as first or last item an unquantified literal character no other character item inside matches, with flag s, with or without i); else its quantifier as written is the token. Variable: ? * + {n,} and {n,m} with n < m; {n,m} with n > m is not one (T2.66). An escaped \\- in a class is a literal - (T2.66).",
+  "loop rule (T2.60, T2.66, T2.76): a group that can repeat (upper bound above 1 or open) must be fixed (no | and no variable quantifier inside, at any depth) or delimited (no |, exactly one variable quantifier, and as first or last item an unquantified literal character no other character item inside matches, with flag s, with or without i), and every other character item inside the item that carries the variable quantifier, nothing beside the delimiter and the variable item (T2.76); else its quantifier as written is the token. Variable: ? * + {n,} and {n,m} with n < m; {n,m} with n > m is not one (T2.66). An escaped \\- in a class is a literal - (T2.66).",
   "regex: inside the dialect, but no engine compiles it (code regex).",
   "Run on the JVM by :core:test, on Android's ICU by the app's instrumented tests, and against JavaScript RegExp (the admin engine's library) by scripts/check-dialect-cases.mjs."
  ],
@@ -1578,6 +1578,36 @@
      }
     }
    ]
+  },
+  {
+   "construct": "loop rule (T2.76): delimited by -, the variable item a fixed group",
+   "pattern": "^(?:-(?:ab)+)*$",
+   "match": [
+    "-ab-abab"
+   ],
+   "noMatch": [
+    "-a"
+   ]
+  },
+  {
+   "construct": "loop rule (T2.76): delimited by a final K, nothing beside it and the variable item",
+   "pattern": "^(?:[\\d,]+K)+$",
+   "match": [
+    "7,K77,K"
+   ],
+   "noMatch": [
+    "7,K!"
+   ]
+  },
+  {
+   "construct": "loop rule (T2.76): delimited by a first K, nothing beside it and the variable item",
+   "pattern": "^(?:K[\\d,]+)+$",
+   "match": [
+    "K7,K7"
+   ],
+   "noMatch": [
+    "7,"
+   ]
   }
  ],
  "refused": [
@@ -3131,6 +3161,49 @@
   },
   {
    "pattern": "^(?:a+b{1,2})+$",
+   "tokens": [
+    "+"
+   ]
+  },
+  {
+   "pattern": "^(?:[\\d,]+,\\sK)+$",
+   "tokens": [
+    "+"
+   ]
+  },
+  {
+   "pattern": "^(?:([\\d,]+,)\\sK){1,}$",
+   "tokens": [
+    "{1,}"
+   ]
+  },
+  {
+   "pattern": "^(?:[a-]+\\S\\n)*$",
+   "tokens": [
+    "*"
+   ]
+  },
+  {
+   "pattern": "^(?:[a-]+\\S\\n)*$",
+   "flags": "i",
+   "tokens": [
+    "*"
+   ]
+  },
+  {
+   "pattern": "^x(?:[a-]+\\S\\n){0,}$",
+   "tokens": [
+    "{0,}"
+   ]
+  },
+  {
+   "pattern": "^(?:(\\d+,)\\sK)+$",
+   "tokens": [
+    "+"
+   ]
+  },
+  {
+   "pattern": "^(?:K([\\d,]+,))+$",
    "tokens": [
     "+"
    ]
