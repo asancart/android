@@ -49,14 +49,23 @@ class SendingDeviceTest {
         context.deleteDatabase(db)
         // Back to the app's own wake-up.
         SendJobs.JOB_IDS.forEach(scheduler::cancel)
-        (context.applicationContext as AsancartApp).container.sending.kick()
+        runBlocking { (context.applicationContext as AsancartApp).container.sending.kick().join() }
+    }
+
+    /**
+     * The app runs in this process too, and a run of its own with nothing to send takes every wake-up
+     * away: wait until the runs it has started (at its start, for the network) are over.
+     */
+    private fun noJobs() = runBlocking {
+        (context.applicationContext as AsancartApp).container.sending.kick().join()
+        SendJobs.JOB_IDS.forEach(scheduler::cancel)
     }
 
     private fun pending() = scheduler.allPendingJobs.filter { it.id in SendJobs.JOB_IDS }
 
     @Test
     fun theSendJobIsPersistedAndWaitsForANetwork() {
-        SendJobs.JOB_IDS.forEach(scheduler::cancel)
+        noJobs()
         val jobs = SendJobs(context)
         jobs.set(Duration.ofMinutes(10))
         val job = pending().single()
@@ -87,7 +96,7 @@ class SendingDeviceTest {
     /** The system's own start of the job, in this process: the run ends it and leaves the next wake-up. */
     @Test
     fun aJobThatFiresRunsAndIsNeverReplacedWhileItRuns() {
-        SendJobs.JOB_IDS.forEach(scheduler::cancel)
+        noJobs()
         val app = (context.applicationContext as AsancartApp).container
         app.sendJobs.set(Duration.ofSeconds(2))
         val id = pending().single().id
