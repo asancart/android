@@ -47,8 +47,9 @@ class SmsProcessor(
 
         val result: SetResult = engine.runSet(set, sms.body, sms.sender, requiredFields(profile, binding))
         val tried = result.order.map { set[it].name }
+        // REQ-DEV-058: no template ran on a text over the cap, so that is the reason, not a new layout.
         val outcome = result.outcome
-            ?: return CaptureDecision.Unparsed(profile.id, UnparsedReason.NO_TEMPLATE_MATCHED, tried)
+            ?: return CaptureDecision.Unparsed(profile.id, if (result.results.any { it.textTooLong }) UnparsedReason.TEXT_TOO_LONG else UnparsedReason.NO_TEMPLATE_MATCHED, tried)
         return when (outcome.status) {
             TemplateStatus.DEPOSIT -> {
                 if (outcome.missingRequired.isNotEmpty()) {
@@ -138,4 +139,7 @@ enum class UnparsedReason {
 
     /** On re-read: the Profile no longer has a binding for this sender. */
     NO_BINDING,
+
+    /** The normalized text is over 1,000 UTF-16 units: no template runs on it (REQ-DEV-058). */
+    TEXT_TOO_LONG,
 }

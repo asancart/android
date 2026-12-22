@@ -704,4 +704,53 @@ class ProfileConnectionsTest {
         assertEquals(listOf(card1), now.connection!!.cards)
         assertTrue(events.any { it.startsWith("cards_refresh_stale") }, events.toString())
     }
+
+    @Test
+    fun `send access (T4-4) - the credential and its pairing, or why there is none`() = runTest {
+        val p = repo.ensureDefaultProfile("main")
+        assertEquals(SendAccess.NotPaired, connections.sendAccess(p.id))
+        connections.pair(p.id, "AAAA-AAAA", "Galaxy")
+        val ready = assertIs<SendAccess.Ready>(connections.sendAccess(p.id))
+        assertEquals("dev-1", ready.deviceId)
+        assertFalse(ready.revoked)
+        ready.api.cards()
+        assertEquals("cards cred=${cred(platform.baseUrl)}", target(platform.baseUrl).calls.last())
+
+        connections.markRevoked(p.id)
+        assertTrue(assertIs<SendAccess.Ready>(connections.sendAccess(p.id)).revoked)
+        credentials.delete(p.id)
+        assertEquals(SendAccess.Revoked, connections.sendAccess(p.id))
+        repo.update(p.id) { it.copy(connection = it.connection!!.copy(revokedAt = null)) }
+        assertEquals(SendAccess.CredentialLost, connections.sendAccess(p.id))
+        credentials.put(p.id, "not a credential\n")
+        assertEquals(SendAccess.CredentialLost, connections.sendAccess(p.id))
+        assertEquals(SendAccess.Gone, connections.sendAccess("nope"))
+    }
+
+    @Test
+    fun `send access with the credential store out of service is StoreUnavailable (T4-4, T4-34)`() = runTest {
+        val p = repo.ensureDefaultProfile("main")
+        connections.pair(p.id, "AAAA-AAAA", "Galaxy")
+        val down = ProfileConnections(repo, object : CredentialStore by credentials {
+            override fun read(profileId: String): CredentialRead = CredentialRead.Unavailable
+        }, { t, c -> target(t.baseUrl).api(c) }, "0.1.0", { "x" }, clock = { now })
+        assertEquals(SendAccess.StoreUnavailable, down.sendAccess(p.id))
+    }
+
+    @Test
+    fun `a 401 for an older pairing never revokes the new one, try again clears only its own pairing (T4-4)`() = runTest {
+        val p = repo.ensureDefaultProfile("main")
+        connections.pair(p.id, "AAAA-AAAA", "Galaxy")
+        assertFalse(connections.markRevokedFor(p.id, "dev-old"))
+        assertFalse(repo.profiles.value.single().revoked)
+        assertTrue(connections.markRevokedFor(p.id, "dev-1"))
+        assertFalse(connections.markRevokedFor(p.id, "dev-1"))
+        assertTrue(repo.profiles.value.single().revoked)
+        assertFalse(connections.clearRevoked(p.id, "dev-old"))
+        assertTrue(repo.profiles.value.single().revoked)
+        assertTrue(connections.clearRevoked(p.id, "dev-1"))
+        assertFalse(repo.profiles.value.single().revoked)
+        assertFalse(connections.clearRevoked(p.id, "dev-1"))
+        assertTrue(events.any { it.startsWith("profile_unrevoked") })
+    }
 }

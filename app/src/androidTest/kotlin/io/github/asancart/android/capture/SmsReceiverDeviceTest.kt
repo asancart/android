@@ -96,4 +96,20 @@ class SmsReceiverDeviceTest {
         assertEquals(UnparsedReason.NO_TEMPLATE_MATCHED, u.reason)
         assertTrue(u.body.contains(marker))
     }
+
+    @Test
+    fun anSmsOverOneThousandUnitsIsKeptWithThatReason() {
+        // REQ-DEV-058 (T4.30): a multipart SMS joined to 1,001 units is NO_MATCH unrun for every template.
+        val unique = (100_000..999_999).random()
+        val text = "\u0628\u0627\u0646\u0643 \u0645\u0644\u064A \u0627\u064A\u0631\u0627\u0646\n\u0627\u0646\u062A\u0642\u0627\u0644:${unique},000+\n\u062D\u0633\u0627\u0628:10000\n\u0645\u0627\u0646\u062F\u0647:198,088,329\n0820-14:21"
+        val padded = text.replace("\u0645\u0627\u0646\u062F\u0647:", "\u0645\u0627\u0646\u062F\u0647:" + "1".repeat(1001 - text.length))
+        assertEquals(1001, padded.length)
+        deliver(padded)
+        val u = container.capture.unparsed.value.single { it.profileId == profileId }
+        assertEquals(UnparsedReason.TEXT_TOO_LONG, u.reason)
+        assertTrue(container.capture.pending(profileId).isEmpty())
+        // One unit shorter, the template reads it.
+        deliver(text.replace("\u0645\u0627\u0646\u062F\u0647:", "\u0645\u0627\u0646\u062F\u0647:" + "1".repeat(1000 - text.length)))
+        assertEquals(unique * 1000L, container.capture.pending(profileId).single().amount)
+    }
 }

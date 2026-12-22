@@ -21,7 +21,7 @@ import java.util.regex.Pattern
 import java.util.regex.PatternSyntaxException
 
 /**
- * T4.17, T4.18-T4.20, T4.24, T4.27, T4.26, T4.25: REQ-DEV-041's regex dialect on the device's own
+ * T4.17, T4.18-T4.20, T4.24, T4.27, T4.26, T4.25, T4.29: REQ-DEV-041's regex dialect on the device's own
  * `java.util.regex`, which is ICU on Android. Every allowed construct (with its captures, the
  * empty-match and lookahead rules' allowed examples included), refused token and compile error of
  * the shared case file, bounds above ICU's own limit as `dialect`, and `\d` as `[0-9]` where ICU's
@@ -34,7 +34,7 @@ class DeviceRegexDialectTest {
         val report = RegexDialectCases().run()
         Log.i("AsancartDialect", "API ${Build.VERSION.SDK_INT}: $report")
         assertTrue(report.toString(), report.failures.isEmpty())
-        assertTrue(report.toString(), report.allowed >= 112 && report.refused >= 253 && report.regex >= 8)
+        assertTrue(report.toString(), report.allowed >= 115 && report.refused >= 260 && report.regex >= 8)
     }
 
     @Test

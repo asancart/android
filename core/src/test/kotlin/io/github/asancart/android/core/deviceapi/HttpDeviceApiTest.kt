@@ -126,7 +126,7 @@ class HttpDeviceApiTest {
     @Test
     fun `Retry-After is whole seconds, 0 or more, else none (REQ-DEV-035)`() = runTest {
         val body = """{"error":{"code":"RATE_LIMITED","message":"m","request_id":"r-5"}}"""
-        for ((header, expected) in listOf("-1" to null, "abc" to null, "1.5" to null, "" to null, "0" to 0L, " 7 " to 7L)) {
+        for ((header, expected) in listOf("-1" to null, "abc" to null, "1.5" to null, "" to null, "0" to 0L, " 7 " to 7L, "+7" to null, "Wed, 21 Oct 2026 07:28:00 GMT" to null, "99999999999999999999" to Long.MAX_VALUE)) {
             server.answer(429, body, "Retry-After" to header)
             assertEquals(expected, assertIs<ApiResult.Error>(api().cards()).retryAfterSec, "Retry-After '$header'")
         }
