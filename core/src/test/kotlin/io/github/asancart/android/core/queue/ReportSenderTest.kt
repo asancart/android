@@ -202,15 +202,15 @@ class ReportSenderTest {
     }
 
     @Test
-    fun `a Retry-After is capped at an hour, a negative one is none`() {
+    fun `a Retry-After is capped at five minutes, a negative one is none`() {
         val low = object : Random() {
             override fun nextBits(bitCount: Int) = 0
             override fun nextDouble() = 0.0
         }
         fun wait(retryAfter: Long?) = Backoff.delay(1, SendError.Answer(429, ErrorCode.RATE_LIMITED, "", retryAfter), low)
-        assertEquals(Duration.ofSeconds(3599), wait(3599))
-        for (huge in listOf(3600L, 3601, 86_400L * 30, 1_000_000_000, 9_200_000_000_000_000, 100_000_000_000_000_000, Long.MAX_VALUE)) {
-            assertEquals(Duration.ofHours(1), wait(huge), "Retry-After $huge")
+        assertEquals(Duration.ofSeconds(299), wait(299))
+        for (huge in listOf(300L, 301, 3600, 86_400L * 30, 1_000_000_000, 9_200_000_000_000_000, 100_000_000_000_000_000, Long.MAX_VALUE)) {
+            assertEquals(Duration.ofMinutes(5), wait(huge), "Retry-After $huge")
         }
         for (none in listOf(null, 0L, -1, Long.MIN_VALUE)) assertEquals(Duration.ofSeconds(24), wait(none), "Retry-After $none")
     }
@@ -225,5 +225,19 @@ class ReportSenderTest {
         val t = Target(accept, accept)
         assertEquals(Flush.Retry(SendError.Answer(0, ReportSender.QUEUE_NOT_SETTLED, ""), 0), sender(full, SendAccess.Ready(t.api, "dev1", revoked = false)).flush("p"))
         assertEquals(1, t.batches.size)
+    }
+
+    @Test
+    fun `a heartbeat that gets through ends the wait, not a Retry-After that still runs, and keeps the count`() {
+        val at = Moment(now, 5_000, 1)
+        val later = Moment(now.plusSeconds(100), 105_000, 1)
+        val down = QueueStatus(6, Wait(at, Duration.ofMinutes(30)), SendError.Answer(503, ErrorCode.HTTP_ERROR, ""))
+        assertEquals(down.copy(retry = null), down.targetReached(later))
+        val limited = QueueStatus(1, Wait(at, Duration.ofSeconds(300)), SendError.Answer(429, ErrorCode.RATE_LIMITED, "", 300))
+        assertEquals(limited, limited.targetReached(later))
+        // The Retry-After is over, the backoff isn't: the heartbeat ends it.
+        val shortAsk = QueueStatus(3, Wait(at, Duration.ofSeconds(120)), SendError.Answer(429, ErrorCode.RATE_LIMITED, "", 60))
+        assertNull(shortAsk.targetReached(later).retry)
+        assertEquals(QueueStatus(), QueueStatus().targetReached(later))
     }
 }

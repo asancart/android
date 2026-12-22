@@ -161,9 +161,10 @@ class HeartbeatSenderTest {
         assertEquals(listOf(30L, 50, 50, 50, 50, 50, 50, 50), waits(60, down, mid))
         assertEquals(listOf(30L, 60, 120, 240, 480, 960, 1800, 1800), waits(86_400, down, mid))
         assertEquals(listOf(30L, 60, 120, 240, 300, 300, 300, 300), waits(86_400, SendError.Unreachable("x"), mid))
-        // A longer Retry-After goes past the interval, up to the cap.
-        assertEquals(3600L, waits(300, SendError.Answer(429, ErrorCode.RATE_LIMITED, "", 3600), mid).first())
-        assertEquals(3600L, waits(300, SendError.Answer(429, ErrorCode.RATE_LIMITED, "", Long.MAX_VALUE), mid).first())
+        // A longer Retry-After goes past the interval, up to the cap of five minutes.
+        assertEquals(90L, waits(60, SendError.Answer(429, ErrorCode.RATE_LIMITED, "", 90), mid).first())
+        assertEquals(300L, waits(60, SendError.Answer(429, ErrorCode.RATE_LIMITED, "", 3600), mid).first())
+        assertEquals(300L, waits(300, SendError.Answer(429, ErrorCode.RATE_LIMITED, "", Long.MAX_VALUE), mid).first())
     }
 
     @Test

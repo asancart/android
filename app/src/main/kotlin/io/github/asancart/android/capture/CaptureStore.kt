@@ -47,8 +47,26 @@ class CaptureStore(context: Context, name: String? = "capture.db") : SQLiteOpenH
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        if (oldVersion < 2) createSendTables(db)
+        if (oldVersion < 2) {
+            createSendTables(db)
+        } else if (!hasColumn(db, "profile_state", "retry")) {
+            // A version 2 from before the waits ran on the time since boot (T4.4 review): its send and
+            // heartbeat state has other columns. Kept: counts, errors, the stopped state, the last SMS
+            // and heartbeat; the waits, wall-clock times there, start over (due at once).
+            db.execSQL("ALTER TABLE profile_state RENAME TO profile_state_v2")
+            db.execSQL(PROFILE_STATE)
+            db.execSQL(
+                "INSERT INTO profile_state (profile_id, failures, last_error, stopped, last_sms_at, last_heartbeat_at, heartbeat_error) " +
+                    "SELECT profile_id, failures, last_error, stopped, last_sms_at, last_heartbeat_at, heartbeat_error FROM profile_state_v2",
+            )
+            db.execSQL("DROP TABLE profile_state_v2")
+        }
     }
+
+    private fun hasColumn(db: SQLiteDatabase, table: String, column: String): Boolean =
+        db.rawQuery("PRAGMA table_info($table)", null).use { c ->
+            generateSequence { if (c.moveToNext()) c.getString(c.getColumnIndexOrThrow("name")) else null }.any { it == column }
+        }
 
     /**
      * T4.4 (version 2): the reports the queue sent, with their result (Activity, REQ-APP-030: REJECTED
@@ -61,11 +79,7 @@ class CaptureStore(context: Context, name: String? = "capture.db") : SQLiteOpenH
                 "sms_time INTEGER NOT NULL, result TEXT NOT NULL, reason TEXT, sent_at INTEGER NOT NULL)",
         )
         db.execSQL("CREATE INDEX sent_profile ON sent (profile_id, sent_at)")
-        db.execSQL(
-            "CREATE TABLE profile_state (profile_id TEXT PRIMARY KEY, failures INTEGER NOT NULL DEFAULT 0, retry TEXT, " +
-                "last_error TEXT, stopped TEXT, last_sms_at INTEGER, last_heartbeat_at INTEGER, heartbeat_since TEXT, " +
-                "heartbeat_failures INTEGER NOT NULL DEFAULT 0, heartbeat_retry TEXT, heartbeat_error TEXT)",
-        )
+        db.execSQL(PROFILE_STATE)
     }
 
     /** Runs [block] in one SQLite transaction: its writes commit together, or none of them do. */
@@ -377,8 +391,16 @@ class CaptureStore(context: Context, name: String? = "capture.db") : SQLiteOpenH
     }
 
     companion object {
-        /** 2: T4.4's sent and profile_state tables. */
-        private const val VERSION = 2
+        /**
+         * 2: T4.4's sent and profile_state tables. 3: profile_state with waits on the time since boot
+         * (a version 2 can have either profile_state, see [onUpgrade]).
+         */
+        private const val VERSION = 3
+
+        private const val PROFILE_STATE =
+            "CREATE TABLE profile_state (profile_id TEXT PRIMARY KEY, failures INTEGER NOT NULL DEFAULT 0, retry TEXT, " +
+                "last_error TEXT, stopped TEXT, last_sms_at INTEGER, last_heartbeat_at INTEGER, heartbeat_since TEXT, " +
+                "heartbeat_failures INTEGER NOT NULL DEFAULT 0, heartbeat_retry TEXT, heartbeat_error TEXT)"
 
         /** Sent reports kept per Profile for Activity. */
         const val SENT_KEEP = 200

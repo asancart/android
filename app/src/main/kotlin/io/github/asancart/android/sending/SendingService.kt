@@ -171,7 +171,7 @@ class SendingService(
     suspend fun test(profileId: String): Beat {
         val profile = profiles.profiles.value.firstOrNull { it.id == profileId } ?: return Beat.NotSent(Beat.Why.GONE)
         val beat = heartbeats.send(profile, test = true)
-        record(profile, beat, test = true)
+        record(profile, beat, test = true, queueTried = false)
         publish()
         if (beat is Beat.Sent) kick()
         return beat
@@ -217,14 +217,18 @@ class SendingService(
             if (store.pendingCount(p.id) > 0 && s.queue.stopped == null) flush(p)
             return
         }
-        if (store.pendingCount(p.id) > 0 && s.queue.retry?.over(now) != false) {
+        val flushQueue: suspend () -> Unit = {
             step(p, { it.copy(queue = it.queue.after(Flush.Retry(FAILED_HERE, 0), clock.now(), random)) }) { flush(p) }
         }
+        val flushed = store.pendingCount(p.id) > 0 && s.queue.retry?.over(now) != false
+        if (flushed) flushQueue()
         val due = HeartbeatSender.untilDue(p, s.heartbeat, now)
         if (due != null && due.isZero) {
             step(p, { it.copy(heartbeat = it.heartbeat.after(Beat.Failed(FAILED_HERE), false, p.heartbeat.intervalSec, clock.now(), random)) }) {
-                record(p, heartbeats.send(currentOf(p), test = false), test = false)
+                record(p, heartbeats.send(currentOf(p), test = false), test = false, queueTried = flushed)
             }
+            // A heartbeat that got through ended the queue's backoff: the queue goes now.
+            if (!flushed && store.pendingCount(p.id) > 0 && sendStates.get(p.id).queue.retry == null) flushQueue()
         }
     }
 
@@ -275,8 +279,17 @@ class SendingService(
     /** The Profile as it is now: a flush before may have marked it revoked. */
     private fun currentOf(p: Profile): Profile = profiles.profiles.value.firstOrNull { it.id == p.id } ?: p
 
-    private fun record(p: Profile, beat: Beat, test: Boolean) =
-        sendStates.update(p.id) { it.copy(heartbeat = it.heartbeat.after(beat, test, p.heartbeat.intervalSec, clock.now(), random)) }
+    /**
+     * A heartbeat that got through ends the queue's backoff ([QueueStatus.targetReached]), unless the
+     * queue was tried in this same run ([queueTried]): its failure is the newer news.
+     */
+    private fun record(p: Profile, beat: Beat, test: Boolean, queueTried: Boolean) = sendStates.update(p.id) {
+        val now = clock.now()
+        it.copy(
+            heartbeat = it.heartbeat.after(beat, test, p.heartbeat.intervalSec, now, random),
+            queue = if (beat is Beat.Sent && !queueTried) it.queue.targetReached(now) else it.queue,
+        )
+    }
 
     /**
      * Sets the wake-up for the next queue or heartbeat that is due. What is due now wakes the app after
