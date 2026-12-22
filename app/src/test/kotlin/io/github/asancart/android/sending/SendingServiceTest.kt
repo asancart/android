@@ -1,6 +1,7 @@
 package io.github.asancart.android.sending
 
 import io.github.asancart.android.capture.CaptureStore
+import io.github.asancart.android.capture.ProfileSendState
 import io.github.asancart.android.core.deviceapi.ApiResult
 import io.github.asancart.android.core.deviceapi.Bank
 import io.github.asancart.android.core.deviceapi.Card
@@ -281,12 +282,12 @@ class SendingServiceTest {
     }
 
     @Test
-    fun aFailedHeartbeatWaitsItsRetryAfter() = runBlocking<Unit> {
+    fun aFailedHeartbeatWaitsItsRetryAfterUpToFiveMinutes() = runBlocking<Unit> {
         val s = service(CaptureStore(context, null))
         api.beatAnswer = ApiResult.Error(429, ErrorCode.RATE_LIMITED, "", retryAfterSec = 900)
         s.runDue()
-        assertEquals(Duration.ofSeconds(900), jobs.wakes.last())
-        pass(899)
+        assertEquals(Duration.ofSeconds(300), jobs.wakes.last())
+        pass(299)
         s.runDue()
         assertEquals(1, api.beats.size)
         pass(1)
@@ -339,7 +340,7 @@ class SendingServiceTest {
             val first = CaptureStore(context, "t44-reboot.db").apply { queue(1) }
             api.batches.clear()
             api.beats.clear()
-            api.reportsAnswer = { ApiResult.Error(429, ErrorCode.RATE_LIMITED, "", retryAfterSec = 600) }
+            api.reportsAnswer = { ApiResult.Error(429, ErrorCode.RATE_LIMITED, "", retryAfterSec = 280) }
             service(first).runDue()
             first.close()
 
@@ -379,8 +380,8 @@ class SendingServiceTest {
             api.beatAnswer = ApiResult.Error(429, ErrorCode.RATE_LIMITED, "", retryAfterSec = retryAfter)
             val s = SendingService(store, profiles, both, jobs, AppLog.forBuild(false), "0.1.0", clock = clock, random = mid)
             s.runDue()
-            assertEquals(Duration.ofHours(1), s.queueStatus("p1").retry!!.length)
-            assertEquals(Duration.ofHours(1), s.states.value["p1"]!!.heartbeat.retry!!.length)
+            assertEquals(Duration.ofMinutes(5), s.queueStatus("p1").retry!!.length)
+            assertEquals(Duration.ofMinutes(5), s.states.value["p1"]!!.heartbeat.retry!!.length)
             assertEquals(1, other.batches.size)
             assertEquals(0, store.pendingCount("p2"))
         }
@@ -493,6 +494,106 @@ class SendingServiceTest {
         assertTrue(store.profileStates().isEmpty())
         assertEquals(0, store.pendingCount("p1"))
         assertTrue(store.sent().isEmpty())
+    }
+
+    @Test
+    fun aHeartbeatThatGetsThroughEndsTheQueuesBackoffButNotARetryAfter() = runBlocking<Unit> {
+        val store = CaptureStore(context, null).apply { queue(1) }
+        val s = service(store)
+        // The reports went wrong six times in a row: half an hour to wait. The heartbeat is due.
+        val start = clock.now()
+        store.setSendState("p1", ProfileSendState(queue = QueueStatus(6, Wait(start, Duration.ofMinutes(30)), SendError.Answer(503, ErrorCode.HTTP_ERROR, ""))))
+        s.runDue()
+        assertEquals(1, api.beats.size)
+        assertEquals(listOf(listOf(report(1).clientReportId)), api.batches)
+        assertEquals(0, store.pendingCount("p1"))
+
+        // A Retry-After the target asked for still runs: the queue keeps it.
+        store.queue(2)
+        store.setSendState("p1", ProfileSendState(queue = QueueStatus(1, Wait(clock.now(), Duration.ofSeconds(280)), SendError.Answer(429, ErrorCode.RATE_LIMITED, "", 280))))
+        pass(100)
+        s.test("p1")
+        s.runDue()
+        assertEquals(1, api.batches.size)
+        assertEquals(Duration.ofSeconds(180), s.queueStatus("p1").retry!!.remaining(clock.now()))
+
+        // The test heartbeat ends a backoff too.
+        store.setSendState("p1", ProfileSendState(queue = QueueStatus(5, Wait(clock.now(), Duration.ofMinutes(16)), SendError.Unreachable("ConnectException"))))
+        s.test("p1")
+        s.runDue()
+        assertEquals(2, api.batches.size)
+        assertEquals(0, store.pendingCount("p1"))
+    }
+
+    /** profile_state as 53708e6 made it in version 2, with a queued report and a wait by the wall clock a day ahead. */
+    private fun versionTwoOf53708e6(name: String) = android.database.sqlite.SQLiteDatabase.openOrCreateDatabase(context.getDatabasePath(name).apply { parentFile?.mkdirs() }, null).use { db ->
+        firstTables(db)
+        db.execSQL(
+            "CREATE TABLE profile_state (profile_id TEXT PRIMARY KEY, failures INTEGER NOT NULL DEFAULT 0, next_attempt_at INTEGER, " +
+                "last_error TEXT, stopped TEXT, last_sms_at INTEGER, last_heartbeat_at INTEGER, heartbeat_failed_at INTEGER, heartbeat_error TEXT)",
+        )
+        val ahead = now.plusSeconds(86_400).toEpochMilli()
+        db.execSQL("INSERT INTO profile_state VALUES ('p1', 4, $ahead, 'U\u001FConnectException', NULL, ${now.toEpochMilli()}, $ahead, $ahead, NULL)")
+        db.version = 2
+    }
+
+    private fun firstTables(db: android.database.sqlite.SQLiteDatabase) {
+        db.execSQL(
+            "CREATE TABLE outgoing (client_report_id TEXT PRIMARY KEY, profile_id TEXT NOT NULL, card_keys TEXT NOT NULL, " +
+                "amount INTEGER NOT NULL, sms_time INTEGER NOT NULL, reference TEXT, created_at INTEGER NOT NULL)",
+        )
+        db.execSQL("INSERT INTO outgoing VALUES ('${report(1).clientReportId}', 'p1', 'ck_melli', 25000001, ${now.toEpochMilli()}, NULL, ${now.toEpochMilli()})")
+        db.execSQL("INSERT INTO outgoing VALUES ('${report(2).clientReportId}', 'p1', 'ck_melli', 25000002, ${now.toEpochMilli()}, NULL, ${now.toEpochMilli() + 1})")
+        db.execSQL(
+            "CREATE TABLE sent (client_report_id TEXT PRIMARY KEY, profile_id TEXT NOT NULL, amount INTEGER NOT NULL, " +
+                "sms_time INTEGER NOT NULL, result TEXT NOT NULL, reason TEXT, sent_at INTEGER NOT NULL)",
+        )
+        db.execSQL("CREATE INDEX sent_profile ON sent (profile_id, sent_at)")
+    }
+
+    @Test
+    fun aVersionTwoFromTheFirstBuildOfSendingIsReadAndItsQueueGoesUnderTheSameIds() = runBlocking<Unit> {
+        context.deleteDatabase("t44-v2a.db")
+        versionTwoOf53708e6("t44-v2a.db")
+        val store = CaptureStore(context, "t44-v2a.db")
+        val kept = store.profileStates()["p1"]!!
+        assertEquals(4, kept.queue.failures)
+        assertEquals(now, kept.lastSmsAt)
+        // The wait from the wall clock a day ahead doesn't hold the queue back.
+        service(store).runDue()
+        assertEquals(listOf(listOf(report(1).clientReportId, report(2).clientReportId)), api.batches)
+        assertEquals(setOf(report(1).clientReportId, report(2).clientReportId), store.sent().map { it.clientReportId }.toSet())
+        assertEquals(3, store.readableDatabase.version)
+        store.close()
+        context.deleteDatabase("t44-v2a.db")
+    }
+
+    @Test
+    fun aVersionTwoWithWaitsOnTheTimeSinceBootKeepsThemAndItsQueue() = runBlocking<Unit> {
+        context.deleteDatabase("t44-v2b.db")
+        // As this code made it before version 3: the same tables.
+        val first = CaptureStore(context, "t44-v2b.db").apply { queue(1, 2) }
+        api.reportsAnswer = { ApiResult.Error(503, ErrorCode.HTTP_ERROR, "") }
+        service(first).runDue()
+        val waiting = first.profileStates()["p1"]!!
+        first.writableDatabase.version = 2
+        first.close()
+
+        api.reportsAnswer = null
+        val again = CaptureStore(context, "t44-v2b.db")
+        assertEquals(3, again.readableDatabase.version)
+        assertEquals(waiting, again.profileStates()["p1"])
+        val s = service(again)
+        pass(29)
+        s.runDue()
+        assertEquals(1, api.batches.size)
+        pass(1)
+        s.runDue()
+        assertEquals(2, api.batches.size)
+        assertEquals(api.batches[0], api.batches[1])
+        assertEquals(0, again.pendingCount("p1"))
+        again.close()
+        context.deleteDatabase("t44-v2b.db")
     }
 
     @Test

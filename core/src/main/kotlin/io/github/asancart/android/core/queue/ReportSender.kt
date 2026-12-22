@@ -173,6 +173,16 @@ data class QueueStatus(
     val lastError: SendError? = null,
     val stopped: Flush.Stop? = null,
 ) {
+    /**
+     * A heartbeat got through at [now]: the target is back, so the wait ends, unless it is a
+     * `Retry-After` the target asked for that still runs. The count stays, so a queue that keeps
+     * failing goes on backing off.
+     */
+    fun targetReached(now: Moment): QueueStatus {
+        val w = retry ?: return this
+        return if (Backoff.retryAfter(lastError) > w.from.passed(now)) this else copy(retry = null)
+    }
+
     /** The status after [flush] ended at [now]. */
     fun after(flush: Flush, now: Moment, random: Random = Random.Default): QueueStatus = when (flush) {
         is Flush.Done -> QueueStatus()
@@ -195,7 +205,8 @@ object Backoff {
     val FIRST: Duration = Duration.ofSeconds(30)
     val MAX: Duration = Duration.ofMinutes(30)
     val MAX_UNREACHABLE: Duration = Duration.ofMinutes(5)
-    val MAX_RETRY_AFTER: Duration = Duration.ofHours(1)
+    /** Within a heartbeat interval and well inside a Session's 15 minutes (my call, T4.4 review). */
+    val MAX_RETRY_AFTER: Duration = Duration.ofMinutes(5)
 
     private const val JITTER = 0.2
 
