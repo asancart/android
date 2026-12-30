@@ -15,6 +15,7 @@ import io.github.asancart.android.core.profile.Connection
 import io.github.asancart.android.core.profile.Profile
 import io.github.asancart.android.core.template.Direction
 import io.github.asancart.android.core.template.ParserTemplate
+import io.github.asancart.android.core.template.TemplateSchema
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -48,7 +49,7 @@ class SmsReceiverDeviceTest {
     @Before
     fun bindMelli() {
         runBlocking {
-            container.capture.saveCustomTemplate(sample)
+            container.capture.saveCustomTemplate(TemplateSchema.toJson(sample))
             container.capture.idle()
         }
         container.profiles.save(

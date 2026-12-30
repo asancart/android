@@ -13,6 +13,7 @@ import io.github.asancart.android.core.sms.Normalizer
 import io.github.asancart.android.core.template.DefaultTemplateEngine
 import io.github.asancart.android.core.template.ParserTemplate
 import io.github.asancart.android.core.template.StoredTemplate
+import io.github.asancart.android.core.template.TemplateSchema
 import io.github.asancart.android.core.template.TemplateSync
 import io.github.asancart.android.log.AppLog
 import kotlinx.coroutines.CoroutineExceptionHandler
@@ -133,13 +134,19 @@ class CaptureService(
     }
 
     /**
-     * Stores a custom Parser Template made on the phone (DEC-014), replacing one with the same name.
-     * The template editor (and REQ-APP-015's offer to re-read after saving) builds on this.
+     * Stores a custom Parser Template made on the phone (DEC-014) from its schema v1 [body], replacing
+     * one with the same name; one with errors (REQ-DEV-043) is refused and not stored. The template
+     * editor (and REQ-APP-015's offer to re-read after saving) builds on this.
      */
-    fun saveCustomTemplate(template: ParserTemplate): Job = scope.launch {
-        val id = "custom/" + template.name
-        val others = store.templates().filterNot { it.id == id }
-        store.replaceTemplates(others + StoredTemplate(id, bankId = null, version = 1, custom = true, template = template))
+    suspend fun saveCustomTemplate(body: String): TemplateSchema.Result = withContext(dispatcher) {
+        val result = TemplateSchema.parse(body)
+        if (result is TemplateSchema.Result.Valid) {
+            val id = "custom/" + result.template.name
+            val others = store.templates().filterNot { it.id == id }
+            store.replaceTemplates(others + StoredTemplate(id, bankId = null, version = 1, custom = true, template = result.template))
+            publish()
+        }
+        result
     }
 
     /** «واریز نیست، حذفش کن»: the user says it isn't a deposit. */

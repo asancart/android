@@ -117,4 +117,19 @@ class TemplateSchemaTest {
     fun `named groups are listed in order`() {
         assertEquals(listOf("account", "kind", "amount"), TemplateSchema.namedGroups((base["pattern"] as JsonPrimitive).content))
     }
+
+    @Test
+    fun `a pattern over 2,000 units is tooLong alone, other fields are still listed (REQ-DEV-040, REQ-DEV-043)`() {
+        fun pattern(units: Int) = JsonPrimitive("^(?<amount>\\d+)" + "x".repeat(units - 16) + "$")
+        assertEquals(2_000, pattern(2_000).content.length)
+        val amountOnly = arrayOf("direction" to js("""{"mode":"fixed","value":"in"}"""))
+        assertEquals(emptyList(), codes(with("pattern" to pattern(2_000), *amountOnly)))
+        assertEquals(listOf(TemplateSchema.Error("pattern", Code.TOO_LONG)), errors(with("pattern" to pattern(2_001), *amountOnly)))
+        // Not anchored, outside the dialect, no amount group: not looked at.
+        assertEquals(listOf(TemplateSchema.Error("pattern", Code.TOO_LONG)), errors(with("pattern" to JsonPrimitive("\\w".repeat(1_001)), *amountOnly)))
+        // UTF-16 units: an emoji is two.
+        assertEquals(listOf(Code.TOO_LONG), codes(with("pattern" to JsonPrimitive("\uD83D\uDE00".repeat(1_001)), *amountOnly)))
+        assertEquals(setOf(Code.TOO_LONG, Code.NAME_FORMAT), codes(with("pattern" to pattern(2_001), "name" to JsonPrimitive("No Name"), *amountOnly)).toSet())
+        assertEquals("tooLong", Code.TOO_LONG.wire)
+    }
 }

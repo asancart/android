@@ -1,6 +1,7 @@
 package io.github.asancart.android.capture
 
 import java.time.Duration
+import io.github.asancart.android.ui.templates.text
 import io.github.asancart.android.core.template.TemplateSchema
 import io.github.asancart.android.core.deviceapi.ReportResult
 import io.github.asancart.android.R
@@ -303,5 +304,17 @@ class CaptureServiceTest {
         for (i in 1..5) store.markSeen("f$i", t0)
         store.pruneSeen(3)
         assertEquals(listOf(false, false, true, true, true), (1..5).map { store.seenNear("f$it", t0, 0) })
+    }
+
+    @Test
+    fun aCustomTemplateOverTheLimitIsRefusedInPersian() = runBlocking<Unit> {
+        val store = CaptureStore(context, null)
+        val s = service(store)
+        fun body(units: Int) = """{"schema_version":1,"name":"mine","sender_patterns":["1000"],"pattern":"^${"x".repeat(units - 13)}(?<amount>.+)$","direction":{"mode":"fixed","value":"in"},"priority":10}"""
+        assertTrue(s.saveCustomTemplate(body(2_000 - 3)) is TemplateSchema.Result.Valid)
+        assertEquals(listOf("mine"), store.templates().filter { it.custom }.map { it.name })
+        val refused = s.saveCustomTemplate(body(2_100).replace("mine", "long")) as TemplateSchema.Result.Invalid
+        assertEquals(context.getString(R.string.template_error_too_long), context.getString(refused.errors.single().text()))
+        assertEquals(listOf("mine"), store.templates().filter { it.custom }.map { it.name })
     }
 }
