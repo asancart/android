@@ -1,5 +1,8 @@
 package io.github.asancart.android.ui.home
 
+import io.github.asancart.android.core.profile.Connection
+import io.github.asancart.android.core.deviceapi.ShopRef
+import io.github.asancart.android.core.deviceapi.Card
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -82,5 +85,21 @@ class HomeViewModelTest {
         assertEquals(err, card.queueError)
         queue.value = mapOf("p1" to 0)
         assertEquals(null, vm.state.value.profiles.single().queueError)
+    }
+
+    private fun pair(device: String = "d1") = repo.update("p1") {
+        it.copy(connection = Connection(device, "n", ShopRef("s", "s"), listOf(Card("c", "ck", "6037********4821", "melli")), emptyList()))
+    }
+
+    @Test
+    fun anOldTestSignalIsGoneAfterPairingAgain() {
+        pair()
+        val at = Instant.parse("2026-12-15T08:00:00Z")
+        val vm = HomeViewModel(repo, { true }, sendTest = { Beat.Sent(at, 87) })
+        vm.viewModelScope.launch { vm.state.collect { } }
+        vm.test("p1")
+        assertEquals(TestState.Ok(at, 87), vm.state.value.profiles.single().test)
+        pair("d2")
+        assertEquals(null, vm.state.value.profiles.single().test)
     }
 }

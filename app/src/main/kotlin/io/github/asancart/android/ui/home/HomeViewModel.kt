@@ -35,7 +35,8 @@ class HomeViewModel(
     /** One test heartbeat (REQ-APP-028); «دوباره امتحان کن» on a revoked Profile. */
     private val sendTest: suspend (String) -> Beat = { Beat.NotSent(Beat.Why.GONE) },
 ) : ViewModel() {
-    private val tests = MutableStateFlow<Map<String, TestState>>(emptyMap())
+    /** By Profile id, with the Device it was for: pairing again makes a new one, and the old result says nothing about it. */
+    private val tests = MutableStateFlow<Map<String, Pair<String?, TestState>>>(emptyMap())
 
     /** Counts [refresh] calls. */
     private val looks = MutableStateFlow(0)
@@ -55,8 +56,9 @@ class HomeViewModel(
 
     /** REQ-APP-028: sends one heartbeat now; never a Transfer Report. A second tap while it runs does nothing. */
     fun test(id: String) {
-        if (tests.value[id] == TestState.Busy) return
-        tests.value = tests.value + (id to TestState.Busy)
+        if (tests.value[id]?.second == TestState.Busy) return
+        val device = deviceOf(id)
+        tests.value = tests.value + (id to (device to TestState.Busy))
         viewModelScope.launch {
             val result = when (val b = sendTest(id)) {
                 is Beat.Sent -> TestState.Ok(b.at, b.latencyMs)
@@ -64,11 +66,11 @@ class HomeViewModel(
                 is Beat.Revoked -> TestState.Failed(b.error)
                 is Beat.NotSent -> TestState.NotSent(b.why)
             }
-            tests.value = tests.value + (id to result)
+            tests.value = tests.value + (id to (device to result))
         }
     }
 
-    private fun toUiState(list: List<Profile>, queue: Map<String, Int>, sends: Map<String, ProfileSendState>, testStates: Map<String, TestState>): HomeUiState {
+    private fun deviceOf(id: String): String? = profiles.profiles.value.firstOrNull { it.id == id }?.connection?.deviceId
         val granted = smsPermissionsGranted()
         return HomeUiState(list.map { it.toCard(granted, queue[it.id] ?: 0, sends[it.id] ?: ProfileSendState(), testStates[it.id], credentialLost(it.id)) })
     }
