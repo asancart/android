@@ -313,6 +313,7 @@ class CaptureStore(context: Context, name: String? = "capture.db") : SQLiteOpenH
             writableDatabase.delete("unparsed", "profile_id = ?", arrayOf(profileId))
             writableDatabase.delete("sent", "profile_id = ?", arrayOf(profileId))
             writableDatabase.delete("profile_state", "profile_id = ?", arrayOf(profileId))
+            writableDatabase.delete("meta", "key = ?", arrayOf(KEY_REVOKED_TOLD + profileId))
         }
     }
 
@@ -413,6 +414,9 @@ class CaptureStore(context: Context, name: String? = "capture.db") : SQLiteOpenH
         const val SEEN_KEEP = 20_000
         const val KEY_INBOX_CHECKPOINT = "inbox_checkpoint"
         const val KEY_INBOX_LAST_ID = "inbox_last_id"
+
+        /** Followed by the Profile's id: the revoked time the user was notified of (T4.49). */
+        const val KEY_REVOKED_TOLD = "revoked_told:"
         const val KEY_TEMPLATES_SINCE = "templates_since"
     }
 }

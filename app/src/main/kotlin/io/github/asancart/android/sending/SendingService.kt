@@ -71,6 +71,9 @@ class SendingService(
     private val mutex = Mutex()
     private val sendStates = SendStates(store, log)
 
+    /** The revoked times this process has dealt with, by Profile id; used by one collector only. */
+    private val told = HashMap<String, String>()
+
     /** Runs in a row that failed as a whole (the database can't be read). */
     private var failedRuns = 0
 
@@ -111,23 +114,36 @@ class SendingService(
 
     /** App start: show the state, run what is due, and run again whenever a Profile changes. */
     fun start() {
-        // Only a change seen while the app runs: one already revoked at start was told before. Read
-        // now, before the first run, so a 401 in that run is a change too.
-        var revoked = profiles.profiles.value.filter { it.revoked }.map { it.id }.toSet()
         scope.launch { publish() }
         kick()
         scope.launch {
-            profiles.profiles.collect { list ->
-                val now = list.filter { it.revoked }
-                for (p in now) if (p.id !in revoked) onRevoked(p)
-                revoked = now.map { it.id }.toSet()
-            }
+            profiles.profiles.collect { list -> for (p in list) tellRevoked(p) }
         }
         scope.launch {
             // Switch, pairing, revoked state or heartbeat setting changed: queues and heartbeats follow.
             profiles.profiles.map { list -> list.map { Triple(it.id, it.connection, Pair(it.enabled, it.heartbeat)) } }
                 .distinctUntilChanged().drop(1).collect { kick() }
         }
+    }
+
+    /**
+     * REQ-APP-030: one notification each time [p] is revoked. What was told is on disk, written after it:
+     * a process that ends right after the 401 tells it on the next start (T4.49), and one that ends in
+     * between replaces the notification with the same one.
+     */
+    private fun tellRevoked(p: Profile) {
+        val at = p.connection?.revokedAt?.toString() ?: return
+        val key = CaptureStore.KEY_REVOKED_TOLD + p.id
+        if (told[p.id] == at) return
+        try {
+            if (store.meta(key) != at) {
+                onRevoked(p)
+                store.setMeta(key, at)
+            }
+        } catch (e: RuntimeException) {
+            log.error("revoked_told_not_stored", e, "profile_id" to p.id)
+        }
+        told[p.id] = at
     }
 
     /** Run now: a report was queued, a Profile changed, or the network came back. */

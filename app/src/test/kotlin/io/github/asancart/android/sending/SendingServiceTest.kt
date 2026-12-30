@@ -538,6 +538,7 @@ class SendingServiceTest {
     }
 
     private fun firstTables(db: android.database.sqlite.SQLiteDatabase) {
+        db.execSQL("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
         db.execSQL(
             "CREATE TABLE outgoing (client_report_id TEXT PRIMARY KEY, profile_id TEXT NOT NULL, card_keys TEXT NOT NULL, " +
                 "amount INTEGER NOT NULL, sms_time INTEGER NOT NULL, reference TEXT, created_at INTEGER NOT NULL)",
@@ -635,5 +636,38 @@ class SendingServiceTest {
         RevokeNotifier(context).notify(profiles.profiles.value.single())
         val nm = context.getSystemService(android.app.NotificationManager::class.java)
         assertEquals(1, org.robolectric.Shadows.shadowOf(nm).allNotifications.size)
+    }
+
+    @Test
+    fun aRevokeStoredRightBeforeTheProcessEndedIsToldOnTheNextStartAndOnlyOnce() = runBlocking<Unit> {
+        val store = CaptureStore(context, null)
+        val told = Collections.synchronizedList(mutableListOf<String>())
+        fun start() = SendingService(store, profiles, connections, jobs, AppLog.forBuild(false), "0.1.0", clock = clock, random = mid, onRevoked = { told += it.id }).start()
+        // The 401 was stored; the process ended before anything was told.
+        connections.markRevoked("p1")
+        start()
+        for (i in 0 until 100) if (told.isEmpty()) Thread.sleep(20)
+        assertEquals(listOf("p1"), told)
+        for (i in 0 until 100) if (store.meta(CaptureStore.KEY_REVOKED_TOLD + "p1") == null) Thread.sleep(20)
+        start()
+        Thread.sleep(300)
+        assertEquals(listOf("p1"), told)
+        // Its mark goes with the Profile.
+        store.deleteProfileData("p1")
+        assertEquals(null, store.meta(CaptureStore.KEY_REVOKED_TOLD + "p1"))
+    }
+
+    @Test
+    fun aProfileRevokedAgainIsToldAgain() = runBlocking<Unit> {
+        val store = CaptureStore(context, null)
+        val told = Collections.synchronizedList(mutableListOf<String>())
+        connections.markRevoked("p1")
+        SendingService(store, profiles, connections, jobs, AppLog.forBuild(false), "0.1.0", clock = clock, random = mid, onRevoked = { told += it.id }).start()
+        for (i in 0 until 100) if (told.isEmpty()) Thread.sleep(20)
+        now = now.plusSeconds(60)
+        connections.clearRevoked("p1", "dev1")
+        connections.markRevoked("p1")
+        for (i in 0 until 100) if (told.size < 2) Thread.sleep(20)
+        assertEquals(listOf("p1", "p1"), told)
     }
 }
