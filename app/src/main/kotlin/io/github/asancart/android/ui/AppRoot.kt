@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -172,7 +171,8 @@ fun MainShell(initialTab: Tab = Tab.HOME, initialActivityTab: ActivityTab = Acti
 
     val insets = Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
     if (overlay != null) {
-        Box(Modifier.fillMaxSize().background(AcTheme.colors.bg).then(insets).windowInsetsPadding(WindowInsets.navigationBars)) {
+        // Also above the keyboard: edge to edge, the window doesn't shrink for it.
+        Box(Modifier.fillMaxSize().background(AcTheme.colors.bg).windowInsetsPadding(WindowInsets.safeDrawing)) {
             when (overlay) {
                 Overlay.Permissions -> PermissionsRoute(onBack = ::back)
                 Overlay.Logs -> LogsRoute(onBack = ::back)

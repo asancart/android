@@ -17,6 +17,9 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
+import androidx.core.graphics.Insets
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.asancart.android.AsancartApp
 import io.github.asancart.android.MainActivity
@@ -130,6 +133,21 @@ class SetupFlowTest {
         await(R.string.connected_title)
         tap(R.string.setup_continue)
         await(R.string.profile_section_connection)
+    }
+
+    /** The app draws edge to edge, so the window itself doesn't shrink for the keyboard. */
+    @Test
+    fun theMainActionStaysAboveTheKeyboard() {
+        toCode()
+        rule.waitForIdle()
+        val before = node(R.string.pair_button).fetchSemanticsNode().boundsInRoot.bottom
+        val keyboard = 300
+        rule.activityRule.scenario.onActivity {
+            val insets = WindowInsetsCompat.Builder().setInsets(WindowInsetsCompat.Type.ime(), Insets.of(0, 0, 0, keyboard)).setVisible(WindowInsetsCompat.Type.ime(), true).build()
+            ViewCompat.dispatchApplyWindowInsets(it.window.decorView, insets)
+        }
+        rule.waitForIdle()
+        assertEquals(before - keyboard, node(R.string.pair_button).fetchSemanticsNode().boundsInRoot.bottom, 1f)
     }
 
     @Test
