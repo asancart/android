@@ -622,8 +622,9 @@ class SendingServiceTest {
         val store = CaptureStore(context, null).apply { queue(1) }
         val told = Collections.synchronizedList(mutableListOf<String>())
         val s = SendingService(store, profiles, connections, jobs, AppLog.forBuild(false), "0.1.0", clock = clock, random = mid, onRevoked = { told += it.id })
-        s.start()
+        // Before start(), which sends at once.
         api.reportsAnswer = { ApiResult.Error(401, ErrorCode.UNAUTHORIZED, "") }
+        s.start()
         s.runDue()
         for (i in 0 until 100) if (told.isEmpty()) Thread.sleep(20)
         pass(3600)
