@@ -259,6 +259,13 @@ class ScreenshotTest {
 
     @Test fun signalInterval() = shoots("signal") { Column { SignalCard(HeartbeatSetting(true, 900)) { true }; SignalCard(HeartbeatSetting(false, 900)) { false } } }
 
+    @Test fun homeAllOk() = shoots("home-all-ok") { HomeScreen(HomeUiState(listOf(card(listening, enabled = true))), 0, HomeActions(), { _, _ -> }, now = now) }
+
+    @Test fun homeCantSend() = shoots("home-cant-send") {
+        val p = card(listening, enabled = true, queue = 2, error = SendError.Answer(503, "HTTP_ERROR", ""))
+        HomeScreen(HomeUiState(listOf(p, card(listening.copy(id = "2", name = "شعبه دو"), enabled = true, repairs = mapOf(listen to BindingRepair.CARD_GONE)).copy(signalError = SendError.Answer(503, "HTTP_ERROR", "")))), 0, HomeActions(), { _, _ -> }, now = now)
+    }
+
     @Test fun unparsedOtherBank() = shoots("unparsed-other-bank") { UnparsedDetailScreen(samples[0].copy(reason = UnparsedReason.OTHER_BANK, reportId = "r"), {}, {}, {}) }
 
     /** Light, dark, and light with 200 % text. */

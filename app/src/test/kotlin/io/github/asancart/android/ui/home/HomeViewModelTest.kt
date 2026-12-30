@@ -1,6 +1,7 @@
 package io.github.asancart.android.ui.home
 
 import io.github.asancart.android.core.profile.Connection
+import io.github.asancart.android.core.profile.CardBinding
 import io.github.asancart.android.core.heartbeat.HeartbeatSetting
 import io.github.asancart.android.core.deviceapi.ShopRef
 import io.github.asancart.android.core.deviceapi.Card
@@ -90,6 +91,40 @@ class HomeViewModelTest {
 
     private fun pair(device: String = "d1") = repo.update("p1") {
         it.copy(connection = Connection(device, "n", ShopRef("s", "s"), listOf(Card("c", "ck", "6037********4821", "melli")), emptyList()))
+    }
+
+    /** T4.41, REQ-APP-029: "all Profiles that are on work" is said only when it is so. */
+    @Test
+    fun allOkIsHiddenWhileAProfileThatIsOnCantWork() {
+        pair()
+        repo.update("p1") { it.copy(cardBindings = listOf(CardBinding("700717", "t", listOf("ck"))), enabled = true) }
+        val sends = MutableStateFlow(emptyMap<String, ProfileSendState>())
+        val queue = MutableStateFlow(mapOf("p1" to 1))
+        var granted = true
+        val vm = HomeViewModel(repo, { granted }, queue, sends)
+        vm.viewModelScope.launch { vm.state.collect { } }
+        assertTrue(vm.state.value.showAllOk)
+        val err = SendError.Answer(503, ErrorCode.HTTP_ERROR, "")
+        sends.value = mapOf("p1" to ProfileSendState(queue = QueueStatus(1, null, err)))
+        assertFalse(vm.state.value.showAllOk)
+        sends.value = mapOf("p1" to ProfileSendState(heartbeat = HeartbeatStatus(failures = 1, error = err)))
+        assertFalse(vm.state.value.showAllOk)
+        // The heartbeat turned off: its old error says nothing about now.
+        repo.update("p1") { it.copy(heartbeat = HeartbeatSetting(false, 300)) }
+        assertTrue(vm.state.value.showAllOk)
+        // The SMS permission taken away in the system settings: it sees no deposit any more.
+        granted = false
+        vm.refresh()
+        assertFalse(vm.state.value.showAllOk)
+        granted = true
+        vm.refresh()
+        assertTrue(vm.state.value.showAllOk)
+        // A Card left the Shop: its Binding needs repair.
+        repo.update("p1") { it.copy(connection = it.connection!!.copy(cards = emptyList())) }
+        assertFalse(vm.state.value.showAllOk)
+        // Off: not one of those that are on.
+        vm.setEnabled("p1", false)
+        assertFalse(vm.state.value.showAllOk)
     }
 
     @Test

@@ -366,6 +366,8 @@
     <string name="listener_error_no_shared">پروفایل «%1$s» همین پیامک‌ها را برای کارت‌های دیگری می‌خواند و یک واریز دو بار حساب می‌شد. در هر دو پروفایل دست‌کم یک کارت مشترک انتخاب کنید.</string>
     <string name="listener_error_gone">این پروفایل یا قالب دیگر روی گوشی نیست. صفحه را ببندید و دوباره باز کنید.</string>
     <string name="blocker_no_shared">پروفایل روشن «%1$s» همین پیامک‌ها را برای کارت‌های دیگری می‌خواند. تا کارت مشترکی نداشته باشند، فقط یکی از آن‌ها روشن می‌ماند.</string>
+    <string name="profile_signal_error">آخرین سیگنال نرسید: %1$s</string>
+    <string name="home_sms_missing">دسترسی پیامک گرفته شده و این پروفایل واریزها را نمی‌بیند.</string>
 
     <string name="checklist_title">راه‌اندازی «%1$s»</string>
     <string name="checklist_done">%1$s از ۳ مرحله انجام شد</string>

@@ -109,8 +109,8 @@ class HomeViewModel(
 }
 
 data class HomeUiState(val profiles: List<ProfileCard>) {
-    /** "All Profiles that are on work" only makes sense once one is on, and not while one can't send. */
-    val showAllOk: Boolean get() = profiles.any { it.enabled } && profiles.none { it.enabled && (it.revoked || it.credentialLost) }
+    /** "All Profiles that are on work" only makes sense once one is on, and not while one of them has trouble (T4.41). */
+    val showAllOk: Boolean get() = profiles.any { it.enabled } && profiles.none { it.enabled && it.inTrouble }
 }
 
 /** The test button's state on a card (REQ-APP-028). */
@@ -145,12 +145,17 @@ data class ProfileCard(
     /** The queue's last send error while items wait (REQ-APP-014). */
     val queueError: SendError? = null,
     val test: TestState? = null,
+    /** The last heartbeat's error; null once one got through, or when it is off. */
+    val signalError: SendError? = null,
     /** Card Bindings to repair (REQ-APP-007). */
     val repairs: Map<CardBinding, BindingRepair> = emptyMap(),
     /** The Profile that is on and shares no card number (REQ-APP-006), with [ActivationBlocker.NO_SHARED_CARD]. */
     val conflictWith: String? = null,
 ) {
     val canTurnOn: Boolean get() = blockers.isEmpty()
+
+    /** It can't capture or send as it should: a failed queue or heartbeat, a revoked or lost credential, a missing permission, a Binding to repair. */
+    val inTrouble: Boolean get() = revoked || credentialLost || queueError != null || signalError != null || blockers.isNotEmpty() || repairs.isNotEmpty()
 }
 
 private fun Profile.toCard(smsPermissionsGranted: Boolean, all: List<Profile>, templates: List<StoredTemplate>, queueLength: Int, send: ProfileSendState, test: TestState?, lost: Boolean): ProfileCard {
@@ -177,6 +182,7 @@ private fun Profile.toCard(smsPermissionsGranted: Boolean, all: List<Profile>, t
         lastSignalAt = send.heartbeat.lastSentAt,
         queueError = send.queue.lastError?.takeIf { queueLength > 0 && send.queue.stopped != Flush.Stop.REVOKED },
         test = test,
+        signalError = send.heartbeat.error?.takeIf { heartbeat.enabled },
         repairs = BindingRules.repairs(this, templates),
         conflictWith = BindingRules.conflict(this, all.filter { it.enabled })?.name,
     )
