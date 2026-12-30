@@ -32,6 +32,7 @@ import io.github.asancart.android.ui.components.LeadIcon
 import io.github.asancart.android.ui.components.ListGroup
 import io.github.asancart.android.ui.components.ScreenBody
 import io.github.asancart.android.ui.components.SectionTitle
+import io.github.asancart.android.ui.components.SecureScreen
 import io.github.asancart.android.ui.format.TimeFormat
 import io.github.asancart.android.ui.theme.AcTheme
 import io.github.asancart.android.ui.theme.Tone
@@ -43,6 +44,8 @@ import io.github.asancart.android.ui.theme.Tone
  */
 @Composable
 fun UnparsedDetailScreen(u: UnparsedSms, onBack: () -> Unit, onReread: () -> Unit, onDismiss: () -> Unit) {
+    // The SMS with its balance: not in the app switcher, not in a screenshot.
+    SecureScreen()
     val c = AcTheme.colors
     val context = LocalContext.current
     Column(Modifier.fillMaxSize()) {
@@ -68,7 +71,8 @@ fun UnparsedDetailScreen(u: UnparsedSms, onBack: () -> Unit, onReread: () -> Uni
             }
             AcBanner(R.drawable.ic_eyeoff, stringResource(R.string.unparsed_local_only), tone = Tone.INFO)
 
-            SectionTitle(stringResource(R.string.unparsed_why))
+            // Kept beside its report (REQ-APP-007): it was read, so "why not read" would be wrong.
+            SectionTitle(stringResource(if (u.reportId != null) R.string.unparsed_why_kept else R.string.unparsed_why))
             AcCard {
                 Text(stringResource(u.reason.explanation()), style = AcTheme.type.small)
                 KeyValue(stringResource(R.string.unparsed_templates_tried), u.templatesTried.joinToString("، ").ifEmpty { stringResource(R.string.unparsed_none_tried) })

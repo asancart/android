@@ -23,7 +23,7 @@ import java.time.format.DateTimeParseException
  */
 object WireFormat {
     /** The REQ-DEV-002 item fields, the only data about an SMS that leaves the Device (DEC-003). */
-    val REPORT_FIELDS = listOf("client_report_id", "card_keys", "amount", "sms_time", "reference")
+    val REPORT_FIELDS = listOf("client_report_id", "card_keys", "amount", "sms_time", "reference", "bank_id")
 
     /**
      * `POST /v1/device/reports` body: `{ "device_time": …, "reports": [ … ] }`. [deviceTime] is the
@@ -42,6 +42,8 @@ object WireFormat {
                             put("amount", r.amount)
                             put("sms_time", r.smsTime.toString())
                             put("reference", r.reference?.let(::JsonPrimitive) ?: JsonNull)
+                            // Left out when not known (REQ-DEV-002), so a target from before the field sees no change.
+                            r.bankId?.let { put("bank_id", it) }
                         },
                     )
                 }

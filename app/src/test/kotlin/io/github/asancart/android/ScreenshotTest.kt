@@ -255,6 +255,9 @@ class ScreenshotTest {
         val p = paired.copy(cardBindings = listOf(listen, CardBinding("Bank Mellat", "melli-account", listOf("k2"))), heartbeat = HeartbeatSetting(true, 900))
         OneProfile(p, card(p, setOf(ActivationBlocker.NO_SHARED_CARD), repairs = mapOf(p.cardBindings[1] to BindingRepair.OTHER_BANK)))
     }
+
+    @Test fun unparsedOtherBank() = shoots("unparsed-other-bank") { UnparsedDetailScreen(samples[0].copy(reason = UnparsedReason.OTHER_BANK, reportId = "r"), {}, {}, {}) }
+
     /** Light, dark, and light with 200 % text. */
     private fun shoots(name: String, content: @Composable () -> Unit) {
         var dark by mutableStateOf(false)

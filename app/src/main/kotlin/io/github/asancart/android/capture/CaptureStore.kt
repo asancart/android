@@ -33,11 +33,11 @@ class CaptureStore(context: Context, name: String? = "capture.db") : SQLiteOpenH
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
             "CREATE TABLE unparsed (id TEXT PRIMARY KEY, profile_id TEXT NOT NULL, sender TEXT NOT NULL, body TEXT NOT NULL, " +
-                "received_at INTEGER NOT NULL, reason TEXT NOT NULL, template_name TEXT, templates_tried TEXT NOT NULL)",
+                "received_at INTEGER NOT NULL, reason TEXT NOT NULL, template_name TEXT, templates_tried TEXT NOT NULL, report_id TEXT)",
         )
         db.execSQL(
             "CREATE TABLE outgoing (client_report_id TEXT PRIMARY KEY, profile_id TEXT NOT NULL, card_keys TEXT NOT NULL, " +
-                "amount INTEGER NOT NULL, sms_time INTEGER NOT NULL, reference TEXT, created_at INTEGER NOT NULL)",
+                "amount INTEGER NOT NULL, sms_time INTEGER NOT NULL, reference TEXT, created_at INTEGER NOT NULL, bank_id TEXT)",
         )
         db.execSQL("CREATE TABLE seen (fingerprint TEXT NOT NULL, received_at INTEGER NOT NULL)")
         db.execSQL("CREATE INDEX seen_fingerprint ON seen (fingerprint)")
@@ -47,6 +47,10 @@ class CaptureStore(context: Context, name: String? = "capture.db") : SQLiteOpenH
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        if (oldVersion < 4) {
+            if (!hasColumn(db, "unparsed", "report_id")) db.execSQL("ALTER TABLE unparsed ADD COLUMN report_id TEXT")
+            if (!hasColumn(db, "outgoing", "bank_id")) db.execSQL("ALTER TABLE outgoing ADD COLUMN bank_id TEXT")
+        }
         if (oldVersion < 2) {
             createSendTables(db)
         } else if (!hasColumn(db, "profile_state", "retry")) {
@@ -117,6 +121,7 @@ class CaptureStore(context: Context, name: String? = "capture.db") : SQLiteOpenH
                         reason = UnparsedReason.valueOf(c.getString(c.getColumnIndexOrThrow("reason"))),
                         templateName = c.getString(c.getColumnIndexOrThrow("template_name")),
                         templatesTried = c.getString(c.getColumnIndexOrThrow("templates_tried")).split('\n').filter { it.isNotEmpty() },
+                        reportId = c.getString(c.getColumnIndexOrThrow("report_id")),
                     ),
                 )
             }
@@ -132,6 +137,7 @@ class CaptureStore(context: Context, name: String? = "capture.db") : SQLiteOpenH
         put("reason", reason.name)
         put("template_name", templateName)
         put("templates_tried", templatesTried.joinToString("\n"))
+        put("report_id", reportId)
     }
 
     // Outgoing queue, one per Profile (REQ-APP-013)
@@ -144,9 +150,15 @@ class CaptureStore(context: Context, name: String? = "capture.db") : SQLiteOpenH
             put("amount", report.amount)
             put("sms_time", report.smsTime.toEpochMilli())
             put("reference", report.reference)
+            put("bank_id", report.bankId)
             put("created_at", now.toEpochMilli())
         }
         writableDatabase.insertWithOnConflict("outgoing", null, v, SQLiteDatabase.CONFLICT_IGNORE)
+    }
+
+    /** Takes a report not sent yet out of the queue: a new one replaces it (REQ-APP-015 re-read). */
+    fun withdraw(clientReportId: String) {
+        writableDatabase.delete("outgoing", "client_report_id = ?", arrayOf(clientReportId))
     }
 
     /** Oldest first. */
@@ -164,6 +176,7 @@ class CaptureStore(context: Context, name: String? = "capture.db") : SQLiteOpenH
                             amount = c.getLong(c.getColumnIndexOrThrow("amount")),
                             smsTime = Instant.ofEpochMilli(c.getLong(c.getColumnIndexOrThrow("sms_time"))),
                             reference = c.getString(c.getColumnIndexOrThrow("reference")),
+                            bankId = c.getString(c.getColumnIndexOrThrow("bank_id")),
                         ),
                     )
                 }
@@ -179,6 +192,10 @@ class CaptureStore(context: Context, name: String? = "capture.db") : SQLiteOpenH
             for ((report, result) in results) {
                 val gone = writableDatabase.delete("outgoing", "client_report_id = ? AND profile_id = ?", arrayOf(report.clientReportId, profileId))
                 if (gone == 0) continue
+                // REQ-APP-007: the answer settles what the SMS was kept for, or it stays for the user.
+                if (result.result != ReportResult.Outcome.REJECTED) {
+                    writableDatabase.delete("unparsed", "report_id = ?", arrayOf(report.clientReportId))
+                }
                 writableDatabase.insertWithOnConflict("sent", null, ContentValues().apply {
                     put("client_report_id", report.clientReportId)
                     put("profile_id", profileId)
@@ -229,6 +246,7 @@ class CaptureStore(context: Context, name: String? = "capture.db") : SQLiteOpenH
                             amount = c.getLong(c.getColumnIndexOrThrow("amount")),
                             smsTime = Instant.ofEpochMilli(c.getLong(c.getColumnIndexOrThrow("sms_time"))),
                             reference = c.getString(c.getColumnIndexOrThrow("reference")),
+                            bankId = c.getString(c.getColumnIndexOrThrow("bank_id")),
                         ),
                     )
                 }
@@ -398,9 +416,10 @@ class CaptureStore(context: Context, name: String? = "capture.db") : SQLiteOpenH
     companion object {
         /**
          * 2: T4.4's sent and profile_state tables. 3: profile_state with waits on the time since boot
-         * (a version 2 can have either profile_state, see [onUpgrade]).
+         * (a version 2 can have either profile_state, see [onUpgrade]). 4: the bank of a queued report,
+         * and the report an unparsed SMS went out with (T4.44).
          */
-        private const val VERSION = 3
+        private const val VERSION = 4
 
         private const val PROFILE_STATE =
             "CREATE TABLE profile_state (profile_id TEXT PRIMARY KEY, failures INTEGER NOT NULL DEFAULT 0, retry TEXT, " +

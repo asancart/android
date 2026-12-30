@@ -17,6 +17,8 @@ data class UnparsedSms(
     /** The template that matched but couldn't produce a report, if any. */
     val templateName: String?,
     val templatesTried: List<String>,
+    /** The Transfer Report that went out for it all the same ([CaptureDecision.Report.doubt]), if any. */
+    val reportId: String? = null,
 ) {
     val sms: IncomingSms get() = IncomingSms(sender, body, receivedAt)
 

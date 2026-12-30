@@ -6,7 +6,7 @@
 
     <string name="welcome_title">آسان‌کارت</string>
     <string name="welcome_tagline">شنونده پیامک بانک برای فروشگاه شما</string>
-    <string name="welcome_privacy_title">فقط مبلغ و زمان واریز ارسال می‌شود</string>
+    <string name="welcome_privacy_title">فقط مشخصات واریز ارسال می‌شود</string>
     <string name="welcome_privacy_body">مانده حساب و متن پیامک هرگز از این گوشی خارج نمی‌شود.</string>
     <string name="welcome_open_title">متن‌باز و شفاف</string>
     <string name="welcome_open_body">کد برنامه عمومی است و هر کسی می‌تواند آن را بررسی کند.</string>
@@ -52,7 +52,7 @@
     <string name="theme_system">سیستم</string>
     <string name="settings_section_privacy">حریم خصوصی</string>
     <string name="privacy_sent_title">ارسال می‌شود</string>
-    <string name="privacy_sent_body">مبلغ واریز، زمان دریافت پیامک، کارت، و کد پیگیری اگر بانک لازم بداند.</string>
+    <string name="privacy_sent_body">مبلغ واریز، زمان دریافت پیامک، کارت، نام بانک، و کد پیگیری اگر بانک لازم بداند.</string>
     <string name="privacy_never_title">هرگز ارسال نمی‌شود</string>
     <string name="privacy_never_body">مانده حساب، شماره حساب، متن پیامک و پیامک‌های دیگر.</string>
     <string name="settings_section_about">درباره</string>
@@ -300,6 +300,8 @@
     <string name="reason_other_bank">این پیامک از بانک دیگری است، نه بانک کارت این شنونده. واریز فرستاده شد، ولی سرویس احتمالاً آن را نمی‌پذیرد. اگر پذیرفته شود، پیامک از این فهرست می‌رود؛ وگرنه کارت شنونده را اصلاح کنید و پیامک را دوباره بخوانید.</string>
     <string name="reason_bank_unknown">بانک کارت این شنونده روی گوشی معلوم نیست. واریز فرستاده شد. اگر سرویس آن را بپذیرد، پیامک از این فهرست می‌رود؛ وگرنه شنونده را اصلاح کنید و پیامک را دوباره بخوانید.</string>
     <string name="reason_card_gone">کارت این شنونده در آخرین فهرست کارت‌های فروشگاه نیست، مثلاً چون غیرفعال شده است. واریز فرستاده شد. اگر سرویس آن را بپذیرد، پیامک از این فهرست می‌رود.</string>
+    <string name="unparsed_why_kept">چرا اینجاست؟</string>
+    <string name="rejected_wrong_bank">پیامک از بانک این کارت نیست؛ شنونده کارت را اصلاح کنید</string>
 
     <string name="listeners_title">شنونده کارت‌ها</string>
     <string name="listener_new">شنونده جدید</string>
@@ -347,6 +349,7 @@
     <string name="kv_amount">مبلغ</string>
     <string name="kv_time">زمان</string>
     <string name="kv_card">کارت</string>
+    <string name="kv_bank">بانک</string>
     <string name="bank_other">بانک دیگری</string>
     <string name="kv_reference">کد پیگیری</string>
     <string name="listener_save">ذخیره شنونده</string>

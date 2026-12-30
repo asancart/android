@@ -362,6 +362,7 @@ private fun Check(view: ListenerView, connection: Connection) {
                     stringResource(R.string.kv_amount) to stringResource(R.string.amount_rials, PersianFormat.number(d.report.amount)),
                     stringResource(R.string.kv_time) to TimeFormat.smsTime(context, d.report.smsTime),
                     stringResource(R.string.kv_card) to connection.cardsText(d.report.cardKeys),
+                    d.report.bankId?.let { stringResource(R.string.kv_bank) to connection.bankText(it) },
                     d.report.reference?.let { stringResource(R.string.kv_reference) to "\u2066$it\u2069" },
                 )
                 KeyValues(*rows.toTypedArray())

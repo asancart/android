@@ -124,6 +124,8 @@ class SmsProcessor(
                 amount = first.amount!!,
                 smsTime = sms.receivedAt,
                 reference = references.firstOrNull(),
+                // Also of a wrong one: only the target's answer tells the Shop. A custom template has none.
+                bankId = used.firstNotNullOfOrNull { it.bankId },
             ),
             doubt,
             tried,

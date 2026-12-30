@@ -50,7 +50,8 @@ class ReportWireTest {
             .single() as CaptureDecision.Report
         val wire = WireFormat.reportsRequest(listOf(d.report))
         val item = Json.parseToJsonElement(wire).jsonObject["reports"]!!.jsonArray.single().jsonObject
-        assertEquals(WireFormat.REPORT_FIELDS.toSet(), item.keys)
+        assertEquals(WireFormat.REPORT_FIELDS.toSet() - setOfNotNull("bank_id".takeIf { template.custom }), item.keys)
+        if (!template.custom) assertEquals("\"melli\"", item["bank_id"].toString())
         assertEquals("25000000", item["amount"].toString())
         for (secret in listOf("198088329", "198,088,329", "10000", "0820")) assertTrue(secret !in wire, wire)
         assertTrue(wire.none { it.code > 127 }, wire)

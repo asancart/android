@@ -57,6 +57,8 @@ class BalanceNeverLeavesTest {
                 val item = Json.parseToJsonElement(wire).jsonObject["reports"]!!.jsonArray.single().jsonObject
                 assertEquals(WireFormat.REPORT_FIELDS.toSet(), item.keys, "${bank.id}/${fx.id}")
 
+                assertEquals(bank.id, item["bank_id"]!!.jsonPrimitive.content)
+
                 // A leaked number is its own token in the body; compare whole digit runs.
                 val allowed = setOfNotNull(report.amount.toString(), report.reference)
                 val sent = Regex("\\d+").findAll(wire).map { it.value }.toSet()

@@ -117,11 +117,18 @@ class CaptureService(
             if (all.none { it.id == u.profileId }) continue
             when (val d = processor.reread(u.sms, u.profileId, all, templates)) {
                 is CaptureDecision.Report -> {
+                    if (u.reportId != null && d.doubt != null) {
+                        // Reported once with this doubt; again would only repeat it (REQ-APP-007).
+                        store.insertUnparsed(u.copy(reason = d.doubt!!, templateName = d.templateName, templatesTried = d.templatesTried))
+                        log.info("unparsed_reread", "result" to "unparsed", "reason" to d.doubt)
+                        continue
+                    }
                     // Together: a report queued while its unparsed entry stays could be queued twice.
                     queueing {
                         store.inTransaction {
+                            u.reportId?.let(store::withdraw)
                             store.enqueue(d.profileId, d.report, clock())
-                            store.deleteUnparsed(u.id)
+                            if (d.doubt == null) store.deleteUnparsed(u.id) else store.insertUnparsed(u.reported(d))
                         }
                     }
                     log.info("unparsed_reread", "result" to "report", "profile_id" to d.profileId, "template" to d.templateName)
@@ -238,6 +245,10 @@ class CaptureService(
         if (queued) onQueued()
     }
 
+    /** This entry, kept beside the report [d] that went out for it. */
+    private fun UnparsedSms.reported(d: CaptureDecision.Report) =
+        copy(reason = d.doubt!!, templateName = d.templateName, templatesTried = d.templatesTried, reportId = d.report.clientReportId)
+
     private enum class Handled { SEEN, DONE, QUEUED }
 
     /** Handles [sms] unless the receiver or an earlier re-scan already did ([Handled.SEEN]). */
@@ -256,6 +267,7 @@ class CaptureService(
                     when (d) {
                         is CaptureDecision.Report -> {
                             store.enqueue(d.profileId, d.report, clock())
+                            d.doubt?.let { store.insertUnparsed(kept(it, d.templateName, d.templatesTried).reported(d)) }
                         }
                         is CaptureDecision.Ignored -> Unit
                         is CaptureDecision.Unparsed -> store.insertUnparsed(kept(d.reason, d.templateName, d.templatesTried))
@@ -270,7 +282,7 @@ class CaptureService(
         if (reports) queueing(write) else write()
         for (d in decisions) {
             when (d) {
-                is CaptureDecision.Report -> log.info("report_queued", "profile_id" to d.profileId, "template" to d.templateName)
+                is CaptureDecision.Report -> log.info("report_queued", "profile_id" to d.profileId, "template" to d.templateName, "doubt" to d.doubt)
                 is CaptureDecision.Ignored -> log.info("sms_ignored", "profile_id" to d.profileId, "template" to d.templateName)
                 is CaptureDecision.Unparsed -> log.info("sms_unparsed", "profile_id" to d.profileId, "reason" to d.reason)
             }

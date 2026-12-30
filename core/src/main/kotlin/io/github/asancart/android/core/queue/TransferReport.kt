@@ -17,6 +17,8 @@ data class TransferReport(
     val smsTime: Instant,
     /** Sent when the template captured one; required when the bank lists it (DEC-011). */
     val reference: String? = null,
+    /** The bank whose official Parser Template read the SMS (REQ-DEV-017, Q-075); null for a custom one. */
+    val bankId: String? = null,
 ) {
     init {
         require(cardKeys.isNotEmpty()) { "a Transfer Report needs at least one Card Key" }

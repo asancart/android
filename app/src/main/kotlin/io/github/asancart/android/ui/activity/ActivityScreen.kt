@@ -175,6 +175,7 @@ private fun ReportRow(icon: Int, tone: Tone, amount: Long, detail: String, divid
 private fun rejectReason(reason: String?): Int? = when (reason) {
     "UNKNOWN_CARD_KEY" -> R.string.rejected_unknown_card
     "MIXED_BANKS" -> R.string.rejected_mixed_banks
+    "WRONG_BANK" -> R.string.rejected_wrong_bank
     "MISSING_REFERENCE" -> R.string.rejected_missing_reference
     "INVALID_AMOUNT" -> R.string.rejected_invalid_amount
     "INVALID_ITEM" -> R.string.rejected_invalid_item

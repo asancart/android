@@ -538,6 +538,7 @@ class SendingServiceTest {
     }
 
     private fun firstTables(db: android.database.sqlite.SQLiteDatabase) {
+        db.execSQL("CREATE TABLE unparsed (id TEXT PRIMARY KEY, profile_id TEXT NOT NULL, sender TEXT NOT NULL, body TEXT NOT NULL, received_at INTEGER NOT NULL, reason TEXT NOT NULL, template_name TEXT, templates_tried TEXT NOT NULL)")
         db.execSQL("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
         db.execSQL(
             "CREATE TABLE outgoing (client_report_id TEXT PRIMARY KEY, profile_id TEXT NOT NULL, card_keys TEXT NOT NULL, " +
@@ -564,7 +565,7 @@ class SendingServiceTest {
         service(store).runDue()
         assertEquals(listOf(listOf(report(1).clientReportId, report(2).clientReportId)), api.batches)
         assertEquals(setOf(report(1).clientReportId, report(2).clientReportId), store.sent().map { it.clientReportId }.toSet())
-        assertEquals(3, store.readableDatabase.version)
+        assertEquals(4, store.readableDatabase.version)
         store.close()
         context.deleteDatabase("t44-v2a.db")
     }
@@ -582,7 +583,7 @@ class SendingServiceTest {
 
         api.reportsAnswer = null
         val again = CaptureStore(context, "t44-v2b.db")
-        assertEquals(3, again.readableDatabase.version)
+        assertEquals(4, again.readableDatabase.version)
         assertEquals(waiting, again.profileStates()["p1"])
         val s = service(again)
         pass(29)
@@ -607,6 +608,7 @@ class SendingServiceTest {
                     "amount INTEGER NOT NULL, sms_time INTEGER NOT NULL, reference TEXT, created_at INTEGER NOT NULL)",
             )
             db.execSQL("INSERT INTO outgoing VALUES ('${report(1).clientReportId}', 'p1', 'ck_melli', 25000001, ${now.toEpochMilli()}, NULL, ${now.toEpochMilli()})")
+            db.execSQL("CREATE TABLE unparsed (id TEXT PRIMARY KEY, profile_id TEXT NOT NULL, sender TEXT NOT NULL, body TEXT NOT NULL, received_at INTEGER NOT NULL, reason TEXT NOT NULL, template_name TEXT, templates_tried TEXT NOT NULL)")
             db.version = 1
         }
         val store = CaptureStore(context, "t44-v1.db")

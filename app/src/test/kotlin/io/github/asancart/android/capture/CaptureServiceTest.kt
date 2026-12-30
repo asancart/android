@@ -306,6 +306,115 @@ class CaptureServiceTest {
         assertEquals(listOf(false, false, true, true, true), (1..5).map { store.seenNear("f$it", t0, 0) })
     }
 
+    // T4.44: the report's bank, and an SMS kept beside its report (REQ-APP-007).
+
+    private val saman = Card("c2", "ck_saman", "6219********1111", "saman")
+
+    private fun bindToSaman() {
+        profiles.update("p1") { p -> p.copy(connection = p.connection!!.copy(cards = p.connection!!.cards + saman), cardBindings = listOf(CardBinding("700717", "sample-melli", listOf("ck_saman")))) }
+    }
+
+    private fun CaptureStore.answer(outcome: ReportResult.Outcome) = settle("p1", pending("p1").map { it to ReportResult(it.clientReportId, outcome, null) }, t0)
+
+    @Test
+    fun theReportNamesTheTemplatesBankAlsoAfterARestart() {
+        val name = "capture-bank.db"
+        context.deleteDatabase(name)
+        val first = CaptureStore(context, name)
+        val s = service(first)
+        s.sync { start() }
+        s.sync { onReceived(listOf(IncomingSms("700717", deposit, t0.plusSeconds(5)))) }
+        first.close()
+        val again = CaptureStore(context, name)
+        assertEquals("melli", again.pending("p1").single().bankId)
+        assertEquals("melli", again.queued().single().second.bankId)
+        again.close()
+        context.deleteDatabase(name)
+    }
+
+    @Test
+    fun anSmsOfAnotherBankIsReportedAndKeptUntilItIsAccepted() {
+        for (outcome in ReportResult.Outcome.entries) {
+            bindToSaman()
+            val store = CaptureStore(context, null)
+            val s = service(store)
+            s.sync { start() }
+            s.sync { onReceived(listOf(IncomingSms("700717", deposit, t0.plusSeconds(5)))) }
+            val report = store.pending("p1").single()
+            assertEquals("melli", report.bankId)
+            assertEquals(listOf("ck_saman"), report.cardKeys)
+            val kept = s.unparsed.value.single()
+            assertEquals(UnparsedReason.OTHER_BANK, kept.reason)
+            assertEquals(report.clientReportId, kept.reportId)
+            store.answer(outcome)
+            s.sync { refreshQueueSizes() }
+            assertEquals(outcome.name, if (outcome == ReportResult.Outcome.REJECTED) 1 else 0, s.unparsed.value.size)
+            store.close()
+        }
+    }
+
+    @Test
+    fun aRereadSendsItAgainOnlyOnceTheBindingIsRight() {
+        bindToSaman()
+        val store = CaptureStore(context, null)
+        val s = service(store)
+        s.sync { start() }
+        s.sync { onReceived(listOf(IncomingSms("700717", deposit, t0.plusSeconds(5)))) }
+        val refused = store.pending("p1").single()
+        store.answer(ReportResult.Outcome.REJECTED)
+        s.sync { reread() }
+        assertTrue(store.pending("p1").isEmpty())
+        assertEquals(1, s.unparsed.value.size)
+
+        profiles.update("p1") { it.copy(cardBindings = listOf(CardBinding("700717", "sample-melli", listOf("ck_melli")))) }
+        s.sync { reread() }
+        val right = store.pending("p1").single()
+        assertEquals(listOf("ck_melli"), right.cardKeys)
+        assertEquals(t0.plusSeconds(5), right.smsTime)
+        assertTrue(right.clientReportId != refused.clientReportId)
+        assertTrue(s.unparsed.value.isEmpty())
+    }
+
+    @Test
+    fun aCorrectedRereadTakesTheWrongReportOutOfTheQueue() {
+        bindToSaman()
+        val store = CaptureStore(context, null)
+        val s = service(store)
+        s.sync { start() }
+        s.sync { onReceived(listOf(IncomingSms("700717", deposit, t0.plusSeconds(5)))) }
+        profiles.update("p1") { it.copy(cardBindings = listOf(CardBinding("700717", "sample-melli", listOf("ck_melli")))) }
+        s.sync { reread() }
+        assertEquals(listOf(listOf("ck_melli")), store.pending("p1").map { it.cardKeys })
+    }
+
+    @Test
+    fun aStoreFromBeforeTheBankKeepsItsQueueAndItsUnparsedList() {
+        val name = "capture-v3.db"
+        context.deleteDatabase(name)
+        val old = CaptureStore(context, name)
+        val s = service(old)
+        s.sync { start() }
+        s.sync { onReceived(listOf(IncomingSms("700717", deposit, t0.plusSeconds(5)), IncomingSms("700717", unknown, t0.plusSeconds(6)))) }
+        // As version 3 made the two tables.
+        for ((table, columns) in listOf(
+            "outgoing" to "client_report_id TEXT PRIMARY KEY, profile_id TEXT NOT NULL, card_keys TEXT NOT NULL, amount INTEGER NOT NULL, sms_time INTEGER NOT NULL, reference TEXT, created_at INTEGER NOT NULL",
+            "unparsed" to "id TEXT PRIMARY KEY, profile_id TEXT NOT NULL, sender TEXT NOT NULL, body TEXT NOT NULL, received_at INTEGER NOT NULL, reason TEXT NOT NULL, template_name TEXT, templates_tried TEXT NOT NULL",
+        )) {
+            val names = columns.split(", ").joinToString(", ") { it.substringBefore(' ') }
+            old.writableDatabase.execSQL("ALTER TABLE $table RENAME TO old_$table")
+            old.writableDatabase.execSQL("CREATE TABLE $table ($columns)")
+            old.writableDatabase.execSQL("INSERT INTO $table SELECT $names FROM old_$table")
+            old.writableDatabase.execSQL("DROP TABLE old_$table")
+        }
+        old.writableDatabase.version = 3
+        old.close()
+        val new = CaptureStore(context, name)
+        assertEquals(listOf(25_000_000L to null), new.pending("p1").map { it.amount to it.bankId })
+        assertEquals(listOf(unknown to null), new.unparsed().map { it.body to it.reportId })
+        new.close()
+        context.deleteDatabase(name)
+    }
+
     @Test
     fun aCustomTemplateOverTheLimitIsRefusedInPersian() = runBlocking<Unit> {
         val store = CaptureStore(context, null)
