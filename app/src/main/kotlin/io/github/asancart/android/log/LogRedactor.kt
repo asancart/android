@@ -33,8 +33,9 @@ object LogRedactor {
     /**
      * `Bearer …`, `Token …`, `credential …`: the word, then the secret, up to the next space or line
      * break, so a credential with characters a token can't have is masked whole too (qa-40 (b)).
+     * A `:` or `=` between them is not the secret.
      */
-    private val BEARER = Regex("(?i)\\b(Bearer|Basic|Token|credential)\\s+\\S+")
+    private val BEARER = Regex("(?i)\\b(Bearer|Basic|Token|credential)\\s+(?:[:=]\\s*)?\\S+")
 
     /** A JSON `"code"`, e.g. the pairing code in the dashboard QR payload (dashboard-api.md Devices). */
     private val JSON_CODE = Regex("(?i)(\"code\"\\s*:\\s*\")([^\"]*)(\")")
@@ -45,8 +46,15 @@ object LogRedactor {
     /** Device credential (`dvc_…`) and any other long opaque token with letters and digits. */
     private val DEVICE_CREDENTIAL = Regex("\\bdvc_[A-Za-z0-9_-]+")
     private val OPAQUE_TOKEN = Regex("(?<![A-Za-z0-9_-])(?=[A-Za-z0-9_-]*\\d)(?=[A-Za-z0-9_-]*[A-Za-z])[A-Za-z0-9_-]{24,}(?![A-Za-z0-9_-])")
+
+    /**
+     * `key=value` and `"key":"value"` with a secret word anywhere in the key. A key is looked at once, from
+     * its first letter, and never given back (`++`): the filter also runs on a crash trace with a very long
+     * word, where trying every start and length took minutes (T4.52).
+     */
     private val KEY_VALUE = Regex(
-        "(?i)(\"?)([A-Za-z_]*(?:credential|token|secret|password|passwd|otp|pin|pairing_code|pairing|authorization|cookie)[A-Za-z_]*)(\"?)(\\s*[:=]\\s*)(\"?)([^\\s\",;&}]+)",
+        "(?i)(\"?)(?<![A-Za-z_])(?=[A-Za-z_]*?(?:credential|token|secret|password|passwd|otp|pin|pairing_code|pairing|authorization|cookie))" +
+            "([A-Za-z_]++)(\"?)(\\s*[:=]\\s*)(\"?)([^\\s\",;&}]+)",
     )
     private val UUID = Regex("\\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\\b")
 
