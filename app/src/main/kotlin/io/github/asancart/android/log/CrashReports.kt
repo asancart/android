@@ -10,6 +10,7 @@ import io.github.asancart.android.core.deviceapi.ApiResult
 import io.github.asancart.android.core.deviceapi.CrashReport
 import io.github.asancart.android.core.deviceapi.DeviceApi
 import io.github.asancart.android.core.deviceapi.HttpDeviceApi
+import io.github.asancart.android.core.profile.CredentialStore
 import io.github.asancart.android.profile.KeystoreCredentialStore
 import kotlinx.coroutines.runBlocking
 import org.acra.ReportField
@@ -83,6 +84,10 @@ class CrashUploader(private val apiFor: (profileId: String, baseUrl: String) -> 
     }
 
     companion object {
+        /** Each target gets the report with the credential it issued itself, or none (qa-91 S4). */
+        fun with(credentials: CredentialStore, apiFor: (baseUrl: String, credential: String?) -> DeviceApi) =
+            CrashUploader { id, url -> apiFor(url, credentials.get(id, url)) }
+
         const val MAX_TRACE_BYTES = 64 * 1024
 
         /** REQ-DEV-057's single-line fields: at most this many code points. */
@@ -184,7 +189,7 @@ data class CrashDefaults(val appVersion: String, val androidVersion: String, val
 
 /**
  * ACRA's sender, in ACRA's own process: each opted-in Profile's target over HTTP, with that Profile's
- * Device credential (REQ-DEV-057). A Profile not paired yet has none, so its send fails and ACRA keeps
+ * Device credential, if that target issued it (REQ-DEV-057, qa-91 S4). A Profile not paired yet has none, so its send fails and ACRA keeps
  * the report for a later start; [CrashReportFiles] bounds what is kept. Each report goes out once
  * ([CrashDelivery], T4.35).
  */
@@ -193,8 +198,7 @@ class CrashSender(private val context: Context) : ReportSender {
         val prefs = CrashReportPrefs.of(this.context)
         val collected: (ReportField) -> String? = { errorContent.getString(it) }
         val crash = CrashUploader.crashOf(collected, CrashDefaults.ofThisDevice(), Instant.now())
-        val credentials = KeystoreCredentialStore.of(this.context)
-        val uploader = CrashUploader { id, url -> HttpDeviceApi(url, credentials.get(id), AppContainer.USER_AGENT) }
+        val uploader = CrashUploader.with(KeystoreCredentialStore.of(this.context)) { url, credential -> HttpDeviceApi(url, credential, AppContainer.USER_AGENT) }
         val delivered = CrashDelivery(uploader, SentCrashReports.of(this.context)).deliver(CrashDelivery.reportKey(collected), prefs.optedIn(), crash)
         if (!delivered) throw ReportSenderException("no target accepted the crash report")
     }

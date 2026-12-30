@@ -20,7 +20,8 @@ import javax.crypto.spec.GCMParameterSpec
  * Keystore (no Google services, REQ-APP-041), stored per Profile id in app-private preferences,
  * which backups never copy (`data_extraction_rules.xml`). A credential that can't be decrypted (the
  * key is gone) reads as [CredentialRead.None]: `ProfileConnections` then treats the Profile as
- * credential lost, not as revoked, and it is paired again (T4.3 QA, qa-40 (d)). Written with
+ * credential lost, not as revoked, and it is paired again (T4.3 QA, qa-40 (d)). The address and the
+ * Device it was issued for are sealed in with it (qa-91 S4). Written with
  * `commit()`, so a pairing is on disk before the app says it worked; ACRA's crash sender reads it
  * from its own process (REQ-OPS-013).
  *
@@ -31,14 +32,16 @@ import javax.crypto.spec.GCMParameterSpec
 // commit(), not apply(): see above.
 @SuppressLint("ApplySharedPref")
 class KeystoreCredentialStore(private val prefs: SharedPreferences, private val cipher: SecretCipher) : CredentialStore {
-    override fun read(profileId: String): CredentialRead {
+    override fun read(profileId: String, baseUrl: String, deviceId: String?): CredentialRead {
         val sealed = try {
             prefs.getString(KEY_PREFIX + profileId, null)
         } catch (e: Exception) {
             return CredentialRead.Unavailable
         } ?: return CredentialRead.None
         return try {
-            CredentialRead.Present(cipher.decrypt(Base64.decode(sealed, Base64.NO_WRAP)).toString(Charsets.UTF_8))
+            // Address, credential, Device id: neither an address nor a credential has a line break in it.
+            val issued = cipher.decrypt(Base64.decode(sealed, Base64.NO_WRAP)).toString(Charsets.UTF_8).split('\n', limit = 3)
+            if (issued.size == 3 && issued[0] == baseUrl && (deviceId == null || issued[2] == deviceId)) CredentialRead.Present(issued[1]) else CredentialRead.None
         } catch (e: GeneralSecurityException) {
             CredentialRead.None
         } catch (e: IllegalArgumentException) {
@@ -48,8 +51,8 @@ class KeystoreCredentialStore(private val prefs: SharedPreferences, private val 
         }
     }
 
-    override fun put(profileId: String, credential: String): Boolean = try {
-        val sealed = Base64.encodeToString(cipher.encrypt(credential.toByteArray(Charsets.UTF_8)), Base64.NO_WRAP)
+    override fun put(profileId: String, baseUrl: String, deviceId: String, credential: String): Boolean = try {
+        val sealed = Base64.encodeToString(cipher.encrypt("$baseUrl\n$credential\n$deviceId".toByteArray(Charsets.UTF_8)), Base64.NO_WRAP)
         prefs.edit().putString(KEY_PREFIX + profileId, sealed).commit()
     } catch (e: Exception) {
         false

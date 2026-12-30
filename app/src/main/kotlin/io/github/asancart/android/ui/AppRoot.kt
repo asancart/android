@@ -49,10 +49,10 @@ import io.github.asancart.android.ui.logs.LogsRoute
 import io.github.asancart.android.ui.permissions.PermissionStatus
 import io.github.asancart.android.ui.permissions.PermissionsRoute
 import io.github.asancart.android.ui.profile.ConnectedScreen
+import io.github.asancart.android.ui.profile.ElsewhereDialog
 import io.github.asancart.android.ui.profile.PairRoute
 import io.github.asancart.android.ui.profile.ProfileRoute
 import io.github.asancart.android.ui.profile.TargetRoute
-import io.github.asancart.android.ui.profile.Told
 import io.github.asancart.android.ui.settings.SettingsScreen
 import io.github.asancart.android.ui.templates.TemplatesScreen
 import io.github.asancart.android.ui.theme.AcTheme
@@ -166,8 +166,11 @@ fun MainShell(initialTab: Tab = Tab.HOME, initialActivityTab: ActivityTab = Acti
     BackHandler(enabled = overlay == null && tab != Tab.HOME) { tab = Tab.HOME }
 
     // Asked on the tabs, not in the middle of a Profile's setup.
-    if (overlay == null) CrashReportsQuestion()
-    RemovalResult()
+    if (overlay == null) {
+        CrashReportsQuestion()
+        ElsewhereNote()
+    }
+    RemovalsDone()
 
     val insets = Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
     if (overlay != null) {
@@ -297,24 +300,34 @@ private fun ProfileOverlay(overlay: Overlay, profile: Profile, count: Int, model
             val connection = profile.connection
             LaunchedEffect(connection == null) { if (connection == null) back() }
             if (connection != null) {
-                ConnectedScreen(profile, connection, profile.id in leftovers, onLeftoverChecked = { tasks.leftoverChecked(profile.id) }, onContinue = back)
+                ConnectedScreen(profile, connection, leftovers[profile.id], onLeftoverChecked = { tasks.leftoverChecked(profile.id) }, onContinue = back)
             }
         }
         Overlay.Permissions, Overlay.Logs, is Overlay.Unparsed -> Unit
     }
 }
 
-/** A removed Profile takes its screen along, so what the user must still do is said here (REQ-APP-040). */
+/** A removed Profile takes its screen along; what the user must still do is in [ElsewhereNote]. */
 @Composable
-private fun RemovalResult() {
+private fun RemovalsDone() {
     val tasks = LocalAppContainer.current.profileTasks
     val removals by tasks.removing.collectAsStateWithLifecycle()
-    val (id, state) = removals.entries.firstOrNull { it.value is RemoveState.Removed } ?: return
-    if ((state as RemoveState.Removed).deviceStillListed) {
-        Told(stringResource(R.string.removed), stringResource(R.string.removed_listed_body)) { tasks.clearRemoval(id) }
-    } else {
-        LaunchedEffect(id) { tasks.clearRemoval(id) }
-    }
+    val done = removals.filterValues { it is RemoveState.Removed }.keys
+    LaunchedEffect(done) { done.forEach(tasks::clearRemoval) }
+}
+
+/**
+ * A service that may still list this phone although no Profile uses that Device any more (REQ-APP-040,
+ * qa-91 S1). Said until the user confirms it, also after a restart.
+ */
+@Composable
+private fun ElsewhereNote() {
+    val container = LocalAppContainer.current
+    val services by container.profileTasks.elsewhere.collectAsStateWithLifecycle()
+    val profiles by container.profiles.profiles.collectAsStateWithLifecycle()
+    val service = services.firstOrNull() ?: return
+    // Its Device has the same name there: that one must stay.
+    ElsewhereDialog(service, keepOne = profiles.any { it.paired && it.target.baseUrl == service }) { container.profileTasks.elsewhereRead(service) }
 }
 
 /**

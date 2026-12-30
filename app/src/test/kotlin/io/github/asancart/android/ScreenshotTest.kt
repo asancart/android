@@ -12,6 +12,7 @@ import io.github.asancart.android.core.deviceapi.StubDeviceApi
 import io.github.asancart.android.core.profile.ActivationBlocker
 import io.github.asancart.android.core.profile.ApiTarget
 import io.github.asancart.android.core.profile.Connection
+import io.github.asancart.android.core.profile.Leftover
 import io.github.asancart.android.core.profile.PairFailure
 import io.github.asancart.android.core.profile.PairState
 import io.github.asancart.android.core.profile.Profile
@@ -22,6 +23,7 @@ import io.github.asancart.android.ui.home.HomeScreen
 import io.github.asancart.android.ui.home.HomeUiState
 import io.github.asancart.android.ui.home.ProfileCard
 import io.github.asancart.android.ui.profile.ConnectedScreen
+import io.github.asancart.android.ui.profile.ElsewhereDialog
 import io.github.asancart.android.ui.profile.PairScreen
 import io.github.asancart.android.ui.profile.ProfileActions
 import io.github.asancart.android.ui.profile.ProfileScreen
@@ -148,10 +150,10 @@ class ScreenshotTest {
     private val custom get() = unpaired.copy(name = "شعبه دو", target = ApiTarget.custom(TargetUrl.Valid("https://pay.example.com:8443")))
 
     @Composable
-    private fun Target(p: Profile?, fixed: Boolean = false) = TargetScreen(p == null, fixed, p?.name ?: "پروفایل ۲", p?.target ?: container.platform, container.platform, false, false, false, {}, { _, _ -> })
+    private fun Target(p: Profile?, fixed: Boolean = false, why: Int = R.string.setup_fixed) = TargetScreen(p == null, fixed, why, p?.name ?: "پروفایل ۲", p?.target ?: container.platform, container.platform, false, false, false, {}, { _, _ -> })
 
     @Composable
-    private fun Pair(p: Profile, code: String, state: PairState?, leftover: Boolean = false) = PairScreen(p, code, {}, "SM-A546E", state, leftover, { _, _ -> }, {}, {})
+    private fun Pair(p: Profile, code: String, state: PairState?, leftover: Leftover? = null) = PairScreen(p, code, {}, "SM-A546E", state, leftover, { _, _ -> }, {}, {})
 
     private fun card(p: Profile, blockers: Set<ActivationBlocker> = emptySet(), enabled: Boolean = false, revoked: Boolean = false, lost: Boolean = false, queue: Int = 0) = ProfileCard(
         id = p.id, name = p.name, isPlatform = p.target.kind == ApiTarget.Kind.PLATFORM, shopName = p.connection?.shop?.name, host = p.target.host, enabled = enabled,
@@ -160,7 +162,7 @@ class ScreenshotTest {
     )
 
     @Composable
-    private fun OneProfile(p: Profile, card: ProfileCard = card(p), leftover: Boolean = false, refresh: RefreshState? = null) = ProfileScreen(p, card, leftover, refresh, null, 0, ProfileActions(), now)
+    private fun OneProfile(p: Profile, card: ProfileCard = card(p), leftover: Leftover? = null, refresh: RefreshState? = null) = ProfileScreen(p, card, leftover, refresh, null, 0, ProfileActions(), now)
 
     @Test fun setupTarget() = shoots("setup-target") { Target(unpaired) }
 
@@ -172,13 +174,13 @@ class ScreenshotTest {
 
     @Test fun setupCodeBusy() = shoots("setup-code-busy") { Pair(unpaired, "K7QM-2XP4", PairState.Running) }
 
-    @Test fun setupCodeLost() = shoots("setup-code-lost") { Pair(custom, "K7QM-2XP4", PairState.Failed(PairFailure.AnswerLost), leftover = true) }
+    @Test fun setupCodeLost() = shoots("setup-code-lost") { Pair(custom, "K7QM-2XP4", PairState.Failed(PairFailure.AnswerLost), leftover = Leftover(custom.target.baseUrl, null, answerLost = true)) }
 
     @Test fun setupCodeLimit() = shoots("setup-code-limit") { Pair(unpaired, "K7QM-2XP4", PairState.Failed(PairFailure.DeviceLimit)) }
 
-    @Test fun setupConnected() = shoots("setup-connected") { ConnectedScreen(paired, connection, false, {}, {}) }
+    @Test fun setupConnected() = shoots("setup-connected") { ConnectedScreen(paired, connection, null, {}, {}) }
 
-    @Test fun setupConnectedNoCards() = shoots("setup-connected-no-cards") { ConnectedScreen(paired, connection.copy(cards = emptyList()), true, {}, {}) }
+    @Test fun setupConnectedNoCards() = shoots("setup-connected-no-cards") { ConnectedScreen(paired, connection.copy(cards = emptyList()), Leftover(paired.target.baseUrl, null, answerLost = true), {}, {}) }
 
     @Test fun profileUnpaired() = shoots("profile-unpaired") { OneProfile(unpaired) }
 
@@ -189,6 +191,18 @@ class ScreenshotTest {
     @Test fun profileRevoked() = shoots("profile-revoked") { OneProfile(paired, card(paired, revoked = true, enabled = true, queue = 3)) }
 
     @Test fun profileLost() = shoots("profile-lost") { OneProfile(paired, card(paired, lost = true)) }
+
+    @Test fun profileReplaced() = shoots("profile-replaced") { OneProfile(paired, leftover = Leftover(paired.target.baseUrl, "old", answerLost = false, replaced = true)) }
+
+    @Test fun profileOldStillWorks() = shoots("profile-old-works") { OneProfile(paired, leftover = Leftover(paired.target.baseUrl, connection.deviceId, answerLost = true)) }
+
+    @Test fun setupOtherServiceBefore() = shoots("setup-other-before") { Pair(custom, "", null, leftover = Leftover("https://api.asancart.org", null, answerLost = true)) }
+
+    @Test fun setupPhoneFull() = shoots("setup-phone-full") { Pair(unpaired, "K7QM-2XP4", PairState.Failed(PairFailure.PhoneStorage)) }
+
+    @Test fun setupRenamePairing() = shoots("setup-rename-pairing") { Target(unpaired, fixed = true, why = R.string.setup_fixed_pairing) }
+
+    @Test fun elsewhere() = shoots("elsewhere") { ElsewhereDialog("https://pay.example.com:8443", keepOne = true) {} }
 
     @Test fun homeProfiles() = shoots("home-profiles") {
         HomeScreen(HomeUiState(listOf(card(paired, enabled = true), card(paired.copy(id = "r", name = "شعبه دو"), revoked = true), card(custom.copy(id = "c")))), 0, HomeActions(), { _, _ -> }, now = now)

@@ -28,6 +28,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.asancart.android.BuildConfig
@@ -106,6 +107,8 @@ fun TargetRoute(profile: Profile?, profileCount: Int, onBack: () -> Unit, onSave
     val model = viewModel(key = "target:" + (profile?.id ?: "new")) { TargetFormModel(container.connections::setUp) }
     val fallbackName = if (profileCount == 0) stringResource(R.string.profile_default_name) else stringResource(R.string.profile_numbered, PersianFormat.number(profileCount + 1L))
     val state = model.state
+    val pairs by container.profileTasks.pairing.collectAsStateWithLifecycle()
+    val pairing = profile != null && pairs[profile.id] == PairState.Running
     LaunchedEffect(state) {
         if (state is TargetFormModel.State.Saved) {
             model.done()
@@ -118,7 +121,9 @@ fun TargetRoute(profile: Profile?, profileCount: Int, onBack: () -> Unit, onSave
     }
     TargetScreen(
         isNew = profile == null,
-        fixed = profile?.paired == true,
+        // A Pair on its way uses the service: only the name can change until it ends (qa-91 S6).
+        fixed = profile?.paired == true || pairing,
+        fixedWhy = if (pairing) R.string.setup_fixed_pairing else R.string.setup_fixed,
         initialName = profile?.name ?: fallbackName,
         initialTarget = profile?.target ?: container.platform,
         platform = container.platform,
@@ -126,18 +131,16 @@ fun TargetRoute(profile: Profile?, profileCount: Int, onBack: () -> Unit, onSave
         busy = state == TargetFormModel.State.Busy,
         notStored = state == TargetFormModel.State.NotStored,
         onBack = onBack,
-        onContinue = { name, target ->
-            // A Pair on its way holds the Profile until it ends, at most a minute: on to its screen, not a wait here.
-            if (profile != null && container.profileTasks.pairing.value[profile.id] == PairState.Running) onSaved(profile.id) else model.save(profile?.id, name, target)
-        },
+        onContinue = { name, target -> model.save(profile?.id, name, target) },
     )
 }
 
 @Composable
 fun TargetScreen(
     isNew: Boolean,
-    /** Paired: the target stays, only the name can change. */
+    /** The target stays, only the name can change; [fixedWhy] says why. */
     fixed: Boolean,
+    @StringRes fixedWhy: Int = R.string.setup_fixed,
     initialName: String,
     initialTarget: ApiTarget,
     platform: ApiTarget,
@@ -163,7 +166,7 @@ fun TargetScreen(
     Column(Modifier.fillMaxSize()) {
         BackTopBar(stringResource(if (isNew) R.string.profile_new else if (fixed) R.string.setup_edit_title else R.string.setup_target_title), onBack)
         ScreenBody(Modifier.weight(1f)) {
-            val intro = if (isNew) R.string.setup_target_intro_new else if (fixed) R.string.setup_fixed else R.string.setup_target_intro
+            val intro = if (isNew) R.string.setup_target_intro_new else if (fixed) fixedWhy else R.string.setup_target_intro
             Text(stringResource(intro), style = AcTheme.type.small, color = AcTheme.colors.muted)
             if (notStored) AcBanner(R.drawable.ic_info, stringResource(R.string.error_phone_storage), modifier = Modifier.announced(), tone = Tone.BAD)
             AcField(
