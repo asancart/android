@@ -141,7 +141,17 @@ data class PairResponse(
 data class ShopRef(val id: String, val name: String)
 
 /** A Shop's VERIFIED, enabled Card. [maskedNumber] is already masked by the server. */
-data class Card(val cardId: String, val cardKey: String, val maskedNumber: String, val bankId: String)
+data class Card(
+    val cardId: String,
+    val cardKey: String,
+    val maskedNumber: String,
+    val bankId: String,
+    /** `sms_bank_ids` (REQ-DEV-017): the Banks whose SMS this Card's reports may come from; empty when the target sent none. */
+    val smsBankIds: List<String> = emptyList(),
+) {
+    /** The banks whose SMS can be this Card's: `sms_bank_ids`, or without the field the Card's own bank. */
+    val smsBanks: Set<String> get() = if (smsBankIds.isEmpty()) setOf(bankId) else smsBankIds.toSet()
+}
 
 /** DEC-011: [requiredFields] lists Transfer Report fields the bank needs, e.g. `reference`. */
 data class Bank(val id: String, val name: String, val requiredFields: List<String>)

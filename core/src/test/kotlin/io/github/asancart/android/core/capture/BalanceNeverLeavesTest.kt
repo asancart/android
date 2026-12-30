@@ -11,6 +11,7 @@ import io.github.asancart.android.core.profile.Profile
 import io.github.asancart.android.core.sms.IncomingSms
 import io.github.asancart.android.core.sms.Normalizer
 import io.github.asancart.android.core.template.DefaultTemplateEngine
+import io.github.asancart.android.core.template.StoredTemplate
 import io.github.asancart.android.core.template.fixtures.ParserTemplateFixtures
 import kotlinx.serialization.json.Json
 import org.junit.Assume.assumeTrue
@@ -49,7 +50,7 @@ class BalanceNeverLeavesTest {
                     cardBindings = listOf(CardBinding(fx.sender!!, bank.templates.first().name, listOf("ck"))),
                     enabled = true,
                 )
-                val decision = processor.process(IncomingSms(fx.sender!!, fx.smsText, receivedAt), listOf(profile), bank.templates).single()
+                val decision = processor.process(IncomingSms(fx.sender!!, fx.smsText, receivedAt), listOf(profile), bank.templates.map { StoredTemplate(it.name, bank.id, 1, custom = false, template = it) }).single()
                 val report = (decision as? CaptureDecision.Report)?.report ?: error("${bank.id}/${fx.id}: $decision")
                 val wire = WireFormat.reportsRequest(listOf(report))
 

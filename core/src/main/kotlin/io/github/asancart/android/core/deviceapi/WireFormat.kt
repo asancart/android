@@ -143,7 +143,12 @@ object WireFormat {
 
     private fun cards(o: JsonObject): List<Card> = arr(o["cards"]).map { e ->
         val c = obj(e)
-        Card(c.string("card_id"), c.string("card_key"), c.string("masked_number"), c.string("bank_id"))
+        // Not every target sends sms_bank_ids (REQ-DEV-017): without it the Card's own bank counts.
+        val smsBanks = when (val b = c["sms_bank_ids"]) {
+            null, JsonNull -> emptyList()
+            else -> arr(b).map { prim(it).content }
+        }
+        Card(c.string("card_id"), c.string("card_key"), c.string("masked_number"), c.string("bank_id"), smsBanks)
     }
 
     private fun banks(o: JsonObject): List<Bank> = arr(o["banks"]).map { e ->

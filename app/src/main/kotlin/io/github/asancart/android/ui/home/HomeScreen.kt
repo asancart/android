@@ -68,6 +68,7 @@ fun homeViewModel(): HomeViewModel {
             container.sending.states,
             container.connections::credentialLost,
             container.sending::test,
+            container.capture.templates,
         )
     }
 }
@@ -182,6 +183,7 @@ private fun ProfileCardView(profile: ProfileCard, actions: HomeActions, onToggle
                 color = c.muted,
             )
         }
+        if (profile.repairs.isNotEmpty()) AcBanner(R.drawable.ic_info, stringResource(R.string.home_repair_title), body = stringResource(R.string.home_repair_body))
         val showChips = profile.boundCards.isNotEmpty() || !profile.enabled
         if (showChips) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {

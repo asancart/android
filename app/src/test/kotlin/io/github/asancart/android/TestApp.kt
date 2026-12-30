@@ -1,5 +1,8 @@
 package io.github.asancart.android
 
+import io.github.asancart.android.capture.InboxMark
+import io.github.asancart.android.capture.InboxSms
+import io.github.asancart.android.capture.InboxSource
 import io.github.asancart.android.core.deviceapi.DeviceApi
 import io.github.asancart.android.core.deviceapi.StubDeviceApi
 import io.github.asancart.android.core.profile.InMemoryCredentialStore
@@ -15,8 +18,19 @@ class TestApp : AsancartApp() {
     @Volatile
     var api: DeviceApi = deviceApi
 
+    /** The phone's SMS inbox; null: it can't be read. */
+    @Volatile
+    var inbox: List<InboxSms>? = null
+
+    private val inboxSource = object : InboxSource {
+        override fun readSince(mark: InboxMark) =
+            inbox.orEmpty().filter { it.dateMillis > mark.dateMillis || mark.lastId?.let { id -> it.id > id } == true }.sortedBy { it.dateMillis }
+
+        override fun lastId() = inbox?.let { rows -> rows.maxOfOrNull { it.id } ?: 0 }
+    }
+
     override fun createContainer(): AppContainer =
-        AppContainer(this, deviceApiFor = { _, _ -> api }, credentials = InMemoryCredentialStore())
+        AppContainer(this, deviceApiFor = { _, _ -> api }, credentials = InMemoryCredentialStore(), inbox = inboxSource)
 
     /** Robolectric drives the main looper itself; a nested loop would never return. */
     override fun guardMainThread(handler: Thread.UncaughtExceptionHandler) = Unit

@@ -1,8 +1,6 @@
 package io.github.asancart.android.ui.profile
 
 import androidx.annotation.StringRes
-import androidx.compose.foundation.border
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -10,7 +8,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -21,9 +18,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -39,12 +34,11 @@ import io.github.asancart.android.core.profile.Profile
 import io.github.asancart.android.core.profile.TargetUrl
 import io.github.asancart.android.ui.components.AcBanner
 import io.github.asancart.android.ui.components.AcField
-import io.github.asancart.android.ui.components.AcPill
 import io.github.asancart.android.ui.components.BackTopBar
 import io.github.asancart.android.ui.components.Lead
 import io.github.asancart.android.ui.components.LeadIcon
+import io.github.asancart.android.ui.components.Option
 import io.github.asancart.android.ui.components.PrimaryButton
-import io.github.asancart.android.ui.components.RadioMark
 import io.github.asancart.android.ui.components.ScreenBody
 import io.github.asancart.android.ui.components.ScreenFoot
 import io.github.asancart.android.ui.components.SectionTitle
@@ -214,29 +208,4 @@ private fun text(reason: TargetUrl.Reason): Int = when (reason) {
     TargetUrl.Reason.BLANK -> R.string.setup_url_blank
     TargetUrl.Reason.INVALID -> R.string.setup_url_invalid
     TargetUrl.Reason.HTTPS_REQUIRED -> R.string.setup_url_https
-}
-
-/** `.card.tap` with a radio mark: one of the two services. */
-@Composable
-private fun Option(selected: Boolean, onSelect: () -> Unit, lead: @Composable () -> Unit, title: String, sub: String, badge: String? = null) {
-    val c = AcTheme.colors
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(AcShapes.lg)
-            .background(c.surface)
-            .border(if (selected) 2.dp else 1.dp, if (selected) c.primary else c.line, AcShapes.lg)
-            .selectable(selected = selected, role = Role.RadioButton, onClick = onSelect)
-            .padding(14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        RadioMark(selected)
-        lead()
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(title, style = AcTheme.type.title)
-            Text(sub, style = AcTheme.type.small, color = c.muted)
-            if (badge != null) AcPill(badge, Tone.OK, dot = false)
-        }
-    }
 }

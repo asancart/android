@@ -1,5 +1,7 @@
 package io.github.asancart.android.core.capture
 
+import kotlin.test.assertNull
+import io.github.asancart.android.core.template.StoredTemplate
 import io.github.asancart.android.core.deviceapi.Bank
 import io.github.asancart.android.core.deviceapi.Card
 import io.github.asancart.android.core.deviceapi.ShopRef
@@ -35,7 +37,11 @@ class SmsProcessorTest {
         direction = Direction.Fixed(deposit = false),
         priority = 900,
     )
-    private val templates = listOf(deposit, otp)
+    private fun official(t: ParserTemplate, bank: String = "mellat") = StoredTemplate("$bank/${t.name}", bank, 1, custom = false, template = t)
+    private fun custom(t: ParserTemplate) = StoredTemplate("custom/${t.name}", null, 1, custom = true, template = t)
+    private val templates = listOf(official(deposit), official(otp))
+
+    private val mellat = Card("c1", "ck_mellat", "6104********1907", "mellat")
 
     private fun profile(
         id: String = "p1",
@@ -43,6 +49,8 @@ class SmsProcessorTest {
         enabledAt: Instant? = t0.minusSeconds(60),
         bindings: List<CardBinding> = listOf(CardBinding("Bank Mellat", "mellat-account", listOf("ck_mellat"))),
         required: List<String> = emptyList(),
+        cards: List<Card> = listOf(mellat),
+        absent: List<Card> = emptyList(),
     ) = Profile(
         id = id,
         name = id,
@@ -51,8 +59,9 @@ class SmsProcessorTest {
             deviceId = "d",
             deviceName = "phone",
             shop = ShopRef("s", "shop"),
-            cards = listOf(Card("c1", "ck_mellat", "6104 33\u2022\u2022 \u2022\u2022\u2022\u2022 1907", "mellat")),
+            cards = cards,
             banks = listOf(Bank("mellat", "\u0628\u0627\u0646\u06A9 \u0645\u0644\u062A", required)),
+            absentCards = absent,
         ),
         cardBindings = bindings,
         enabled = enabled,
@@ -102,21 +111,19 @@ class SmsProcessorTest {
     }
 
     @Test
-    fun `two bindings for one sender are ambiguous, no template is NO_TEMPLATES`() {
-        val two = listOf(CardBinding("Bank Mellat", "mellat-account", listOf("a")), CardBinding("bankmellat", "mellat-account", listOf("b")))
-        assertEquals(UnparsedReason.AMBIGUOUS_BINDING, assertIs<CaptureDecision.Unparsed>(processor.process(sms(depositText), listOf(profile(bindings = two)), templates).single()).reason)
+    fun `no template for the sender is NO_TEMPLATES`() {
         assertEquals(UnparsedReason.NO_TEMPLATES, assertIs<CaptureDecision.Unparsed>(processor.process(sms(depositText), listOf(profile()), emptyList()).single()).reason)
     }
 
     @Test
     fun `re-read runs on the user's request even with the switch off`() {
-        assertIs<CaptureDecision.Report>(processor.reread(sms(depositText), profile(enabled = false, enabledAt = null), templates))
-        assertEquals(UnparsedReason.NO_BINDING, assertIs<CaptureDecision.Unparsed>(processor.reread(sms(depositText), profile(bindings = emptyList()), templates)).reason)
+        assertIs<CaptureDecision.Report>(processor.reread(sms(depositText), "p1", listOf(profile(enabled = false, enabledAt = null)), templates))
+        assertEquals(UnparsedReason.NO_BINDING, assertIs<CaptureDecision.Unparsed>(processor.reread(sms(depositText), "p1", listOf(profile(bindings = emptyList())), templates)).reason)
     }
 
     @Test
     fun `the binding's custom template joins the sender's set`() {
-        val custom = deposit.copy(name = "my-mellat", senderPatterns = listOf("98999"))
+        val custom = custom(deposit.copy(name = "my-mellat", senderPatterns = listOf("98999")))
         val binding = CardBinding("Bank Mellat", "my-mellat", listOf("ck"))
         assertEquals(listOf("mellat-account", "mellat-otp", "my-mellat"), processor.templatesFor(binding, "Bank Mellat", templates + custom).map { it.name })
     }
@@ -137,6 +144,129 @@ class SmsProcessorTest {
         val otpOver = sms("\u0631\u0645\u0632 " + "1".repeat(1000))
         assertEquals(UnparsedReason.TEXT_TOO_LONG, assertIs<CaptureDecision.Unparsed>(processor.process(otpOver, listOf(profile()), templates).single()).reason)
         // A re-read keeps it, with the same reason.
-        assertEquals(UnparsedReason.TEXT_TOO_LONG, assertIs<CaptureDecision.Unparsed>(processor.reread(over, profile(), templates)).reason)
+        assertEquals(UnparsedReason.TEXT_TOO_LONG, assertIs<CaptureDecision.Unparsed>(processor.reread(over, "p1", listOf(profile()), templates)).reason)
+    }
+
+    // T4.23, T4.44: several Card Bindings, several Profiles, and the SMS's bank.
+
+    private val saman = Card("c2", "ck_saman", "6219********1111", "saman")
+    private val second = Card("c3", "ck_mellat2", "6104********2222", "mellat")
+    private fun bind(vararg keys: String, sender: String = "Bank Mellat", template: String = "mellat-account") = CardBinding(sender, template, keys.toList())
+    private fun report(d: CaptureDecision) = assertIs<CaptureDecision.Report>(d)
+    private fun reason(d: CaptureDecision) = assertIs<CaptureDecision.Unparsed>(d).reason
+    private fun one(p: Profile, t: List<StoredTemplate> = templates, text: String = depositText, sender: String = "BANK MELLAT") = processor.process(sms(text, sender), listOf(p), t).single()
+
+    @Test
+    fun `several Bindings of one Profile make one report with all their Cards (REQ-APP-006)`() {
+        val own = custom(deposit.copy(name = "my-mellat", priority = 5))
+        val p = profile(cards = listOf(mellat, second), bindings = listOf(bind("ck_mellat"), bind("ck_mellat2", "ck_mellat", template = "my-mellat")))
+        val d = report(one(p, templates + own))
+        assertEquals(listOf("ck_mellat", "ck_mellat2"), d.report.cardKeys)
+        assertNull(d.doubt)
+    }
+
+    @Test
+    fun `Bindings that read it differently, or for Cards of two banks, send nothing and say so`() {
+        // The second one's own template takes the balance for the amount.
+        val wrong = custom(deposit.copy(name = "wrong", priority = 1, senderPatterns = listOf("98999"), pattern = deposit.pattern.replace("(?<amount>", "(?:").replace("[\\d,]+$", "(?<amount>[\\d,]+)$")))
+        val differ = profile(cards = listOf(mellat, second), bindings = listOf(bind("ck_mellat"), bind("ck_mellat2", template = "wrong")))
+        assertEquals(UnparsedReason.AMBIGUOUS_BINDING, reason(one(differ, templates + wrong)))
+
+        // Two banks behind one sender and one layout: each Binding is right by its own bank's template.
+        val both = templates + official(deposit.copy(name = "saman-account"), "saman")
+        val two = profile(cards = listOf(mellat, saman), bindings = listOf(bind("ck_mellat"), bind("ck_saman", template = "saman-account")))
+        assertEquals(UnparsedReason.AMBIGUOUS_BINDING, reason(one(two, both)))
+    }
+
+    @Test
+    fun `one wrong Binding never spoils a right one's report (REQ-APP-007)`() {
+        val p = profile(cards = listOf(mellat, saman), bindings = listOf(bind("ck_saman"), bind("ck_mellat", template = "mellat-otp")))
+        val d = report(one(p))
+        assertEquals(listOf("ck_mellat"), d.report.cardKeys)
+        assertNull(d.doubt)
+    }
+
+    @Test
+    fun `another bank's template is reported and kept with that reason, before the required fields (REQ-APP-007)`() {
+        val p = profile(cards = listOf(saman), bindings = listOf(bind("ck_saman")))
+        assertEquals(UnparsedReason.OTHER_BANK, report(one(p)).doubt)
+        val withField = p.copy(connection = p.connection!!.copy(banks = listOf(Bank("saman", "x", listOf("reference")))))
+        assertEquals(UnparsedReason.OTHER_BANK, report(one(withField)).doubt)
+        // The target says this Card gets Mellat's SMS too (sms_bank_ids, REQ-DEV-017).
+        assertNull(report(one(profile(cards = listOf(saman.copy(smsBankIds = listOf("saman", "mellat"))), bindings = listOf(bind("ck_saman"))))).doubt)
+        // sms_bank_ids counts, not bank_id, when it is there.
+        assertEquals(UnparsedReason.OTHER_BANK, report(one(profile(cards = listOf(mellat.copy(smsBankIds = listOf("saman")))))).doubt)
+        // A custom template has no bank (DEC-014).
+        val own = listOf(custom(deposit))
+        assertNull(report(one(p, own)).doubt)
+    }
+
+    @Test
+    fun `a Card the last answer left out is still reported`() {
+        // A disabled Card: its bank is known from before.
+        val absent = report(one(profile(cards = emptyList(), absent = listOf(mellat))))
+        assertEquals(listOf("ck_mellat"), absent.report.cardKeys)
+        assertEquals(UnparsedReason.CARD_GONE, absent.doubt)
+        assertEquals(UnparsedReason.OTHER_BANK, report(one(profile(cards = emptyList(), absent = listOf(saman), bindings = listOf(bind("ck_saman"))))).doubt)
+        // Nothing known of it: sent, and kept for the user.
+        assertEquals(UnparsedReason.BANK_UNKNOWN, report(one(profile(cards = emptyList()))).doubt)
+        // One of two known and right.
+        assertEquals(UnparsedReason.CARD_GONE, report(one(profile(bindings = listOf(bind("ck_mellat", "gone"))))).doubt)
+    }
+
+    @Test
+    fun `the Cards' banks' and custom templates run first, another bank's only when none wins (REQ-DEV-053)`() {
+        val samans = official(deposit.copy(name = "saman-account", priority = 1), "saman")
+        val d = report(one(profile(), listOf(samans) + templates))
+        assertEquals("mellat-account", d.templateName)
+        assertNull(d.doubt)
+        // Custom with a worse priority than the other bank's: still before it.
+        val own = custom(deposit.copy(name = "own", priority = 900))
+        assertEquals("own", report(one(profile(), listOf(samans, own))).templateName)
+        // Only the other bank's reads it.
+        val last = report(one(profile(), listOf(samans, official(otp))))
+        assertEquals("saman-account", last.templateName)
+        assertEquals(listOf("mellat-otp", "saman-account"), last.templatesTried)
+        assertEquals(UnparsedReason.OTHER_BANK, last.doubt)
+        // The Cards' banks not known: one order by priority.
+        assertEquals("saman-account", report(one(profile(cards = emptyList()), listOf(samans) + templates)).templateName)
+    }
+
+    @Test
+    fun `Profiles with no card number in common report nothing, and each says so (REQ-APP-006)`() {
+        val a = profile("p1")
+        val b = profile("p2", cards = listOf(second), bindings = listOf(bind("ck_mellat2")))
+        assertEquals(listOf(UnparsedReason.SEVERAL_PROFILES, UnparsedReason.SEVERAL_PROFILES), processor.process(sms(depositText), listOf(a, b), templates).map(::reason))
+        // The same card number under other keys: two targets of one Card.
+        val same = profile("p3", cards = listOf(mellat.copy(cardKey = "other")), bindings = listOf(bind("other")))
+        assertEquals(listOf("p1", "p3"), processor.process(sms(depositText), listOf(a, same), templates).map { report(it).profileId })
+        // The other one off, or not reading a deposit: no conflict.
+        report(processor.process(sms(depositText), listOf(a, b.copy(enabled = false)), templates).single())
+        // A re-read asks the others that are on too, and works once they are apart.
+        assertEquals(UnparsedReason.SEVERAL_PROFILES, reason(processor.reread(sms(depositText), "p1", listOf(a, b), templates)))
+        assertEquals("p1", report(processor.reread(sms(depositText), "p1", listOf(a, b.copy(enabled = false)), templates)).profileId)
+        // No number known on one side: they can't be shown to share one.
+        val unknown = profile("p4", cards = emptyList())
+        assertEquals(setOf(UnparsedReason.SEVERAL_PROFILES), processor.process(sms(depositText), listOf(a, unknown), templates).map(::reason).toSet())
+    }
+
+    @Test
+    fun `a deposit from the bank's other sender is kept, nothing else of it is`() {
+        val t = listOf(official(deposit.copy(senderPatterns = listOf("Bank Mellat", "9870"))), official(otp.copy(senderPatterns = listOf("Bank Mellat", "9870"))))
+        assertEquals(UnparsedReason.OTHER_SENDER, reason(one(profile(), t, sender = "9870")))
+        assertTrue(processor.process(sms("\u0631\u0645\u0632 1", "9870"), listOf(profile()), t).isEmpty())
+        assertTrue(processor.process(sms("\u0633\u0644\u0627\u0645", "9870"), listOf(profile()), t).isEmpty())
+        // Another bank's sender is not this Profile's business (DEC-003).
+        assertTrue(processor.process(sms(depositText, "9870"), listOf(profile(cards = listOf(saman), bindings = listOf(bind("ck_saman")))), t).isEmpty())
+        // Bound now, a re-read reports it.
+        val bound = profile(bindings = listOf(bind("ck_mellat"), bind("ck_mellat", sender = "9870")))
+        report(processor.reread(sms(depositText, "9870"), "p1", listOf(bound), t))
+    }
+
+    @Test
+    fun `the live check reads with the Binding being made only`() {
+        val p = profile(cards = listOf(mellat, saman), bindings = emptyList(), enabled = false)
+        assertNull(report(processor.preview(sms(depositText), p, bind("ck_mellat"), templates)!!).doubt)
+        assertEquals(UnparsedReason.OTHER_BANK, report(processor.preview(sms(depositText), p, bind("ck_saman"), templates)!!).doubt)
     }
 }

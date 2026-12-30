@@ -317,4 +317,15 @@ class CaptureServiceTest {
         assertEquals(context.getString(R.string.template_error_too_long), context.getString(refused.errors.single().text()))
         assertEquals(listOf("mine"), store.templates().filter { it.custom }.map { it.name })
     }
+
+    @Test
+    fun theInboxForSetupIsTheLastThirtyDaysNewestFirst() = runBlocking<Unit> {
+        val s = service()
+        inbox.rows += InboxSms(1, "a", "old", t0.minus(Duration.ofDays(31)).toEpochMilli())
+        inbox.rows += InboxSms(2, "a", "x", t0.minusSeconds(60).toEpochMilli())
+        inbox.rows += InboxSms(3, "a", "y", t0.minusSeconds(30).toEpochMilli())
+        assertEquals(listOf("y", "x"), s.recentInbox()!!.map { it.body })
+        inbox.closed = true
+        assertNull(s.recentInbox())
+    }
 }

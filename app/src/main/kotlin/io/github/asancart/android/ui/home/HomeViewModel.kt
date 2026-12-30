@@ -6,11 +6,15 @@ import io.github.asancart.android.capture.ProfileSendState
 import io.github.asancart.android.core.heartbeat.Beat
 import io.github.asancart.android.core.profile.ActivationBlocker
 import io.github.asancart.android.core.profile.ApiTarget
+import io.github.asancart.android.core.profile.BindingRepair
+import io.github.asancart.android.core.profile.BindingRules
+import io.github.asancart.android.core.profile.CardBinding
 import io.github.asancart.android.core.profile.Profile
 import io.github.asancart.android.core.profile.ProfileRepository
 import io.github.asancart.android.core.profile.activationBlockers
 import io.github.asancart.android.core.queue.Flush
 import io.github.asancart.android.core.queue.SendError
+import io.github.asancart.android.core.template.StoredTemplate
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -34,6 +38,8 @@ class HomeViewModel(
     private val credentialLost: (String) -> Boolean = { false },
     /** One test heartbeat (REQ-APP-028); «دوباره امتحان کن» on a revoked Profile. */
     private val sendTest: suspend (String) -> Beat = { Beat.NotSent(Beat.Why.GONE) },
+    /** The Parser Templates on the phone: a refresh can make a Card Binding wrong (REQ-APP-007). */
+    private val templates: StateFlow<List<StoredTemplate>> = MutableStateFlow(emptyList()),
 ) : ViewModel() {
     /** By Profile id, with the Device it was for: pairing again makes a new one, and the old result says nothing about it. */
     private val tests = MutableStateFlow<Map<String, Pair<String?, TestState>>>(emptyMap())
@@ -41,7 +47,7 @@ class HomeViewModel(
     /** Counts [refresh] calls. */
     private val looks = MutableStateFlow(0)
 
-    val state: StateFlow<HomeUiState> = combine(profiles.profiles, queueSizes, sendStates, tests, looks) { p, q, s, t, _ -> toUiState(p, q, s, t) }
+    val state: StateFlow<HomeUiState> = combine(profiles.profiles, queueSizes, sendStates, tests, combine(looks, templates, ::Pair)) { p, q, s, t, _ -> toUiState(p, q, s, t) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), toUiState(profiles.profiles.value, queueSizes.value, sendStates.value, tests.value))
 
     /** Reads what no flow tells again: the SMS permissions and the credentials. For a screen that is back. */
@@ -50,7 +56,7 @@ class HomeViewModel(
     /** REQ-APP-027: turning on is refused while a blocker remains; turning off always works. */
     fun setEnabled(id: String, enabled: Boolean) {
         val profile = profiles.profiles.value.firstOrNull { it.id == id } ?: return
-        if (enabled && profile.activationBlockers(smsPermissionsGranted()).isNotEmpty()) return
+        if (enabled && profile.activationBlockers(smsPermissionsGranted(), profiles.profiles.value).isNotEmpty()) return
         profiles.setEnabled(id, enabled)
     }
 
@@ -71,8 +77,15 @@ class HomeViewModel(
     }
 
     private fun deviceOf(id: String): String? = profiles.profiles.value.firstOrNull { it.id == id }?.connection?.deviceId
+
+    private fun toUiState(list: List<Profile>, queue: Map<String, Int>, sends: Map<String, ProfileSendState>, testStates: Map<String, Pair<String?, TestState>>): HomeUiState {
         val granted = smsPermissionsGranted()
-        return HomeUiState(list.map { it.toCard(granted, queue[it.id] ?: 0, sends[it.id] ?: ProfileSendState(), testStates[it.id], credentialLost(it.id)) })
+        return HomeUiState(
+            list.map { p ->
+                val test = testStates[p.id]?.takeIf { (device, _) -> device == p.connection?.deviceId }?.second
+                p.toCard(granted, list, templates.value, queue[p.id] ?: 0, sends[p.id] ?: ProfileSendState(), test, credentialLost(p.id))
+            },
+        )
     }
 }
 
@@ -113,11 +126,15 @@ data class ProfileCard(
     /** The queue's last send error while items wait (REQ-APP-014). */
     val queueError: SendError? = null,
     val test: TestState? = null,
+    /** Card Bindings to repair (REQ-APP-007). */
+    val repairs: Map<CardBinding, BindingRepair> = emptyMap(),
+    /** The Profile that is on and shares no card number (REQ-APP-006), with [ActivationBlocker.NO_SHARED_CARD]. */
+    val conflictWith: String? = null,
 ) {
     val canTurnOn: Boolean get() = blockers.isEmpty()
 }
 
-private fun Profile.toCard(smsPermissionsGranted: Boolean, queueLength: Int, send: ProfileSendState, test: TestState?, lost: Boolean): ProfileCard {
+private fun Profile.toCard(smsPermissionsGranted: Boolean, all: List<Profile>, templates: List<StoredTemplate>, queueLength: Int, send: ProfileSendState, test: TestState?, lost: Boolean): ProfileCard {
     val connection = connection
     val boundKeys = cardBindings.flatMap { it.cardKeys }.toSet()
     val cards = connection?.cards.orEmpty()
@@ -128,11 +145,12 @@ private fun Profile.toCard(smsPermissionsGranted: Boolean, queueLength: Int, sen
         shopName = connection?.shop?.name,
         host = target.host,
         enabled = enabled,
-        blockers = activationBlockers(smsPermissionsGranted),
+        blockers = activationBlockers(smsPermissionsGranted, all),
         queueLength = queueLength,
         boundCards = cards.filter { it.cardKey in boundKeys }.map { it.maskedNumber.takeLast(4) },
-        // Design C1: setup is done once the Profile is paired and every paired Card has a binding.
-        setupFinished = connection != null && cards.isNotEmpty() && cards.all { it.cardKey in boundKeys },
+        // REQ-APP-024: every paired Card has a Card Binding, SMS can be read, and the Profile was turned on or tested once.
+        setupFinished = connection != null && cards.isNotEmpty() && cards.all { it.cardKey in boundKeys } && smsPermissionsGranted &&
+            (enabled || send.heartbeat.lastSentAt != null),
         paired = paired,
         revoked = revoked,
         credentialLost = lost,
@@ -140,5 +158,7 @@ private fun Profile.toCard(smsPermissionsGranted: Boolean, queueLength: Int, sen
         lastSignalAt = send.heartbeat.lastSentAt,
         queueError = send.queue.lastError?.takeIf { queueLength > 0 && send.queue.stopped != Flush.Stop.REVOKED },
         test = test,
+        repairs = BindingRules.repairs(this, templates),
+        conflictWith = BindingRules.conflict(this, all.filter { it.enabled })?.name,
     )
 }

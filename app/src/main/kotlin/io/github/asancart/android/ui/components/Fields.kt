@@ -1,5 +1,8 @@
 package io.github.asancart.android.ui.components
 
+import io.github.asancart.android.ui.theme.Tone
+import androidx.compose.ui.semantics.Role
+import androidx.compose.foundation.selection.selectable
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
@@ -103,6 +106,31 @@ fun RadioMark(on: Boolean) {
     val c = AcTheme.colors
     Box(Modifier.size(20.dp).border(2.dp, if (on) c.primary else c.muted, CircleShape), contentAlignment = Alignment.Center) {
         if (on) Box(Modifier.size(10.dp).clip(CircleShape).background(c.primary))
+    }
+}
+
+/** `.card.tap` with a radio mark: one of a few choices. */
+@Composable
+fun Option(selected: Boolean, onSelect: () -> Unit, title: String, sub: String?, badge: String? = null, lead: @Composable () -> Unit = {}) {
+    val c = AcTheme.colors
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(AcShapes.lg)
+            .background(c.surface)
+            .border(if (selected) 2.dp else 1.dp, if (selected) c.primary else c.line, AcShapes.lg)
+            .selectable(selected = selected, role = Role.RadioButton, onClick = onSelect)
+            .padding(14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        RadioMark(selected)
+        lead()
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(title, style = AcTheme.type.title)
+            if (sub != null) Text(sub, style = AcTheme.type.small, color = c.muted)
+            if (badge != null) AcPill(badge, Tone.OK, dot = false)
+        }
     }
 }
 

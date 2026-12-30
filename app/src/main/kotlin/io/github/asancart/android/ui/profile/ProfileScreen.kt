@@ -50,6 +50,7 @@ import io.github.asancart.android.ui.home.ProfileCard
 import io.github.asancart.android.ui.home.ProfileStats
 import io.github.asancart.android.ui.home.TestSignal
 import io.github.asancart.android.ui.home.describe
+import io.github.asancart.android.ui.listener.ListenerList
 import io.github.asancart.android.ui.theme.AcTheme
 import io.github.asancart.android.ui.theme.Tone
 import java.time.Instant
@@ -70,11 +71,15 @@ class ProfileActions(
     /** The argument: also when Unpair fails (REQ-APP-040). */
     val onRemove: (Boolean) -> Unit = {},
     val onRemovalRead: () -> Unit = {},
+    /** A Card Binding, by its place in the Profile's list. */
+    val onOpenListener: (Int) -> Unit = {},
+    /** A new Card Binding for the Card with this id. */
+    val onNewListener: (String?) -> Unit = {},
 )
 
 /** Design screen 11: one Profile's switch, connection, Cards and removal. */
 @Composable
-fun ProfileRoute(profile: Profile, vm: HomeViewModel, onBack: () -> Unit, onConnect: () -> Unit, onReconnect: () -> Unit, onEdit: () -> Unit, onOpenPermissions: () -> Unit) {
+fun ProfileRoute(profile: Profile, vm: HomeViewModel, onBack: () -> Unit, onConnect: () -> Unit, onReconnect: () -> Unit, onEdit: () -> Unit, onOpenPermissions: () -> Unit, onOpenListener: (Int) -> Unit, onNewListener: (String?) -> Unit) {
     val container = LocalAppContainer.current
     val tasks = container.profileTasks
     val state by vm.state.collectAsStateWithLifecycle()
@@ -104,6 +109,8 @@ fun ProfileRoute(profile: Profile, vm: HomeViewModel, onBack: () -> Unit, onConn
             onOpenPermissions = onOpenPermissions,
             onRemove = { tasks.remove(profile.id, evenIfUnpairFails = it) },
             onRemovalRead = { tasks.clearRemoval(profile.id) },
+            onOpenListener = onOpenListener,
+            onNewListener = onNewListener,
         ),
     )
 }
@@ -141,6 +148,13 @@ fun ProfileScreen(
                 }
             } else {
                 SwitchCard(profile, card, actions)
+                SectionTitle(stringResource(R.string.listeners_title))
+                ListenerList(connection, profile.cardBindings, card.repairs, actions.onOpenListener, actions.onNewListener)
+                if (connection.cards.isNotEmpty()) {
+                    AcButton(stringResource(R.string.listener_new), { actions.onNewListener(null) }, Modifier.fillMaxWidth(), icon = R.drawable.ic_plus)
+                }
+                // Neither can fetch Cards: a revoked credential is refused, a lost one can't be sent.
+                if (!card.revoked && !card.credentialLost) Refresh(refresh, actions.onRefreshCards)
                 SectionTitle(stringResource(R.string.profile_section_connection))
                 AcCard {
                     KeyValues(
@@ -156,10 +170,6 @@ fun ProfileScreen(
                     if (!card.revoked && !card.credentialLost) TestSignal(card) { actions.onTest() }
                     AcButton(stringResource(R.string.setup_edit_title), actions.onEdit, Modifier.fillMaxWidth(), kind = ButtonKind.TEXT, enabled = !removing)
                 }
-                SectionTitle(stringResource(R.string.cards_title))
-                CardList(connection)
-                // Neither can fetch Cards: a revoked credential is refused, a lost one can't be sent.
-                if (!card.revoked && !card.credentialLost) Refresh(refresh, actions.onRefreshCards)
             }
             AcButton(
                 stringResource(if (removing) R.string.remove_busy else R.string.remove_profile),
@@ -228,7 +238,7 @@ private fun Reconnect(card: ProfileCard, actions: ProfileActions) {
 
 /** REQ-APP-027: the switch, and while it can't be turned on, why. */
 @Composable
-private fun SwitchCard(profile: Profile, card: ProfileCard, actions: ProfileActions) {
+internal fun SwitchCard(profile: Profile, card: ProfileCard, actions: ProfileActions) {
     AcCard {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Column(Modifier.weight(1f)) {
@@ -244,7 +254,11 @@ private fun SwitchCard(profile: Profile, card: ProfileCard, actions: ProfileActi
         }
         for (b in card.blockers) {
             Text(
-                "• " + stringResource(if (b == ActivationBlocker.NO_CARD_BINDING) R.string.blocker_no_binding else R.string.blocker_sms),
+                "• " + when (b) {
+                    ActivationBlocker.NO_CARD_BINDING -> stringResource(R.string.blocker_no_binding)
+                    ActivationBlocker.SMS_PERMISSION_MISSING -> stringResource(R.string.blocker_sms)
+                    ActivationBlocker.NO_SHARED_CARD -> stringResource(R.string.blocker_no_shared, card.conflictWith.orEmpty())
+                },
                 style = AcTheme.type.small,
                 color = AcTheme.colors.warn,
             )
@@ -256,7 +270,7 @@ private fun SwitchCard(profile: Profile, card: ProfileCard, actions: ProfileActi
 }
 
 @Composable
-private fun Refresh(state: RefreshState?, onRefresh: () -> Unit) {
+internal fun Refresh(state: RefreshState?, onRefresh: () -> Unit) {
     when (state) {
         is RefreshState.Done -> Text(
             stringResource(R.string.cards_refresh_ok, PersianFormat.digits(TimeFormat.clock(state.at))),
@@ -296,7 +310,7 @@ internal const val MESSAGE_MAX = 300
 
 /** A question with a dangerous yes. [retry]: a third way, first in line. */
 @Composable
-private fun Ask(title: String, body: String, yes: String, onYes: () -> Unit, onNo: () -> Unit, retry: (() -> Unit)? = null) {
+internal fun Ask(title: String, body: String, yes: String, onYes: () -> Unit, onNo: () -> Unit, retry: (() -> Unit)? = null) {
     AlertDialog(
         onDismissRequest = onNo,
         title = { Text(title, style = AcTheme.type.title) },

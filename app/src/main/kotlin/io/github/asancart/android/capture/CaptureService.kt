@@ -2,22 +2,24 @@ package io.github.asancart.android.capture
 
 import io.github.asancart.android.core.capture.CaptureDecision
 import io.github.asancart.android.core.capture.SmsProcessor
+import io.github.asancart.android.core.capture.UnparsedReason
 import io.github.asancart.android.core.capture.UnparsedSms
 import io.github.asancart.android.core.deviceapi.ApiResult
 import io.github.asancart.android.core.deviceapi.DeviceApi
+import io.github.asancart.android.core.profile.CardBinding
 import io.github.asancart.android.core.profile.Profile
 import io.github.asancart.android.core.profile.ProfileRepository
 import io.github.asancart.android.core.queue.TransferReport
 import io.github.asancart.android.core.sms.IncomingSms
 import io.github.asancart.android.core.sms.Normalizer
 import io.github.asancart.android.core.template.DefaultTemplateEngine
-import io.github.asancart.android.core.template.ParserTemplate
 import io.github.asancart.android.core.template.StoredTemplate
 import io.github.asancart.android.core.template.TemplateSchema
 import io.github.asancart.android.core.template.TemplateSync
 import io.github.asancart.android.log.AppLog
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
@@ -68,6 +70,11 @@ class CaptureService(
     /** Pending Transfer Reports per Profile id (REQ-APP-014). */
     val queueSizes: StateFlow<Map<String, Int>> = queueState.asStateFlow()
 
+    private val templatesState = MutableStateFlow<List<StoredTemplate>>(emptyList())
+
+    /** The Parser Templates on the phone, official ones first (REQ-APP-003). */
+    val templates: StateFlow<List<StoredTemplate>> = templatesState.asStateFlow()
+
     /** Called after a Transfer Report was queued, so sending starts at once (T4.4, REQ-APP-013). */
     @Volatile
     var onQueued: () -> Unit = {}
@@ -102,12 +109,13 @@ class CaptureService(
      */
     fun reread(id: String? = null): Job = scope.launch {
         refreshTemplatesNow()
-        val templates = store.templates().map { it.template }
+        val templates = store.templates()
         val entries = store.unparsed().filter { id == null || it.id == id }
+        val all = capturing()
         var queued = false
         for (u in entries) {
-            val profile = profiles.profiles.value.firstOrNull { it.id == u.profileId } ?: continue
-            when (val d = processor.reread(u.sms, profile, templates)) {
+            if (all.none { it.id == u.profileId }) continue
+            when (val d = processor.reread(u.sms, u.profileId, all, templates)) {
                 is CaptureDecision.Report -> {
                     // Together: a report queued while its unparsed entry stays could be queued twice.
                     queueing {
@@ -147,6 +155,21 @@ class CaptureService(
             publish()
         }
         result
+    }
+
+    /** What a report for [sms] would be if [binding] were the only one; stores and sends nothing (REQ-APP-025). */
+    fun preview(sms: IncomingSms, profile: Profile, binding: CardBinding): CaptureDecision? = processor.preview(sms, profile, binding, templates.value)
+
+    /** The last 30 days of the inbox, newest first; null when it can't be read. */
+    suspend fun recentInbox(): List<IncomingSms>? = withContext(Dispatchers.IO) {
+        if (inbox.lastId() == null) return@withContext null
+        inbox.readSince(InboxMark(clock().minus(RECENT).toEpochMilli(), lastId = null)).asReversed().map { IncomingSms(it.address, it.body, Instant.ofEpochMilli(it.dateMillis)) }
+    }
+
+    /** Fetches new official Parser Templates (REQ-DEV-004), for Card Binding setup. */
+    fun refreshTemplates(): Job = scope.launch {
+        refreshTemplatesNow()
+        publish()
     }
 
     /** «واریز نیست، حذفش کن»: the user says it isn't a deposit. */
@@ -221,17 +244,21 @@ class CaptureService(
     private fun handleOnce(sms: IncomingSms): Handled {
         val fp = fingerprint(sms)
         if (store.seenNear(fp, sms.receivedAt, SAME_SMS_WINDOW.toMillis())) return Handled.SEEN
-        val templates = store.templates().map { it.template }
+        val templates = store.templates()
         val decisions = processor.process(sms, capturing(), templates)
         // One transaction: a crash before the SMS is marked seen leaves no queued report either, so
         // the next re-scan (REQ-APP-011) queues it once, not again under a new client_report_id.
         val write = {
             store.inTransaction {
                 for (d in decisions) {
+                    fun kept(reason: UnparsedReason, template: String?, tried: List<String>) =
+                        UnparsedSms(UUID.randomUUID().toString(), d.profileId, sms.sender, sms.body, sms.receivedAt, reason, template, tried)
                     when (d) {
-                        is CaptureDecision.Report -> store.enqueue(d.profileId, d.report, clock())
+                        is CaptureDecision.Report -> {
+                            store.enqueue(d.profileId, d.report, clock())
+                        }
                         is CaptureDecision.Ignored -> Unit
-                        is CaptureDecision.Unparsed -> store.insertUnparsed(UnparsedSms(UUID.randomUUID().toString(), d.profileId, sms.sender, sms.body, sms.receivedAt, d.reason, d.templateName, d.templatesTried))
+                        is CaptureDecision.Unparsed -> store.insertUnparsed(kept(d.reason, d.templateName, d.templatesTried))
                     }
                 }
                 store.markSeen(fp, sms.receivedAt)
@@ -261,6 +288,7 @@ class CaptureService(
     }
 
     private fun publish() {
+        templatesState.value = store.templates()
         unparsedState.value = store.unparsed()
         queueState.value = store.pendingCounts()
     }
@@ -268,6 +296,8 @@ class CaptureService(
     companion object {
         /** The receiver's time and the inbox's stored time of one SMS differ by seconds at most. */
         val SAME_SMS_WINDOW: Duration = Duration.ofMinutes(15)
+
+        private val RECENT: Duration = Duration.ofDays(30)
 
         /** SHA-256 of the normalized sender and the text; the text itself is not stored for it. */
         fun fingerprint(sms: IncomingSms): String {

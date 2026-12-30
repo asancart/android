@@ -127,18 +127,8 @@ object ProfileJson {
                 put("name", c.shop.name)
             },
         )
-        putJsonArray("cards") {
-            for (card in c.cards) {
-                add(
-                    buildJsonObject {
-                        put("card_id", card.cardId)
-                        put("card_key", card.cardKey)
-                        put("masked_number", card.maskedNumber)
-                        put("bank_id", card.bankId)
-                    },
-                )
-            }
-        }
+        putJsonArray("cards") { c.cards.forEach { add(card(it)) } }
+        putJsonArray("absent_cards") { c.absentCards.forEach { add(card(it)) } }
         putJsonArray("banks") {
             for (bank in c.banks) {
                 add(
@@ -152,6 +142,18 @@ object ProfileJson {
         }
         put("revoked_at", c.revokedAt.json())
     }
+
+    private fun card(card: Card): JsonObject = buildJsonObject {
+        put("card_id", card.cardId)
+        put("card_key", card.cardKey)
+        put("masked_number", card.maskedNumber)
+        put("bank_id", card.bankId)
+        putJsonArray("sms_bank_ids") { card.smsBankIds.forEach { add(it) } }
+    }
+
+    // T4.23's fields can be missing: a file from before it.
+    private fun card(c: JsonObject) =
+        Card(c.str("card_id"), c.str("card_key"), c.str("masked_number"), c.str("bank_id"), if ("sms_bank_ids" in c) c.strings("sms_bank_ids") else emptyList())
 
     private fun profile(o: JsonObject, platform: ApiTarget): Profile {
         val target = o["target"]!!.jsonObject
@@ -178,10 +180,8 @@ object ProfileJson {
             deviceId = o.str("device_id"),
             deviceName = o.str("device_name"),
             shop = ShopRef(shop.str("id"), shop.str("name")),
-            cards = o["cards"]!!.jsonArray.map { e ->
-                val c = e.jsonObject
-                Card(c.str("card_id"), c.str("card_key"), c.str("masked_number"), c.str("bank_id"))
-            },
+            cards = o["cards"]!!.jsonArray.map { card(it.jsonObject) },
+            absentCards = (o["absent_cards"] as? JsonArray).orEmpty().map { card(it.jsonObject) },
             banks = o["banks"]!!.jsonArray.map { e ->
                 val b = e.jsonObject
                 Bank(b.str("id"), b.str("name"), b.strings("required_fields"))
