@@ -27,6 +27,7 @@ import io.github.asancart.android.LocalAppContainer
 import io.github.asancart.android.R
 import io.github.asancart.android.core.deviceapi.ApiResult
 import io.github.asancart.android.core.deviceapi.ErrorCode
+import io.github.asancart.android.core.heartbeat.HeartbeatSetting
 import io.github.asancart.android.core.profile.ActivationBlocker
 import io.github.asancart.android.core.profile.Profile
 import io.github.asancart.android.core.profile.ProfileConnections
@@ -75,6 +76,8 @@ class ProfileActions(
     val onOpenListener: (Int) -> Unit = {},
     /** A new Card Binding for the Card with this id. */
     val onNewListener: (String?) -> Unit = {},
+    /** False when the phone couldn't store it. */
+    val onHeartbeat: (HeartbeatSetting) -> Boolean = { true },
 )
 
 /** Design screen 11: one Profile's switch, connection, Cards and removal. */
@@ -111,6 +114,7 @@ fun ProfileRoute(profile: Profile, vm: HomeViewModel, onBack: () -> Unit, onConn
             onRemovalRead = { tasks.clearRemoval(profile.id) },
             onOpenListener = onOpenListener,
             onNewListener = onNewListener,
+            onHeartbeat = { vm.setHeartbeat(profile.id, it) },
         ),
     )
 }
@@ -170,6 +174,8 @@ fun ProfileScreen(
                     if (!card.revoked && !card.credentialLost) TestSignal(card) { actions.onTest() }
                     AcButton(stringResource(R.string.setup_edit_title), actions.onEdit, Modifier.fillMaxWidth(), kind = ButtonKind.TEXT, enabled = !removing)
                 }
+                SectionTitle(stringResource(R.string.signal_title))
+                SignalCard(profile.heartbeat, actions.onHeartbeat)
             }
             AcButton(
                 stringResource(if (removing) R.string.remove_busy else R.string.remove_profile),

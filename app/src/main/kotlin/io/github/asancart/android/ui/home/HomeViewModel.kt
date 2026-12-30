@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.asancart.android.capture.ProfileSendState
 import io.github.asancart.android.core.heartbeat.Beat
+import io.github.asancart.android.core.heartbeat.HeartbeatSetting
 import io.github.asancart.android.core.profile.ActivationBlocker
 import io.github.asancart.android.core.profile.ApiTarget
 import io.github.asancart.android.core.profile.BindingRepair
@@ -40,6 +41,8 @@ class HomeViewModel(
     private val sendTest: suspend (String) -> Beat = { Beat.NotSent(Beat.Why.GONE) },
     /** The Parser Templates on the phone: a refresh can make a Card Binding wrong (REQ-APP-007). */
     private val templates: StateFlow<List<StoredTemplate>> = MutableStateFlow(emptyList()),
+    /** The target is told of a new heartbeat interval. */
+    private val heartbeatChanged: suspend (String) -> Unit = {},
 ) : ViewModel() {
     /** By Profile id, with the Device it was for: pairing again makes a new one, and the old result says nothing about it. */
     private val tests = MutableStateFlow<Map<String, Pair<String?, TestState>>>(emptyMap())
@@ -58,6 +61,22 @@ class HomeViewModel(
         val profile = profiles.profiles.value.firstOrNull { it.id == id } ?: return
         if (enabled && profile.activationBlockers(smsPermissionsGranted(), profiles.profiles.value).isNotEmpty()) return
         profiles.setEnabled(id, enabled)
+    }
+
+    /**
+     * REQ-APP-004: false when the phone couldn't store it. The target hears it at once. Off is told by one
+     * last heartbeat with interval 0 (REQ-DEV-022), shown like a test: if it doesn't arrive, the target
+     * goes on waiting for this Device and will call it silent.
+     */
+    fun setHeartbeat(id: String, setting: HeartbeatSetting): Boolean {
+        val profile = try {
+            profiles.update(id) { it.copy(heartbeat = setting) }
+        } catch (_: Exception) {
+            return false
+        } ?: return false
+        if (!profile.enabled || !profile.paired || profile.revoked || credentialLost(id)) return true
+        if (setting.enabled) viewModelScope.launch { heartbeatChanged(id) } else test(id)
+        return true
     }
 
     /** REQ-APP-028: sends one heartbeat now; never a Transfer Report. A second tap while it runs does nothing. */

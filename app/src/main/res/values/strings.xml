@@ -377,6 +377,16 @@
     <string name="checklist_later">بعداً ادامه می‌دهم</string>
     <string name="checklist_home">رفتن به خانه</string>
 
+    <!-- Heartbeat setting (T4.47): the word is «سیگنال», REQ-APP-004. -->
+    <string name="signal_title">سیگنال</string>
+    <string name="signal_switch">ارسال خودکار سیگنال</string>
+    <string name="signal_on_sub">اگر سیگنال این گوشی قطع شود، سرویس به فروشگاه خبر می‌دهد.</string>
+    <string name="signal_off_sub">اگر این گوشی از کار بیفتد، کسی خبردار نمی‌شود.</string>
+    <string name="signal_every">هر %1$s</string>
+    <string name="signal_change">تغییر فاصله</string>
+    <string name="signal_interval_title">سیگنال هر چند وقت یک بار فرستاده شود؟</string>
+    <string name="signal_interval_body">فاصله کوتاه‌تر زودتر خبر می‌دهد و باتری بیشتری مصرف می‌کند.</string>
+
     <!-- Custom Parser Template errors (REQ-DEV-043, T4.46). -->
     <string name="template_error_too_long">الگوی قالب بیش از ۲۰۰۰ نویسه است. کوتاه‌ترش کنید.</string>
     <string name="template_error_other">این قالب درست نیست و ذخیره نشد.</string>

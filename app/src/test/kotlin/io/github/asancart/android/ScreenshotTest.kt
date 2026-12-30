@@ -1,5 +1,6 @@
 package io.github.asancart.android
 
+import io.github.asancart.android.ui.profile.SignalCard
 import io.github.asancart.android.ui.listener.SetupScreen
 import io.github.asancart.android.ui.listener.ListenerView
 import io.github.asancart.android.ui.listener.ListenerScreen
@@ -255,6 +256,8 @@ class ScreenshotTest {
         val p = paired.copy(cardBindings = listOf(listen, CardBinding("Bank Mellat", "melli-account", listOf("k2"))), heartbeat = HeartbeatSetting(true, 900))
         OneProfile(p, card(p, setOf(ActivationBlocker.NO_SHARED_CARD), repairs = mapOf(p.cardBindings[1] to BindingRepair.OTHER_BANK)))
     }
+
+    @Test fun signalInterval() = shoots("signal") { Column { SignalCard(HeartbeatSetting(true, 900)) { true }; SignalCard(HeartbeatSetting(false, 900)) { false } } }
 
     @Test fun unparsedOtherBank() = shoots("unparsed-other-bank") { UnparsedDetailScreen(samples[0].copy(reason = UnparsedReason.OTHER_BANK, reportId = "r"), {}, {}, {}) }
 

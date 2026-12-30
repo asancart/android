@@ -69,6 +69,7 @@ fun homeViewModel(): HomeViewModel {
             container.connections::credentialLost,
             container.sending::test,
             container.capture.templates,
+            container.sending::heartbeatChanged,
         )
     }
 }

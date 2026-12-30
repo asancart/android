@@ -193,6 +193,15 @@ class SendingService(
         return beat
     }
 
+    /**
+     * REQ-APP-004: the heartbeat's interval changed. The target hears it at once: it would go on waiting
+     * by the old one, and report a silent Device after three of those (REQ-DEV-020).
+     */
+    suspend fun heartbeatChanged(profileId: String) {
+        sendStates.update(profileId) { it.copy(heartbeat = it.heartbeat.copy(since = null, retry = null)) }
+        runDue()
+    }
+
     suspend fun runDue() = mutex.withLock {
         try {
             schedule()

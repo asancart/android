@@ -672,4 +672,20 @@ class SendingServiceTest {
         for (i in 0 until 100) if (told.size < 2) Thread.sleep(20)
         assertEquals(listOf("p1", "p1"), told)
     }
+
+    @Test
+    fun aNewHeartbeatIntervalReachesTheTargetAtOnce() = runBlocking<Unit> {
+        val s = service(CaptureStore(context, null))
+        s.runDue()
+        assertEquals(listOf(300), api.beats.map { it.intervalSec })
+        profiles.update("p1") { it.copy(heartbeat = HeartbeatSetting(true, 86_400)) }
+        s.heartbeatChanged("p1")
+        assertEquals(listOf(300, 86_400), api.beats.map { it.intervalSec })
+        // Off: the test heartbeat says so (REQ-DEV-022), and no more follow.
+        profiles.update("p1") { it.copy(heartbeat = HeartbeatSetting(false, 86_400)) }
+        s.test("p1")
+        pass(90_000)
+        s.runDue()
+        assertEquals(listOf(300, 86_400, 0), api.beats.map { it.intervalSec })
+    }
 }

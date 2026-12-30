@@ -1,6 +1,7 @@
 package io.github.asancart.android.ui.home
 
 import io.github.asancart.android.core.profile.Connection
+import io.github.asancart.android.core.heartbeat.HeartbeatSetting
 import io.github.asancart.android.core.deviceapi.ShopRef
 import io.github.asancart.android.core.deviceapi.Card
 import kotlinx.coroutines.Dispatchers
@@ -101,5 +102,22 @@ class HomeViewModelTest {
         assertEquals(TestState.Ok(at, 87), vm.state.value.profiles.single().test)
         pair("d2")
         assertEquals(null, vm.state.value.profiles.single().test)
+    }
+
+    /** T4.47: the target hears of a change at once, off included (REQ-DEV-022). */
+    @Test
+    fun theHeartbeatSettingIsStoredAndTold() {
+        pair()
+        val told = mutableListOf<String>()
+        val vm = HomeViewModel(repo, { true }, sendTest = { told += "test"; Beat.Sent(Instant.EPOCH, 1) }, heartbeatChanged = { told += "changed" })
+        // The Profile is off: nothing is sent, and it is told when it is turned on.
+        assertTrue(vm.setHeartbeat("p1", HeartbeatSetting(true, 900)))
+        assertTrue(told.isEmpty())
+        repo.update("p1") { it.copy(enabled = true) }
+        assertTrue(vm.setHeartbeat("p1", HeartbeatSetting(true, 3600)))
+        assertTrue(vm.setHeartbeat("p1", HeartbeatSetting(false, 3600)))
+        assertEquals(listOf("changed", "test"), told)
+        assertEquals(HeartbeatSetting(false, 3600), repo.profiles.value.single().heartbeat)
+        assertFalse(vm.setHeartbeat("gone", HeartbeatSetting(true, 900)))
     }
 }
