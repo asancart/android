@@ -1,5 +1,9 @@
 package io.github.asancart.android.core.deviceapi
 
+import kotlin.concurrent.thread
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.CompletableFuture
+import java.net.InetAddress
 import io.github.asancart.android.core.queue.TransferReport
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
@@ -171,9 +175,9 @@ class HttpDeviceApiTest {
     @Test
     fun `a request the platform refuses to build is a result, never an exception (qa-40 (b))`() = runTest {
         val refusing = HttpDeviceApi(server.baseUrl, "dvc_ok", "ua", transport = { throw IllegalArgumentException("Illegal character(s) in message header value: Bearer dvc_ok") })
-        assertEquals(ApiResult.Unreachable("IllegalArgumentException"), refusing.cards())
-        assertEquals(ApiResult.Unreachable("IllegalArgumentException"), refusing.unpair())
-        assertEquals(ApiResult.Unreachable("IllegalArgumentException"), refusing.pair(PairRequest("AAAA-BBBB", "n", "1")))
+        assertEquals(ApiResult.Unreachable("IllegalArgumentException", maybeReceived = true), refusing.cards())
+        assertEquals(ApiResult.Unreachable("IllegalArgumentException", maybeReceived = true), refusing.unpair())
+        assertEquals(ApiResult.Unreachable("IllegalArgumentException", maybeReceived = true), refusing.pair(PairRequest("AAAA-BBBB", "n", "1")))
         // An address the URI parser refuses (a checked URISyntaxException on the JVM).
         assertIs<ApiResult.Unreachable>(api(base = "http://bad host").cards())
         assertTrue(server.requests.isEmpty())
@@ -287,5 +291,38 @@ class HttpDeviceApiTest {
         val api = HttpDeviceApi(server.baseUrl, "dvc_test_credential", "ua", transport = { throw java.util.concurrent.CancellationException("cancelled") })
         kotlin.test.assertFailsWith<java.util.concurrent.CancellationException> { api.cards() }
         kotlin.test.assertFailsWith<java.util.concurrent.CancellationException> { api.pair(PairRequest("AAAA-AAAA", "n", "0.1.0")) }
+    }
+
+    /**
+     * T4.22: whether a one-time code can still be unused. A target that never got a connection got
+     * nothing; one that took the request and then went away may have paired.
+     */
+    @Test
+    fun `an answer lost after the request went out is told from a target never reached`() = runTest {
+        val request = PairRequest("AAAA-BBBB", "n", "1")
+        // Takes the whole request, then closes without a word.
+        ServerSocket(0, 1, InetAddress.getLoopbackAddress()).use { server ->
+            val got = CompletableFuture<Int>()
+            thread(isDaemon = true) {
+                server.accept().use { s ->
+                    val buf = ByteArray(4096)
+                    var n = 0
+                    while ("app_version" !in String(buf, 0, n)) n += s.getInputStream().read(buf, n, buf.size - n)
+                    got.complete(n)
+                }
+            }
+            val r = HttpDeviceApi("http://127.0.0.1:${server.localPort}", null, "ua").pair(request)
+            assertTrue(assertIs<ApiResult.Unreachable>(r).maybeReceived)
+            assertTrue(got.get(5, TimeUnit.SECONDS) > 0)
+        }
+        val closed = ServerSocket(0, 1, InetAddress.getLoopbackAddress()).use { it.localPort }
+        assertEquals(ApiResult.Unreachable("ConnectException"), HttpDeviceApi("http://127.0.0.1:$closed", null, "ua").pair(request))
+        assertFalse(assertIs<ApiResult.Unreachable>(HttpDeviceApi("http://no-such-host.invalid", null, "ua").pair(request)).maybeReceived)
+        // Connected, but it isn't TLS: the request never went out.
+        StandInServer().use { plain ->
+            val r = HttpDeviceApi(plain.baseUrl.replace("http:", "https:"), null, "ua").pair(request)
+            assertFalse(assertIs<ApiResult.Unreachable>(r).maybeReceived)
+            assertTrue(plain.requests.isEmpty())
+        }
     }
 }

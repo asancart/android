@@ -13,15 +13,21 @@ import io.github.asancart.android.core.profile.CredentialStore
 import io.github.asancart.android.core.profile.JsonFileProfileRepository
 import io.github.asancart.android.core.profile.ProfileConnections
 import io.github.asancart.android.core.profile.ProfileRepository
+import io.github.asancart.android.core.profile.ProfileTasks
 import io.github.asancart.android.log.AppLog
 import io.github.asancart.android.log.CrashReportPrefs
 import io.github.asancart.android.log.FileLog
 import io.github.asancart.android.profile.KeystoreCredentialStore
+import io.github.asancart.android.profile.PrefsPairJournal
 import io.github.asancart.android.sending.AndroidDeviceClock
 import io.github.asancart.android.sending.RevokeNotifier
 import io.github.asancart.android.sending.SendJobs
 import io.github.asancart.android.sending.SendingService
 import io.github.asancart.android.settings.SettingsStore
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import java.io.File
 
 /**
@@ -82,6 +88,17 @@ class AppContainer(
             capture.forgetProfile(id)
             crashReports.forget(id)
         },
+        // The opt-in holds the address it was given for; the new target's credential must not go there.
+        onTargetChanging = { id -> crashReports.forget(id) },
+        events = { name, fields -> log.info(name, *fields) },
+    )
+
+    /** Pair, Cards refresh and removal for the Profile screens (T4.22); they outlive a screen. */
+    val profileTasks = ProfileTasks(
+        scope = CoroutineScope(SupervisorJob() + Dispatchers.Default + CoroutineExceptionHandler { _, e -> log.error("profile_task_failed", e) }),
+        profiles = profiles,
+        connections = connections,
+        journal = PrefsPairJournal.of(app),
         events = { name, fields -> log.info(name, *fields) },
     )
 

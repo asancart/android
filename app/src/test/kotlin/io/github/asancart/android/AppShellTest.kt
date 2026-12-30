@@ -28,10 +28,21 @@ class AppShellTest {
 
     private fun text(id: Int) = rule.activity.getString(id)
 
-    @Test
-    fun firstLaunchShowsWelcomeThenHomeWithTheDefaultProfile() {
-        rule.onNodeWithText(text(R.string.welcome_tagline)).assertIsDisplayed()
+    /** «شروع», which opens the default Profile's setup; the back button leaves it for the tabs. */
+    private fun start(leaveSetup: Boolean = true) {
         rule.onNodeWithText(text(R.string.welcome_start)).performClick()
+        if (leaveSetup) rule.onNodeWithContentDescription(text(R.string.back)).performClick()
+    }
+
+    @Test
+    fun firstLaunchShowsWelcomeThenSetupOfTheDefaultProfileThenHome() {
+        rule.onNodeWithText(text(R.string.welcome_tagline)).assertIsDisplayed()
+        start(leaveSetup = false)
+        rule.onNodeWithText(text(R.string.setup_target_title)).assertIsDisplayed()
+        // Not asked in the middle of setup.
+        rule.onNodeWithText(text(R.string.crash_prompt_title)).assertDoesNotExist()
+        (rule.activity.application as AsancartApp).container.crashReports.markAsked()
+        rule.onNodeWithContentDescription(text(R.string.back)).performClick()
 
         // REQ-APP-021: the app never opens empty.
         rule.onNodeWithText(text(R.string.profile_default_name)).assertIsDisplayed()
@@ -50,7 +61,7 @@ class AppShellTest {
     @Test
     fun themeChoiceIsKept() {
         (rule.activity.application as AsancartApp).container.crashReports.markAsked()
-        rule.onNodeWithText(text(R.string.welcome_start)).performClick()
+        start()
         rule.onNodeWithText(text(R.string.nav_settings)).performClick()
         rule.onNodeWithText(text(R.string.theme_dark)).performClick()
 
@@ -77,7 +88,7 @@ class AppShellTest {
     @Test
     fun crashReportsAreAskedOnceAndOffUntilYes() {
         val app = rule.activity.application as AsancartApp
-        rule.onNodeWithText(text(R.string.welcome_start)).performClick()
+        start()
         rule.onNodeWithText(text(R.string.crash_prompt_title)).assertIsDisplayed()
         rule.onNodeWithText(text(R.string.crash_prompt_no)).performClick()
         rule.onNodeWithText(text(R.string.crash_prompt_title)).assertDoesNotExist()

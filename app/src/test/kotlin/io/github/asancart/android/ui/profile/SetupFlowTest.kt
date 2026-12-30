@@ -1,0 +1,379 @@
+package io.github.asancart.android.ui.profile
+
+import android.os.Bundle
+import android.os.Parcel
+import android.view.WindowManager
+import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextClearance
+import androidx.compose.ui.test.performTextInput
+import androidx.test.platform.app.InstrumentationRegistry
+import io.github.asancart.android.AsancartApp
+import io.github.asancart.android.MainActivity
+import io.github.asancart.android.R
+import io.github.asancart.android.TestApp
+import io.github.asancart.android.core.deviceapi.ApiResult
+import io.github.asancart.android.core.deviceapi.CardsResponse
+import io.github.asancart.android.core.deviceapi.DeviceApi
+import io.github.asancart.android.core.deviceapi.ErrorCode
+import io.github.asancart.android.core.deviceapi.HeartbeatRequest
+import io.github.asancart.android.core.deviceapi.PairRequest
+import io.github.asancart.android.core.deviceapi.PairResponse
+import io.github.asancart.android.core.deviceapi.StubDeviceApi
+import io.github.asancart.android.core.profile.ApiTarget
+import io.github.asancart.android.core.profile.TargetUrl
+import kotlinx.coroutines.CompletableDeferred
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import java.util.concurrent.CopyOnWriteArrayList
+
+/** T4.22 through the real activity: setting a Profile up, and what can go wrong on the way. */
+@RunWith(RobolectricTestRunner::class)
+class SetupFlowTest {
+    @get:Rule
+    val rule = createAndroidComposeRule<MainActivity>()
+
+    private val app get() = RuntimeEnvironment.getApplication() as TestApp
+    private val container get() = (app as AsancartApp).container
+    private val pairs = CopyOnWriteArrayList<PairRequest>()
+
+    @Volatile
+    private var gate: CompletableDeferred<Unit>? = null
+
+    /** What Pair answers instead of the stub. */
+    @Volatile
+    private var pairAnswer: ApiResult<PairResponse>? = null
+
+    @Volatile
+    private var unpairAnswer: ApiResult<Unit>? = null
+
+    @Volatile
+    private var cardsAnswer: ApiResult<CardsResponse>? = null
+
+    @Before
+    fun setUp() {
+        container.crashReports.markAsked()
+        app.api = object : DeviceApi by app.deviceApi {
+            override suspend fun pair(request: PairRequest): ApiResult<PairResponse> {
+                pairs += request
+                gate?.await()
+                return pairAnswer ?: app.deviceApi.pair(request)
+            }
+
+            override suspend fun unpair(): ApiResult<Unit> = unpairAnswer ?: app.deviceApi.unpair()
+
+            override suspend fun cards(): ApiResult<CardsResponse> = cardsAnswer ?: app.deviceApi.cards()
+        }
+    }
+
+    private fun text(id: Int, vararg args: Any) = rule.activity.getString(id, *args)
+
+    private fun node(id: Int, vararg args: Any): SemanticsNodeInteraction = rule.onNodeWithText(text(id, *args))
+
+    private fun field(id: Int) = rule.onNodeWithContentDescription(text(id))
+
+    private fun tap(id: Int, vararg args: Any) {
+        await(id, *args)
+        val n = node(id, *args)
+        runCatching { n.performScrollTo() }
+        n.performClick()
+    }
+
+    private fun await(id: Int, vararg args: Any) = await(text(id, *args))
+
+    private fun await(t: String) = rule.waitUntil(10_000) { rule.onAllNodesWithText(t).fetchSemanticsNodes().isNotEmpty() }
+
+    private fun back() {
+        // Its handler is there once the screen is.
+        rule.waitForIdle()
+        rule.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+    }
+
+    private val profile get() = container.profiles.profiles.value.first()
+
+    private val secure get() = rule.activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0
+
+    private fun toCode() {
+        tap(R.string.welcome_start)
+        tap(R.string.setup_continue)
+        await(R.string.pair_title)
+    }
+
+    private fun connect(code: String = StubDeviceApi.SAMPLE_PAIRING_CODE) {
+        field(R.string.pair_code).performTextClearance()
+        field(R.string.pair_code).performTextInput(code)
+        tap(R.string.pair_button)
+    }
+
+    private fun pairedOnProfileScreen() {
+        toCode()
+        connect()
+        await(R.string.connected_title)
+        tap(R.string.setup_continue)
+        await(R.string.profile_section_connection)
+    }
+
+    @Test
+    fun fromWelcomeToThePairedProfileWithItsCards() {
+        toCode()
+        assertTrue("the code screen stays out of the app switcher", secure)
+        // Typed on a Persian keyboard, without the dash.
+        connect("k\u06F7qm \u06F2xpa")
+        await(R.string.connected_title)
+        assertFalse(secure)
+        assertEquals("K7QM-2XPA", pairs.single().pairingCode)
+        node(R.string.connected_body, StubDeviceApi.SAMPLE_SHOP.name).assertIsDisplayed()
+        rule.onNodeWithText("بانک ملی").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("\u20666037 •••• •••• 4821\u2069").assertExists()
+
+        tap(R.string.setup_continue)
+        await(R.string.profile_section_connection)
+        // Off until a Card has its Card Binding and SMS are allowed (REQ-APP-027).
+        rule.onNodeWithContentDescription(text(R.string.profile_switch_label, profile.name)).assertIsNotEnabled()
+        rule.onNodeWithText("• " + text(R.string.blocker_no_binding)).assertExists()
+        rule.onNodeWithText("• " + text(R.string.blocker_sms)).assertExists()
+        back()
+        await(R.string.home_section_profiles)
+        container.fileLog.flush()
+        val log = container.fileLog.files().joinToString("") { it.readText() }
+        assertTrue("pair_ok" in log)
+        assertFalse("K7QM" in log || "stub-credential" in log)
+        assertTrue(container.profileTasks.leftovers.value.isEmpty())
+    }
+
+    @Test
+    fun aCodeThatCantBeOneIsToldWithoutACall() {
+        toCode()
+        tap(R.string.pair_button)
+        node(R.string.pair_code_blank).assertExists()
+        connect("K7QM-2XP")
+        node(R.string.pair_code_length).assertExists()
+        connect("ن۷ضئ-۲طحش")
+        node(R.string.pair_code_characters).assertExists()
+        field(R.string.pair_device_name).performTextClearance()
+        connect()
+        node(R.string.pair_device_name_invalid).assertExists()
+        assertTrue(pairs.isEmpty())
+    }
+
+    @Test
+    fun everyRefusalHasItsWords() {
+        toCode()
+        val cases = listOf(
+            ApiResult.Error(422, ErrorCode.PAIRING_INVALID, "x") to R.string.pair_fail_code,
+            ApiResult.Error(403, ErrorCode.PLAN_LIMIT, "x") to R.string.pair_fail_limit,
+            ApiResult.Error(429, ErrorCode.RATE_LIMITED, "x", 6) to R.string.pair_fail_tries,
+            ApiResult.Error(422, ErrorCode.VALIDATION_FAILED, "x") to R.string.pair_fail_name,
+            ApiResult.Unreachable("ConnectException") to R.string.pair_fail_unreached,
+            ApiResult.Error(201, ErrorCode.INVALID_RESPONSE, "") to R.string.pair_fail_answer,
+            ApiResult.Error(0, ErrorCode.CREDENTIAL_STORE_UNAVAILABLE, "") to R.string.pair_fail_store,
+            ApiResult.Error(201, ErrorCode.CREDENTIAL_STORE_UNAVAILABLE, "") to R.string.pair_fail_not_stored,
+            ApiResult.Error(503, ErrorCode.HTTP_ERROR, "") to R.string.pair_fail_other,
+        )
+        for ((answer, title) in cases) {
+            pairAnswer = answer
+            connect("AAAA-BBBB")
+            await(title)
+        }
+        rule.onNodeWithText(text(R.string.error_http, "۵۰۳")).assertExists()
+        // Typing a new code takes the old answer away.
+        field(R.string.pair_code).performTextInput("2")
+        node(R.string.pair_fail_other).assertDoesNotExist()
+        assertFalse(profile.paired)
+    }
+
+    @Test
+    fun aDoubleTapAndARotationWhilePairing() {
+        toCode()
+        gate = CompletableDeferred()
+        connect()
+        await(R.string.pair_busy)
+        node(R.string.pair_busy).assertIsNotEnabled()
+        field(R.string.pair_code).assertIsNotEnabled()
+        rule.activityRule.scenario.recreate()
+        await(R.string.pair_busy)
+        assertTrue(secure)
+        // Left while it runs, and back: still the same Pair.
+        back()
+        await(R.string.setup_target_title)
+        tap(R.string.setup_continue)
+        await(R.string.pair_busy)
+        gate!!.complete(Unit)
+        await(R.string.connected_title)
+        assertEquals(1, pairs.size)
+        rule.activityRule.scenario.recreate()
+        await(R.string.connected_title)
+        back()
+        await(R.string.profile_section_connection)
+    }
+
+    @Test
+    fun aTypedCodeOutlivesARotationButIsNotInTheSavedState() {
+        toCode()
+        field(R.string.pair_code).performTextInput("K7QM-2")
+        val saved = Bundle()
+        rule.activityRule.scenario.onActivity { InstrumentationRegistry.getInstrumentation().callActivityOnSaveInstanceState(it, saved) }
+        val parcel = Parcel.obtain()
+        parcel.writeBundle(saved)
+        val bytes = parcel.marshall()
+        parcel.recycle()
+        assertTrue(bytes.size > 100)
+        assertFalse("K7QM-2" in String(bytes, Charsets.UTF_16LE) || "K7QM-2" in String(bytes, Charsets.UTF_8))
+        rule.activityRule.scenario.recreate()
+        await(R.string.pair_title)
+        field(R.string.pair_code).assertTextContains("K7QM-2")
+    }
+
+    @Test
+    fun aLostAnswerIsToldUntilTheUserChecked() {
+        toCode()
+        pairAnswer = ApiResult.Unreachable("SocketTimeoutException", maybeReceived = true)
+        connect("AAAA-BBBB")
+        await(R.string.pair_fail_lost)
+        node(R.string.leftover_unpaired).assertExists()
+        pairAnswer = ApiResult.Error(422, ErrorCode.PAIRING_INVALID, "")
+        connect("AAAA-BBBB")
+        await(R.string.pair_fail_code_after_lost)
+        pairAnswer = null
+        connect()
+        await(R.string.connected_title)
+        node(R.string.leftover_paired).assertExists()
+        tap(R.string.setup_continue)
+        await(R.string.leftover_paired)
+        tap(R.string.leftover_checked)
+        rule.waitUntil(5_000) { container.profileTasks.leftovers.value.isEmpty() }
+        node(R.string.leftover_paired).assertDoesNotExist()
+    }
+
+    @Test
+    fun anotherServiceByItsAddress() {
+        tap(R.string.welcome_start)
+        tap(R.string.setup_custom)
+        tap(R.string.setup_continue)
+        node(R.string.setup_url_blank).assertExists()
+        field(R.string.setup_url).performScrollTo().performTextInput("https://pay.example.com:\u06F8\u06F4\u06F4\u06F3/")
+        tap(R.string.setup_continue)
+        await(R.string.pair_intro_custom)
+        assertEquals(ApiTarget.custom(TargetUrl.Valid("https://pay.example.com:8443")), profile.target)
+        // Its code can have any form, and an address that isn't such a service has its own words.
+        pairAnswer = ApiResult.Error(404, ErrorCode.HTTP_ERROR, "")
+        connect("my-code")
+        await(R.string.pair_fail_not_found)
+        assertEquals("my-code", pairs.single().pairingCode)
+    }
+
+    @Test
+    fun aSecondProfileIsMadeOnce() {
+        tap(R.string.welcome_start)
+        back()
+        tap(R.string.profile_new)
+        await(R.string.setup_target_intro_new)
+        // Leaving makes none.
+        back()
+        await(R.string.home_section_profiles)
+        assertEquals(1, container.profiles.profiles.value.size)
+        tap(R.string.profile_new)
+        field(R.string.setup_name).performTextClearance()
+        tap(R.string.setup_continue)
+        node(R.string.setup_name_blank).assertExists()
+        field(R.string.setup_name).performTextInput("شعبه دو")
+        tap(R.string.setup_continue)
+        await(R.string.pair_title)
+        back()
+        await(R.string.setup_target_title)
+        tap(R.string.setup_continue)
+        await(R.string.pair_title)
+        assertEquals(listOf(text(R.string.profile_default_name), "شعبه دو"), container.profiles.profiles.value.map { it.name })
+        back()
+        back()
+        await(R.string.home_section_profiles)
+        rule.onNodeWithText("شعبه دو").assertExists()
+    }
+
+    @Test
+    fun theProfileScreenRenamesTestsAndRefreshes() {
+        pairedOnProfileScreen()
+        tap(R.string.profile_test_signal)
+        rule.waitUntil(10_000) { rule.onAllNodesWithText(text(R.string.profile_test_bad_title)).fetchSemanticsNodes().isEmpty() && rule.onAllNodes(hasText("سیگنال رسید", substring = true)).fetchSemanticsNodes().isNotEmpty() }
+
+        cardsAnswer = ApiResult.Error(429, ErrorCode.RATE_LIMITED, "کمی صبر کنید")
+        tap(R.string.cards_refresh)
+        await(R.string.cards_refresh_failed)
+        rule.onNodeWithText("کمی صبر کنید").assertExists()
+        cardsAnswer = ApiResult.Ok(CardsResponse(emptyList(), emptyList()))
+        tap(R.string.cards_refresh)
+        await(R.string.cards_none_title)
+
+        tap(R.string.setup_edit_title)
+        await(R.string.setup_fixed)
+        field(R.string.setup_name).performTextClearance()
+        field(R.string.setup_name).performTextInput("مغازه")
+        tap(R.string.setup_save)
+        await(R.string.profile_section_connection)
+        assertEquals("مغازه", profile.name)
+        assertEquals(ApiTarget.Kind.PLATFORM, profile.target.kind)
+    }
+
+    @Test
+    fun removalAsksAndSaysWhatStays() {
+        pairedOnProfileScreen()
+        val old = profile.id
+        tap(R.string.remove_profile)
+        node(R.string.remove_ask_paired).assertExists()
+        tap(R.string.cancel)
+        assertTrue(profile.paired)
+
+        unpairAnswer = ApiResult.Unreachable("ConnectException")
+        tap(R.string.remove_profile)
+        tap(R.string.remove_yes)
+        await(R.string.remove_failed_title)
+        rule.activityRule.scenario.recreate()
+        await(R.string.remove_failed_title)
+        assertEquals(old, profile.id)
+        tap(R.string.remove_anyway)
+        // Its screen is gone with it; what the user must do is said over Home.
+        await(R.string.removed_listed_body)
+        tap(R.string.ok)
+        await(R.string.home_section_profiles)
+        node(R.string.removed_listed_body).assertDoesNotExist()
+        assertNotEquals("a new default Profile (REQ-APP-021)", old, profile.id)
+        assertNull(profile.connection)
+    }
+
+    @Test
+    fun aRevokedProfileIsConnectedAgainFromHome() {
+        pairedOnProfileScreen()
+        val id = profile.id
+        container.connections.markRevoked(id)
+        await(R.string.profile_revoked_title)
+        node(R.string.cards_refresh).assertDoesNotExist()
+        back()
+        await(R.string.home_section_profiles)
+        node(R.string.profile_try_again).performScrollTo().assertIsEnabled()
+        tap(R.string.profile_reconnect)
+        await(R.string.pair_code_help)
+        connect()
+        await(R.string.connected_title)
+        assertEquals(id, profile.id)
+        assertFalse(profile.revoked)
+    }
+}

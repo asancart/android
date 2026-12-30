@@ -89,7 +89,7 @@ class CallDeadlineTest {
             val t0 = System.nanoTime()
             val r = api.cards()
             val ms = (System.nanoTime() - t0) / 1_000_000
-            assertEquals(ApiResult.Unreachable("CallTimeoutException"), r)
+            assertEquals(ApiResult.Unreachable("CallTimeoutException", maybeReceived = true), r)
             assertTrue(ms in 1_400..6_000, "call ended after $ms ms")
         }
     }
@@ -107,7 +107,7 @@ class CallDeadlineTest {
             val t0 = System.nanoTime()
             val r = api.cards()
             val ms = (System.nanoTime() - t0) / 1_000_000
-            assertEquals(ApiResult.Unreachable("CallTimeoutException"), r)
+            assertEquals(ApiResult.Unreachable("CallTimeoutException", maybeReceived = true), r)
             assertTrue(ms in 1_400..6_000, "call ended after $ms ms")
         }
     }
@@ -124,7 +124,7 @@ class CallDeadlineTest {
             // The removal only once the Pair holds the lock and its call is open.
             withContext(Dispatchers.Default) { while (drip.connections == 0) Thread.sleep(10) }
             val removal = async { c.remove(a.id, evenIfUnpairFails = false) }
-            assertEquals(ApiResult.Unreachable("CallTimeoutException"), pair.await())
+            assertEquals(ApiResult.Unreachable("CallTimeoutException", maybeReceived = true), pair.await())
             assertIs<Removal.Removed>(removal.await())
             val ms = (System.nanoTime() - t0) / 1_000_000
             assertTrue(ms < 6_000, "pair and removal took $ms ms")
@@ -166,7 +166,7 @@ class CallDeadlineTest {
                 "ua",
                 transport = UrlConnectionTransport(readTimeoutMs = 20_000, callTimeoutMs = 500),
             )
-            assertEquals(ApiResult.Unreachable("CallTimeoutException"), api.cards())
+            assertEquals(ApiResult.Unreachable("CallTimeoutException", maybeReceived = true), api.cards())
             val t0 = System.nanoTime()
             val closed = withContext(Dispatchers.IO) { closedAt.await(5, TimeUnit.SECONDS) }
             assertTrue(closed, "the target still had the connection 5 s after the deadline")
@@ -197,7 +197,8 @@ class CallDeadlineTest {
         val closedPort = ServerSocket(0, 50, InetAddress.getLoopbackAddress()).use { it.localPort }
         val url = "http://127.0.0.1:$closedPort"
         val t = UrlConnectionTransport(connectTimeoutMs = 2_000, callTimeoutMs = 5_000)
-        assertFailsWith<ConnectException> { t.execute(HttpRequest("GET", "$url/v1/device/cards", emptyMap(), null)) }
+        val e = assertFailsWith<NotConnectedException> { t.execute(HttpRequest("GET", "$url/v1/device/cards", emptyMap(), null)) }
+        assertIs<ConnectException>(e.cause)
         assertEquals(ApiResult.Unreachable("ConnectException"), HttpDeviceApi(url, "dvc_test_credential", "ua", transport = t).cards())
     }
 

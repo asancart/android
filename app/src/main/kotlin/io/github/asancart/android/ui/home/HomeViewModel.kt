@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.asancart.android.capture.ProfileSendState
 import io.github.asancart.android.core.heartbeat.Beat
+import io.github.asancart.android.core.profile.ActivationBlocker
 import io.github.asancart.android.core.profile.ApiTarget
 import io.github.asancart.android.core.profile.Profile
 import io.github.asancart.android.core.profile.ProfileRepository
@@ -15,6 +16,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.time.Instant
 
@@ -35,8 +37,14 @@ class HomeViewModel(
 ) : ViewModel() {
     private val tests = MutableStateFlow<Map<String, TestState>>(emptyMap())
 
-    val state: StateFlow<HomeUiState> = combine(profiles.profiles, queueSizes, sendStates, tests, ::toUiState)
+    /** Counts [refresh] calls. */
+    private val looks = MutableStateFlow(0)
+
+    val state: StateFlow<HomeUiState> = combine(profiles.profiles, queueSizes, sendStates, tests, looks) { p, q, s, t, _ -> toUiState(p, q, s, t) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), toUiState(profiles.profiles.value, queueSizes.value, sendStates.value, tests.value))
+
+    /** Reads what no flow tells again: the SMS permissions and the credentials. For a screen that is back. */
+    fun refresh() = looks.update { it + 1 }
 
     /** REQ-APP-027: turning on is refused while a blocker remains; turning off always works. */
     fun setEnabled(id: String, enabled: Boolean) {
@@ -89,7 +97,8 @@ data class ProfileCard(
     val shopName: String?,
     val host: String,
     val enabled: Boolean,
-    val canTurnOn: Boolean,
+    /** What keeps the switch from being turned on (REQ-APP-027). */
+    val blockers: Set<ActivationBlocker>,
     val queueLength: Int,
     /** "Melli 4821" style labels of Cards with a Card Binding. */
     val boundCards: List<String>,
@@ -102,7 +111,9 @@ data class ProfileCard(
     /** The queue's last send error while items wait (REQ-APP-014). */
     val queueError: SendError? = null,
     val test: TestState? = null,
-)
+) {
+    val canTurnOn: Boolean get() = blockers.isEmpty()
+}
 
 private fun Profile.toCard(smsPermissionsGranted: Boolean, queueLength: Int, send: ProfileSendState, test: TestState?, lost: Boolean): ProfileCard {
     val connection = connection
@@ -115,7 +126,7 @@ private fun Profile.toCard(smsPermissionsGranted: Boolean, queueLength: Int, sen
         shopName = connection?.shop?.name,
         host = target.host,
         enabled = enabled,
-        canTurnOn = activationBlockers(smsPermissionsGranted).isEmpty(),
+        blockers = activationBlockers(smsPermissionsGranted),
         queueLength = queueLength,
         boundCards = cards.filter { it.cardKey in boundKeys }.map { it.maskedNumber.takeLast(4) },
         // Design C1: setup is done once the Profile is paired and every paired Card has a binding.

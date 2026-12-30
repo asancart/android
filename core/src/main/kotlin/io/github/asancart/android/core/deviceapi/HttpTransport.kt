@@ -13,11 +13,15 @@ import java.util.concurrent.Executors
 import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
 
 /** One HTTP exchange. Blocking; [HttpDeviceApi] calls it off the main thread. */
 fun interface HttpTransport {
-    /** Throws [IOException] when the target can't be reached or the connection breaks. */
+    /**
+     * Throws [IOException] when the target can't be reached or the connection breaks. A
+     * [NotConnectedException] says that no connection came up, so the target got nothing of the request.
+     */
     fun execute(request: HttpRequest): HttpResponse
 }
 
@@ -56,23 +60,25 @@ class UrlConnectionTransport(
     override fun execute(request: HttpRequest): HttpResponse {
         val deadlineAt = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(callTimeoutMs)
         val c = URI(request.url).toURL().openConnection() as HttpURLConnection
-        val exchange = FutureTask { exchange(c, request, deadlineAt) }
+        val connected = AtomicBoolean(false)
+        val exchange = FutureTask { exchange(c, request, deadlineAt, connected) }
         EXCHANGES.execute(exchange)
         try {
             return exchange.get(callTimeoutMs, TimeUnit.MILLISECONDS)
         } catch (e: TimeoutException) {
             closeAside(c)
-            throw CallTimeoutException(callTimeoutMs)
+            throw CallTimeoutException(callTimeoutMs).let { if (connected.get()) it else NotConnectedException(it) }
         } catch (e: InterruptedException) {
             closeAside(c)
             Thread.currentThread().interrupt()
             throw InterruptedIOException("call interrupted")
         } catch (e: ExecutionException) {
-            throw e.cause ?: e
+            val cause = e.cause ?: e
+            throw if (connected.get() || cause !is Exception) cause else NotConnectedException(cause)
         }
     }
 
-    private fun exchange(c: HttpURLConnection, request: HttpRequest, deadlineAt: Long): HttpResponse {
+    private fun exchange(c: HttpURLConnection, request: HttpRequest, deadlineAt: Long, connected: AtomicBoolean): HttpResponse {
         try {
             c.requestMethod = request.method
             c.instanceFollowRedirects = false
@@ -84,8 +90,11 @@ class UrlConnectionTransport(
             if (body != null) {
                 c.doOutput = true
                 c.setFixedLengthStreamingMode(body.size)
-                c.outputStream.use { it.write(body) }
             }
+            // Name lookup, TCP and TLS. From here on the target may have got the request, whatever happens.
+            c.connect()
+            connected.set(true)
+            if (body != null) c.outputStream.use { it.write(body) }
             val status = c.responseCode
             val stream = if (status >= 400) c.errorStream else runCatching { c.inputStream }.getOrNull()
             val bytes = stream?.use { readCapped(it, deadlineAt) } ?: ByteArray(0)
@@ -127,3 +136,9 @@ class UrlConnectionTransport(
 
 /** A Device API exchange that ran past its overall deadline ([UrlConnectionTransport]). */
 class CallTimeoutException(deadlineMs: Long) : SocketTimeoutException("call over its $deadlineMs ms deadline")
+
+/**
+ * No connection to the target came up ([cause] says why), so it got nothing of the request. A one-time
+ * pairing code sent that way is still unused (T4.22).
+ */
+class NotConnectedException(override val cause: Exception) : IOException(cause.javaClass.simpleName)

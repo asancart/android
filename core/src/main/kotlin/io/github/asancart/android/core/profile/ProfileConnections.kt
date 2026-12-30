@@ -47,6 +47,11 @@ class ProfileConnections(
     private val defaultProfileName: () -> String,
     /** The rest of a removed Profile on the phone: its queue, unparsed SMS and settings (REQ-APP-030). */
     private val onRemoved: (profileId: String) -> Unit = {},
+    /**
+     * An unpaired Profile is about to get another target: whatever was allowed for the old address only
+     * (the crash report opt-in, REQ-OPS-013) must not go on for a credential of the new one.
+     */
+    private val onTargetChanging: (profileId: String) -> Unit = {},
     private val events: EventSink = EventSink { _, _ -> },
     private val clock: () -> Instant = Instant::now,
     private val io: CoroutineDispatcher = Dispatchers.IO,
@@ -57,6 +62,21 @@ class ProfileConnections(
     fun api(profile: Profile): DeviceApi = apiFor(profile.target, read(profile.id).let { (it as? CredentialRead.Present)?.value })
 
     /**
+     * Profile setup's first step (REQ-APP-022): the [name] and [target] of a new Profile ([profileId]
+     * null) or of one not paired yet. A paired Profile keeps its target, since its credential belongs to
+     * it; only its name changes. The Profile, or null when it is gone. Takes a turn, so the target never
+     * changes under a running Pair. Throws when the phone can't store it.
+     */
+    suspend fun setUp(profileId: String?, name: String, target: ApiTarget): Profile? = locked {
+        if (profileId == null) {
+            return@locked profiles.add(name, target).also { events.event("profile_added", "profile_id" to it.id, "target" to target.kind.name) }
+        }
+        val now = findOrNull(profileId) ?: return@locked null
+        if (!now.paired && now.target != target) onTargetChanging(profileId)
+        profiles.update(profileId) { if (it.paired) it.copy(name = name) else it.copy(name = name, target = target) }
+    }
+
+    /**
      * Pairs [profileId] with its target using the one-time [pairingCode] (REQ-DEV-001). On success the
      * credential is stored, the Profile gets its Shop, Cards and Banks, and a revoked Profile is no
      * longer revoked: pairing again in the same Profile keeps its Card Bindings (REQ-APP-030). On any
@@ -65,7 +85,8 @@ class ProfileConnections(
      * No Pair is sent while the credential store can't save ([ErrorCode.CREDENTIAL_STORE_UNAVAILABLE],
      * status [ApiResult.Error.NO_REQUEST]). When storing still fails after the target paired, the new
      * credential unpairs that Device at once: [ErrorCode.CREDENTIAL_STORE_UNAVAILABLE] when that worked,
-     * [ErrorCode.CREDENTIAL_NOT_STORED] when the Device may stay listed (both status `201`; T4.34).
+     * [ErrorCode.CREDENTIAL_NOT_STORED] when the Device may stay listed (both status `201`; T4.34). The
+     * same when the phone can't write the paired Profile down (its storage full, T4.22).
      */
     suspend fun pair(profileId: String, pairingCode: String, deviceName: String): ApiResult<Profile> = locked {
         val profile = findOrNull(profileId) ?: return@locked notFound<Profile>("pair_failed", profileId)
@@ -83,8 +104,14 @@ class ProfileConnections(
                 }
                 if (!put(profileId, paired.deviceCredential)) return@locked undoPair(profile, paired.deviceCredential)
                 val connection = Connection(paired.deviceId, deviceName, paired.shop, paired.cards, paired.banks)
-                val updated = profiles.update(profileId) { it.copy(connection = connection) }
-                    ?: return@locked notFound<Profile>("pair_failed", profileId).also { delete(profileId) }
+                val updated = try {
+                    profiles.update(profileId) { it.copy(connection = connection) }
+                } catch (e: Exception) {
+                    // Storage full (T4.22). A Pair needs a Profile without a working credential, so none is lost here.
+                    events.event("profile_not_stored", "profile_id" to profileId, "reason" to e.javaClass.simpleName)
+                    delete(profileId)
+                    return@locked undoPair(profile, paired.deviceCredential)
+                } ?: return@locked notFound<Profile>("pair_failed", profileId).also { delete(profileId) }
                 events.event("pair_ok", "profile_id" to profileId, "target" to profile.target.kind.name, "device_id" to paired.deviceId, "cards" to paired.cards.size)
                 ApiResult.Ok(updated)
             }

@@ -71,8 +71,12 @@ sealed interface ApiResult<out T> {
         }
     }
 
-    /** Network error or no response: the queue keeps the item and retries (REQ-DEV-011). */
-    data class Unreachable(val reason: String) : ApiResult<Nothing>
+    /**
+     * Network error or no response: the queue keeps the item and retries (REQ-DEV-011). [maybeReceived]:
+     * a connection was up when it failed, so the target may have handled the request and only its answer
+     * was lost. A one-time pairing code can be used up then (T4.22).
+     */
+    data class Unreachable(val reason: String, val maybeReceived: Boolean = false) : ApiResult<Nothing>
 
     /**
      * An authenticated call that was not sent: the phone holds no usable Device credential for it (none

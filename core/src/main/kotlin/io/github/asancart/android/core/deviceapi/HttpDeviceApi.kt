@@ -71,15 +71,17 @@ class HttpDeviceApi(
             }
             val response = try {
                 transport.execute(HttpRequest(method, root + path, headers, bytes))
+            } catch (e: NotConnectedException) {
+                return@withContext ApiResult.Unreachable(e.cause.javaClass.simpleName)
             } catch (e: IOException) {
-                return@withContext ApiResult.Unreachable(e.javaClass.simpleName)
+                return@withContext ApiResult.Unreachable(e.javaClass.simpleName, maybeReceived = true)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 // No INTERNET permission or cleartext refused (SecurityException), or a request the
                 // platform won't build: an address it can't parse, a header value it won't send. Only the
                 // class name: the message may quote the address or the Authorization header.
-                return@withContext ApiResult.Unreachable(e.javaClass.simpleName)
+                return@withContext ApiResult.Unreachable(e.javaClass.simpleName, maybeReceived = true)
             }
             if (response.status in 200..299) {
                 try {

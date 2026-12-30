@@ -1,5 +1,31 @@
 package io.github.asancart.android
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
+import io.github.asancart.android.core.deviceapi.ApiResult
+import io.github.asancart.android.core.deviceapi.Card
+import io.github.asancart.android.core.deviceapi.ShopRef
+import io.github.asancart.android.core.deviceapi.StubDeviceApi
+import io.github.asancart.android.core.profile.ActivationBlocker
+import io.github.asancart.android.core.profile.ApiTarget
+import io.github.asancart.android.core.profile.Connection
+import io.github.asancart.android.core.profile.PairFailure
+import io.github.asancart.android.core.profile.PairState
+import io.github.asancart.android.core.profile.Profile
+import io.github.asancart.android.core.profile.RefreshState
+import io.github.asancart.android.core.profile.TargetUrl
+import io.github.asancart.android.ui.home.HomeActions
+import io.github.asancart.android.ui.home.HomeScreen
+import io.github.asancart.android.ui.home.HomeUiState
+import io.github.asancart.android.ui.home.ProfileCard
+import io.github.asancart.android.ui.profile.ConnectedScreen
+import io.github.asancart.android.ui.profile.PairScreen
+import io.github.asancart.android.ui.profile.ProfileActions
+import io.github.asancart.android.ui.profile.ProfileScreen
+import io.github.asancart.android.ui.profile.TargetScreen
 import android.graphics.Bitmap
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -111,6 +137,89 @@ class ScreenshotTest {
         onShare = {},
     )
 
+    // T4.22: Profile setup and the Profile screen, each also with the largest text (200 %).
+    private val unpaired get() = container.profiles.profiles.value.first()
+    private val connection = Connection(
+        "d1", "SM-A546E", ShopRef("s1", "کافه نارنج"),
+        listOf(Card("c1", "k1", "6037********4821", "melli"), Card("c2", "k2", "6104********1907", "mellat")),
+        StubDeviceApi.SAMPLE_BANKS,
+    )
+    private val paired get() = unpaired.copy(connection = connection)
+    private val custom get() = unpaired.copy(name = "شعبه دو", target = ApiTarget.custom(TargetUrl.Valid("https://pay.example.com:8443")))
+
+    @Composable
+    private fun Target(p: Profile?, fixed: Boolean = false) = TargetScreen(p == null, fixed, p?.name ?: "پروفایل ۲", p?.target ?: container.platform, container.platform, false, false, false, {}, { _, _ -> })
+
+    @Composable
+    private fun Pair(p: Profile, code: String, state: PairState?, leftover: Boolean = false) = PairScreen(p, code, {}, "SM-A546E", state, leftover, { _, _ -> }, {}, {})
+
+    private fun card(p: Profile, blockers: Set<ActivationBlocker> = emptySet(), enabled: Boolean = false, revoked: Boolean = false, lost: Boolean = false, queue: Int = 0) = ProfileCard(
+        id = p.id, name = p.name, isPlatform = p.target.kind == ApiTarget.Kind.PLATFORM, shopName = p.connection?.shop?.name, host = p.target.host, enabled = enabled,
+        blockers = blockers, queueLength = queue, boundCards = emptyList(), setupFinished = enabled, paired = p.paired, revoked = revoked, credentialLost = lost,
+        lastSmsAt = now.minusSeconds(3600), lastSignalAt = now.minusSeconds(120),
+    )
+
+    @Composable
+    private fun OneProfile(p: Profile, card: ProfileCard = card(p), leftover: Boolean = false, refresh: RefreshState? = null) = ProfileScreen(p, card, leftover, refresh, null, 0, ProfileActions(), now)
+
+    @Test fun setupTarget() = shoots("setup-target") { Target(unpaired) }
+
+    @Test fun setupTargetCustom() = shoots("setup-target-custom") { Target(custom) }
+
+    @Test fun setupRename() = shoots("setup-rename") { Target(paired, fixed = true) }
+
+    @Test fun setupCode() = shoots("setup-code") { Pair(unpaired, "K7QM-2XP4", null) }
+
+    @Test fun setupCodeBusy() = shoots("setup-code-busy") { Pair(unpaired, "K7QM-2XP4", PairState.Running) }
+
+    @Test fun setupCodeLost() = shoots("setup-code-lost") { Pair(custom, "K7QM-2XP4", PairState.Failed(PairFailure.AnswerLost), leftover = true) }
+
+    @Test fun setupCodeLimit() = shoots("setup-code-limit") { Pair(unpaired, "K7QM-2XP4", PairState.Failed(PairFailure.DeviceLimit)) }
+
+    @Test fun setupConnected() = shoots("setup-connected") { ConnectedScreen(paired, connection, false, {}, {}) }
+
+    @Test fun setupConnectedNoCards() = shoots("setup-connected-no-cards") { ConnectedScreen(paired, connection.copy(cards = emptyList()), true, {}, {}) }
+
+    @Test fun profileUnpaired() = shoots("profile-unpaired") { OneProfile(unpaired) }
+
+    @Test fun profileBlocked() = shoots("profile-blocked") { OneProfile(paired, card(paired, ActivationBlocker.entries.toSet()), refresh = RefreshState.Failed(ApiResult.Unreachable("x"))) }
+
+    @Test fun profileOn() = shoots("profile-on") { OneProfile(paired, card(paired, enabled = true), refresh = RefreshState.Done(now)) }
+
+    @Test fun profileRevoked() = shoots("profile-revoked") { OneProfile(paired, card(paired, revoked = true, enabled = true, queue = 3)) }
+
+    @Test fun profileLost() = shoots("profile-lost") { OneProfile(paired, card(paired, lost = true)) }
+
+    @Test fun homeProfiles() = shoots("home-profiles") {
+        HomeScreen(HomeUiState(listOf(card(paired, enabled = true), card(paired.copy(id = "r", name = "شعبه دو"), revoked = true), card(custom.copy(id = "c")))), 0, HomeActions(), { _, _ -> }, now = now)
+    }
+
+    /** Light, dark, and light with 200 % text. */
+    private fun shoots(name: String, content: @Composable () -> Unit) {
+        var dark by mutableStateOf(false)
+        var scale by mutableStateOf(1f)
+        val app = container
+        rule.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalAppContainer provides app, LocalLayoutDirection provides LayoutDirection.Rtl, LocalDensity provides Density(density.density, scale)) {
+                AsancartTheme(dark = dark) { Box(Modifier.fillMaxSize().background(AcTheme.colors.bg)) { content() } }
+            }
+        }
+        save("$name-light")
+        dark = true
+        save("$name-dark")
+        dark = false
+        scale = 2f
+        save("$name-200")
+    }
+
+    private fun save(name: String) {
+        rule.waitForIdle()
+        val bitmap = rule.onRoot().captureToImage().asAndroidBitmap()
+        val dir = File("build/outputs/screenshots").apply { mkdirs() }
+        File(dir, "$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
     private fun shoot(name: String, dark: Boolean, content: @Composable () -> Unit) {
         val app = container
         // The one-time crash-report question is a dialog: answered here so the screen is alone.
@@ -121,9 +230,6 @@ class ScreenshotTest {
                 AsancartTheme(dark = dark) { Box(Modifier.fillMaxSize().background(AcTheme.colors.bg)) { content() } }
             }
         }
-        rule.waitForIdle()
-        val bitmap = rule.onRoot().captureToImage().asAndroidBitmap()
-        val dir = File("build/outputs/screenshots").apply { mkdirs() }
-        File(dir, "$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        save(name)
     }
 }
