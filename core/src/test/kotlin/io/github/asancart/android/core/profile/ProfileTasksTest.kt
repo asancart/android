@@ -301,5 +301,10 @@ class ProfileTasksTest {
         t.refresh(p.id)
         advanceUntilIdle()
         assertEquals(RefreshState.PhoneStorage, t.refreshing.value[p.id])
+        failWrites = false
+        t.pair(p.id, "K7QM-2XP4", "Galaxy")
+        advanceUntilIdle()
+        assertEquals(PairState.Done, t.pairing.value[p.id])
+        assertNull(t.refreshing.value[p.id], "what an earlier refresh said is about the old pairing")
     }
 }

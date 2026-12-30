@@ -60,6 +60,8 @@ class ProfileTasks(
             }
             val state = if (result is ApiResult.Ok) PairState.Done else PairState.Failed(PairFailure.of(result, lostBefore))
             setLeftover(profileId, lostBefore || (state as? PairState.Failed)?.why?.mayBeListed == true)
+            // What an earlier refresh said was about the old pairing.
+            if (state == PairState.Done) refreshes.update { if (it[profileId] == RefreshState.Running) it else it - profileId }
             pairs.update { it + (profileId to state) }
         }
         return true

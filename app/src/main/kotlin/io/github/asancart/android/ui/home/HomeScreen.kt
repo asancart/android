@@ -214,7 +214,8 @@ internal fun ProfileStats(profile: ProfileCard, now: Instant) {
 /** REQ-APP-028: «ارسال سیگنال آزمایشی» and its result; on a revoked Profile «دوباره امتحان کن» (REQ-APP-030). */
 @Composable
 internal fun TestSignal(profile: ProfileCard, onTest: (String) -> Unit) {
-    when (val t = profile.test) {
+    // A signal that arrived before the credential was refused would say the opposite of the banner above.
+    when (val t = profile.test.takeUnless { profile.revoked && it is TestState.Ok }) {
         TestState.Busy -> AcBanner(R.drawable.ic_send, stringResource(R.string.profile_test_busy), tone = Tone.INFO)
         is TestState.Ok -> AcBanner(
             R.drawable.ic_check,

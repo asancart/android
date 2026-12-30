@@ -5,10 +5,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -121,10 +123,15 @@ fun ProfileScreen(
     val removing = removal == RemoveState.Running
     var askRemove by rememberSaveable { mutableStateOf(false) }
 
+    // Found out by a button further down, e.g. the Cards refresh: the reason and the way back are at the top.
+    val scroll = rememberScrollState()
+    val cutOff = card.revoked || card.credentialLost
+    LaunchedEffect(cutOff) { if (cutOff) scroll.animateScrollTo(0) }
+
     Column(Modifier.fillMaxSize()) {
         BackTopBar(profile.name, actions.onBack)
-        ScreenBody {
-            if (card.revoked || card.credentialLost) Reconnect(card, actions)
+        ScreenBody(scroll = scroll) {
+            if (cutOff) Reconnect(card, actions)
             if (leftover) Leftover(paired = profile.paired, actions.onLeftoverChecked)
             if (connection == null) {
                 AcCard {

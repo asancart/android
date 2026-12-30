@@ -4,6 +4,7 @@ import android.os.Bundle
 import android.os.Parcel
 import android.view.WindowManager
 import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -47,6 +48,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
 import java.util.concurrent.CopyOnWriteArrayList
 
 /** T4.22 through the real activity: setting a Profile up, and what can go wrong on the way. */
@@ -375,6 +377,23 @@ class SetupFlowTest {
         node(R.string.removed_listed_body).assertDoesNotExist()
         assertNotEquals("a new default Profile (REQ-APP-021)", old, profile.id)
         assertNull(profile.connection)
+    }
+
+    /** The refresh is at the bottom, what a 401 means is at the top. */
+    @Test
+    @Config(qualifiers = "w360dp-h640dp")
+    fun aRefreshThatFindsThePhoneRevokedShowsIt() {
+        pairedOnProfileScreen()
+        tap(R.string.profile_test_signal)
+        val arrived = hasText("سیگنال رسید", substring = true)
+        rule.waitUntil(10_000) { rule.onAllNodes(arrived).fetchSemanticsNodes().isNotEmpty() }
+        cardsAnswer = ApiResult.Error(401, ErrorCode.UNAUTHORIZED, "revoked")
+        tap(R.string.cards_refresh)
+        await(R.string.profile_revoked_title)
+        rule.waitForIdle()
+        node(R.string.profile_revoked_title).assertIsDisplayed()
+        // An older success beside it would say the opposite.
+        rule.onAllNodes(arrived).assertCountEquals(0)
     }
 
     @Test
