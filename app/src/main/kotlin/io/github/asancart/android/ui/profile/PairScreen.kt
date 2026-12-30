@@ -43,6 +43,7 @@ import io.github.asancart.android.core.deviceapi.Card
 import io.github.asancart.android.core.profile.ApiTarget
 import io.github.asancart.android.core.profile.Connection
 import io.github.asancart.android.core.profile.DeviceName
+import io.github.asancart.android.core.profile.Leftover
 import io.github.asancart.android.core.profile.PairFailure
 import io.github.asancart.android.core.profile.PairState
 import io.github.asancart.android.core.profile.PairingCode
@@ -113,7 +114,7 @@ fun PairRoute(profile: Profile, onBack: () -> Unit, onPaired: () -> Unit) {
         },
         defaultDeviceName = profile.connection?.deviceName ?: DeviceName.default(Build.MODEL),
         state = state,
-        leftover = profile.id in leftovers,
+        leftover = leftovers[profile.id],
         onPair = { code, name -> tasks.pair(profile.id, code, name) },
         onLeftoverChecked = { tasks.leftoverChecked(profile.id) },
         onBack = onBack,
@@ -127,7 +128,7 @@ fun PairScreen(
     onCode: (String) -> Unit,
     defaultDeviceName: String,
     state: PairState?,
-    leftover: Boolean,
+    leftover: Leftover?,
     onPair: (String, String) -> Unit,
     onLeftoverChecked: () -> Unit,
     onBack: () -> Unit,
@@ -160,7 +161,7 @@ fun PairScreen(
                 val (title, body) = describe(failure, custom)
                 AcBanner(R.drawable.ic_info, title, modifier = Modifier.announced(), tone = Tone.BAD, body = body)
             }
-            if (leftover && !busy) Leftover(paired = false, onLeftoverChecked)
+            if (leftover != null && !busy) LeftoverNote(leftover, profile, credentialLost = true, onLeftoverChecked)
             Text(stringResource(if (custom) R.string.pair_intro_custom else R.string.pair_intro_platform), style = AcTheme.type.small)
             AcField(
                 label = stringResource(R.string.pair_code),
@@ -218,6 +219,7 @@ internal fun describe(f: PairFailure, custom: Boolean): Pair<String, String> = w
     PairFailure.NotReached ->
         stringResource(R.string.pair_fail_unreached) to stringResource(if (custom) R.string.pair_fail_unreached_custom else R.string.pair_fail_unreached_body)
     PairFailure.AnswerLost -> stringResource(R.string.pair_fail_lost) to stringResource(R.string.pair_fail_lost_body)
+    PairFailure.PhoneStorage -> stringResource(R.string.pair_fail_phone) to stringResource(R.string.pair_fail_phone_body)
     PairFailure.StoreBusy -> stringResource(R.string.pair_fail_store) to stringResource(R.string.pair_fail_store_body)
     PairFailure.NotStoredUndone -> stringResource(R.string.pair_fail_not_stored) to stringResource(R.string.pair_fail_undone_body)
     PairFailure.NotStored -> stringResource(R.string.pair_fail_not_stored) to stringResource(R.string.pair_fail_not_undone_body)
@@ -239,18 +241,39 @@ private fun wait(seconds: Long?): String = when {
     else -> stringResource(R.string.since_hours, PersianFormat.number((seconds + 3599) / 3600))
 }
 
-/** An earlier Pair may have left a Device in the dashboard that nobody uses ([PairFailure.mayBeListed]). */
+/** The dashboard may list a Device of this phone that nothing here uses: why, and which one to revoke ([Leftover]). */
 @Composable
-internal fun Leftover(paired: Boolean, onChecked: () -> Unit) {
+internal fun LeftoverNote(leftover: Leftover, profile: Profile, credentialLost: Boolean, onChecked: () -> Unit) {
+    val why = stringResource(if (leftover.answerLost) R.string.leftover_answer_lost else R.string.leftover_replaced)
+    val advice = stringResource(
+        when (leftover.advice(profile, credentialLost)) {
+            Leftover.Advice.REVOKE_ANY -> R.string.leftover_revoke_any
+            Leftover.Advice.KEEP_NEWEST -> R.string.leftover_keep_newest
+            Leftover.Advice.REVOKE_NEWER -> R.string.leftover_revoke_newer
+        },
+    )
+    // Lost before the Profile got another service: that one's dashboard is meant.
+    val service = if (leftover.service == profile.target.baseUrl) null else stringResource(R.string.leftover_service, "\u2066${hostOf(leftover.service)}\u2069")
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        AcBanner(R.drawable.ic_info, stringResource(R.string.leftover_title), body = stringResource(if (paired) R.string.leftover_paired else R.string.leftover_unpaired))
+        AcBanner(R.drawable.ic_info, stringResource(R.string.leftover_title), body = listOfNotNull(why, advice, service).joinToString(" "))
         AcButton(stringResource(R.string.leftover_checked), onChecked, kind = ButtonKind.TEXT)
     }
 }
 
+/** The same for a [service] none of whose Profiles tells of it; [keepOne]: one of them does use a Device there. */
+@Composable
+internal fun ElsewhereDialog(service: String, keepOne: Boolean, onRead: () -> Unit) {
+    val body = stringResource(R.string.elsewhere_body, "\u2066${hostOf(service)}\u2069")
+    val keep = if (keepOne) stringResource(R.string.elsewhere_keep) else null
+    Told(stringResource(R.string.leftover_title), listOfNotNull(body, keep).joinToString(" "), mustRead = true, onRead = onRead)
+}
+
+/** The host of a service's base URL, as the user knows it. */
+private fun hostOf(baseUrl: String): String = ApiTarget(ApiTarget.Kind.CUSTOM, baseUrl).host
+
 /** Design screen 5: the Shop and its Cards, as Pair answered. */
 @Composable
-fun ConnectedScreen(profile: Profile, connection: Connection, leftover: Boolean, onLeftoverChecked: () -> Unit, onContinue: () -> Unit) {
+fun ConnectedScreen(profile: Profile, connection: Connection, leftover: Leftover?, onLeftoverChecked: () -> Unit, onContinue: () -> Unit) {
     val c = AcTheme.colors
     Column(Modifier.fillMaxSize()) {
         ScreenBody(Modifier.weight(1f).padding(top = 14.dp)) {
@@ -261,7 +284,7 @@ fun ConnectedScreen(profile: Profile, connection: Connection, leftover: Boolean,
                 Text(stringResource(R.string.connected_title), style = AcTheme.type.display, modifier = Modifier.semantics { heading() }.announced())
                 Text(stringResource(R.string.connected_body, connection.shop.name), style = AcTheme.type.small, color = c.muted, textAlign = TextAlign.Center)
             }
-            if (leftover) Leftover(paired = true, onLeftoverChecked)
+            if (leftover != null) LeftoverNote(leftover, profile, credentialLost = false, onLeftoverChecked)
             AcCard {
                 KeyValues(
                     stringResource(R.string.kv_profile) to profile.name,

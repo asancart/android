@@ -29,6 +29,7 @@ import io.github.asancart.android.core.deviceapi.ApiResult
 import io.github.asancart.android.core.deviceapi.ErrorCode
 import io.github.asancart.android.core.heartbeat.HeartbeatSetting
 import io.github.asancart.android.core.profile.ActivationBlocker
+import io.github.asancart.android.core.profile.Leftover
 import io.github.asancart.android.core.profile.Profile
 import io.github.asancart.android.core.profile.ProfileConnections
 import io.github.asancart.android.core.profile.RefreshState
@@ -96,7 +97,7 @@ fun ProfileRoute(profile: Profile, vm: HomeViewModel, onBack: () -> Unit, onConn
     ProfileScreen(
         profile = profile,
         card = card,
-        leftover = profile.id in leftovers,
+        leftover = leftovers[profile.id],
         refresh = refreshing[profile.id],
         removal = removing[profile.id],
         unparsedCount = unparsed.count { it.profileId == profile.id },
@@ -123,7 +124,7 @@ fun ProfileRoute(profile: Profile, vm: HomeViewModel, onBack: () -> Unit, onConn
 fun ProfileScreen(
     profile: Profile,
     card: ProfileCard,
-    leftover: Boolean,
+    leftover: Leftover?,
     refresh: RefreshState?,
     removal: RemoveState?,
     unparsedCount: Int,
@@ -143,7 +144,7 @@ fun ProfileScreen(
         BackTopBar(profile.name, actions.onBack)
         ScreenBody(scroll = scroll) {
             if (cutOff) Reconnect(card, actions)
-            if (leftover) Leftover(paired = profile.paired, actions.onLeftoverChecked)
+            if (leftover != null) LeftoverNote(leftover, profile, card.credentialLost, actions.onLeftoverChecked)
             if (connection == null) {
                 AcCard {
                     Text(stringResource(R.string.blocker_not_paired), style = AcTheme.type.bodyMedium)
@@ -221,7 +222,7 @@ fun ProfileScreen(
             onYes = { actions.onRemove(true) },
             onNo = actions.onRemovalRead,
         )
-        RemoveState.PhoneStorage -> Told(stringResource(R.string.remove_not_done), stringResource(R.string.error_phone_storage), actions.onRemovalRead)
+        RemoveState.PhoneStorage -> Told(stringResource(R.string.remove_not_done), stringResource(R.string.error_phone_storage), onRead = actions.onRemovalRead)
         // Removed: the Profile, and this screen, are gone; the shell tells the user.
         is RemoveState.Removed, RemoveState.Running, null -> Unit
     }
@@ -334,9 +335,9 @@ internal fun Ask(title: String, body: String, yes: String, onYes: () -> Unit, on
 
 /** A message to read and close. */
 @Composable
-internal fun Told(title: String, body: String, onRead: () -> Unit) {
+internal fun Told(title: String, body: String, mustRead: Boolean = false, onRead: () -> Unit) {
     AlertDialog(
-        onDismissRequest = onRead,
+        onDismissRequest = { if (!mustRead) onRead() },
         title = { Text(title, style = AcTheme.type.title) },
         text = { Text(body, style = AcTheme.type.small) },
         confirmButton = { TextButton(onClick = onRead) { Text(stringResource(R.string.ok), color = AcTheme.colors.primaryText) } },

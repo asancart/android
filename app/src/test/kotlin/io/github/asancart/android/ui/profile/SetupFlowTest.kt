@@ -94,6 +94,9 @@ class SetupFlowTest {
 
     private fun node(id: Int, vararg args: Any): SemanticsNodeInteraction = rule.onNodeWithText(text(id, *args))
 
+    /** A sentence in a longer text. */
+    private fun part(id: Int) = rule.onNode(hasText(text(id), substring = true))
+
     private fun field(id: Int) = rule.onNodeWithContentDescription(text(id))
 
     private fun tap(id: Int, vararg args: Any) {
@@ -245,8 +248,8 @@ class SetupFlowTest {
         assertTrue(secure)
         // Left while it runs, and back: still the same Pair.
         back()
-        await(R.string.setup_target_title)
-        tap(R.string.setup_continue)
+        await(R.string.setup_edit_title)
+        tap(R.string.setup_save)
         await(R.string.pair_busy)
         gate!!.complete(Unit)
         await(R.string.connected_title)
@@ -280,20 +283,56 @@ class SetupFlowTest {
         pairAnswer = ApiResult.Unreachable("SocketTimeoutException", maybeReceived = true)
         connect("AAAA-BBBB")
         await(R.string.pair_fail_lost)
-        node(R.string.leftover_unpaired).assertExists()
+        part(R.string.leftover_revoke_any).assertExists()
         pairAnswer = ApiResult.Error(422, ErrorCode.PAIRING_INVALID, "")
         connect("AAAA-BBBB")
         await(R.string.pair_fail_code_after_lost)
         pairAnswer = null
         connect()
         await(R.string.connected_title)
-        node(R.string.leftover_paired).assertExists()
+        part(R.string.leftover_keep_newest).assertExists()
         tap(R.string.setup_continue)
         fromChecklistToProfile()
-        await(R.string.leftover_paired)
+        await(R.string.profile_section_connection)
+        part(R.string.leftover_keep_newest).assertExists()
         tap(R.string.leftover_checked)
         rule.waitUntil(5_000) { container.profileTasks.leftovers.value.isEmpty() }
-        node(R.string.leftover_paired).assertDoesNotExist()
+        part(R.string.leftover_keep_newest).assertDoesNotExist()
+    }
+
+    /** qa-91 S5: the older one is the revoked one. */
+    @Test
+    fun afterARevokeAndALostAnswerNoOlderOrNewerDeviceIsNamed() {
+        pairedOnProfileScreen()
+        cardsAnswer = ApiResult.Error(401, ErrorCode.UNAUTHORIZED, "")
+        tap(R.string.cards_refresh)
+        rule.waitUntil(5_000) { profile.revoked }
+        pairAnswer = ApiResult.Unreachable("SocketTimeoutException", maybeReceived = true)
+        container.profileTasks.pair(profile.id, "AAAA-BBBB", "Galaxy")
+        rule.waitUntil(5_000) { container.profileTasks.leftovers.value.isNotEmpty() }
+        rule.waitForIdle()
+        part(R.string.leftover_revoke_any).assertExists()
+        part(R.string.leftover_keep_newest).assertDoesNotExist()
+        part(R.string.leftover_revoke_newer).assertDoesNotExist()
+    }
+
+    /** qa-91 S6: only the name while a Pair waits, and it is kept. */
+    @Test
+    fun theNameCanBeEditedWhileThePairWaits() {
+        toCode()
+        val waiting = CompletableDeferred<Unit>().also { gate = it }
+        connect()
+        rule.waitUntil(5_000) { pairs.isNotEmpty() }
+        back()
+        await(R.string.setup_fixed_pairing)
+        field(R.string.setup_name).performTextClearance()
+        field(R.string.setup_name).performTextInput("مغازه")
+        tap(R.string.setup_save)
+        rule.waitUntil(5_000) { profile.name == "مغازه" }
+        assertFalse(profile.paired)
+        waiting.complete(Unit)
+        rule.waitUntil(5_000) { profile.paired }
+        assertEquals("مغازه", profile.name)
     }
 
     @Test
@@ -383,10 +422,14 @@ class SetupFlowTest {
         assertEquals(old, profile.id)
         tap(R.string.remove_anyway)
         // Its screen is gone with it; what the user must do is said over Home.
-        await(R.string.removed_listed_body)
+        await(R.string.leftover_title)
+        // Not lost with a tap beside it, nor with the Activity.
+        rule.activityRule.scenario.recreate()
+        await(R.string.leftover_title)
         tap(R.string.ok)
         await(R.string.home_section_profiles)
-        node(R.string.removed_listed_body).assertDoesNotExist()
+        node(R.string.leftover_title).assertDoesNotExist()
+        assertTrue(container.profileTasks.elsewhere.value.isEmpty())
         assertNotEquals("a new default Profile (REQ-APP-021)", old, profile.id)
         assertNull(profile.connection)
     }

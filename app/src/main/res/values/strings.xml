@@ -198,6 +198,7 @@
     <string name="setup_url_blank">نشانی سرویس را بنویسید.</string>
     <string name="setup_url_invalid">نشانی را کامل بنویسید؛ با https:// شروع می‌شود.</string>
     <string name="setup_url_https">نشانی باید با https:// شروع شود؛ اتصال بدون آن امن نیست.</string>
+    <string name="setup_fixed_pairing">این پروفایل در حال اتصال است و سرویسش تا پایان آن عوض نمی‌شود.</string>
     <string name="setup_edit_title">ویرایش نام پروفایل</string>
     <string name="setup_fixed">سرویس پروفایل وصل‌شده عوض نمی‌شود. برای سرویس دیگر، پروفایل جدید بسازید.</string>
     <string name="setup_save">ذخیره</string>
@@ -233,6 +234,8 @@
     <string name="pair_fail_unreached_custom">اینترنت گوشی و نشانی سرویس را بررسی کنید و دوباره امتحان کنید. این کد هنوز مصرف نشده است.</string>
     <string name="pair_fail_lost">پاسخ سرور نرسید</string>
     <string name="pair_fail_lost_body">معلوم نیست گوشی وصل شده است یا نه. یک بار دیگر با همین کد امتحان کنید؛ اگر پذیرفته نشد، در داشبورد کد جدید بسازید.</string>
+    <string name="pair_fail_phone">حافظه گوشی پر است</string>
+    <string name="pair_fail_phone_body">چیزی فرستاده نشد و این کد هنوز مصرف نشده است. فضای خالی گوشی را بررسی کنید و دوباره امتحان کنید.</string>
     <string name="pair_fail_store">حافظه امن گوشی در دسترس نیست</string>
     <string name="pair_fail_store_body">چیزی فرستاده نشد و این کد هنوز مصرف نشده است. کمی بعد دوباره امتحان کنید.</string>
     <string name="pair_fail_not_stored">اتصال روی گوشی ذخیره نشد</string>
@@ -245,8 +248,14 @@
     <string name="profile_gone">این پروفایل دیگر روی این گوشی نیست.</string>
 
     <string name="leftover_title">شاید یک دستگاه اضافه در داشبورد باشد</string>
-    <string name="leftover_unpaired">پاسخ یکی از تلاش‌های اتصال به این گوشی نرسید. اگر نام این گوشی در صفحه «دستگاه‌ها»ی داشبورد هست، دسترسی‌اش را لغو کنید.</string>
-    <string name="leftover_paired">پاسخ یکی از تلاش‌های اتصال به این گوشی نرسید. اگر نام این گوشی در صفحه «دستگاه‌ها»ی داشبورد دو بار هست، دسترسی دستگاه قدیمی‌تر را لغو کنید.</string>
+    <string name="leftover_answer_lost">پاسخ یکی از تلاش‌های اتصال به این گوشی نرسید.</string>
+    <string name="leftover_replaced">این گوشی دوباره وصل شد، ولی اتصال قبلی‌اش هنوز در داشبورد هست.</string>
+    <string name="leftover_revoke_any">اگر نام این گوشی در صفحه «دستگاه‌ها»ی داشبورد هست، دسترسی‌اش را لغو کنید.</string>
+    <string name="leftover_keep_newest">اگر نام این گوشی در صفحه «دستگاه‌ها»ی داشبورد بیش از یک بار هست، فقط جدیدترین را نگه دارید و دسترسی بقیه را لغو کنید.</string>
+    <string name="leftover_revoke_newer">این گوشی با اتصال قدیمی‌ترش کار می‌کند. اگر نامش در صفحه «دستگاه‌ها»ی داشبورد بیش از یک بار هست، دسترسی جدیدتر را لغو کنید.</string>
+    <string name="leftover_service">منظور داشبورد سرویس %1$s است.</string>
+    <string name="elsewhere_body">هیچ پروفایلی از آن استفاده نمی‌کند. اگر نام این گوشی در صفحه «دستگاه‌ها»ی داشبورد سرویس %1$s هست، دسترسی‌اش را لغو کنید.</string>
+    <string name="elsewhere_keep">پروفایل دیگری از همین گوشی هم به این سرویس وصل است؛ دستگاه آن را نگه دارید.</string>
     <string name="leftover_checked">بررسی کردم</string>
 
     <string name="connected_title">وصل شد</string>
@@ -287,8 +296,6 @@
     <string name="remove_lost_title">کلید اتصال روی این گوشی نیست</string>
     <string name="remove_lost_body">برای همین برنامه نمی‌تواند اتصال را در سرور قطع کند. بعد از حذف پروفایل، در صفحه «دستگاه‌ها»ی داشبورد دسترسی این گوشی را لغو کنید.</string>
     <string name="remove_anyway">با این حال حذف کن</string>
-    <string name="removed">پروفایل حذف شد</string>
-    <string name="removed_listed_body">این گوشی شاید هنوز در داشبورد فروشگاه دیده شود. در صفحه «دستگاه‌ها» دسترسی‌اش را لغو کنید.</string>
     <!-- Card Bindings («شنونده کارت», T4.23, T4.44). -->
     <string name="reason_short_several_profiles">دو پروفایل برای کارت‌های متفاوت خواندند</string>
     <string name="reason_short_other_sender">واریز از فرستنده دیگری رسید</string>

@@ -74,7 +74,7 @@ class PairingBackendDeviceTest {
         val c = paired.connection!!
         assertTrue(c.cards.isNotEmpty())
         assertTrue(c.banks.map { it.id }.containsAll(c.cards.map { it.bankId }))
-        assertTrue(credentials.get(main.id)!!.startsWith("dvc_"))
+        assertTrue(credentials.get(main.id, platform.baseUrl)!!.startsWith("dvc_"))
         assertTrue(connections.refreshCards(main.id) is ApiResult.Ok)
 
         // Another service, by the address the user typed.
@@ -89,12 +89,12 @@ class PairingBackendDeviceTest {
         assertEquals(profiles.profiles.value, again.profiles.value)
 
         // Removal calls Unpair: the old credential is refused from then on (REQ-DEV-009, REQ-APP-040).
-        val otherCredential = credentials.get(other.id)
+        val otherCredential = credentials.get(other.id, typed.baseUrl)
         assertEquals(Removal.Removed(deviceStillListed = false), connections.remove(other.id, evenIfUnpairFails = false))
         val after = HttpDeviceApi(typed.baseUrl, otherCredential, AppContainer.USER_AGENT).cards() as ApiResult.Error
         assertTrue(after.unauthorized)
 
-        val mainCredential = credentials.get(main.id)
+        val mainCredential = credentials.get(main.id, platform.baseUrl)
         assertEquals(Removal.Removed(deviceStillListed = false), connections.remove(main.id, evenIfUnpairFails = false))
         assertTrue((HttpDeviceApi(platform.baseUrl, mainCredential, AppContainer.USER_AGENT).cards() as ApiResult.Error).unauthorized)
         // REQ-APP-021: never empty.

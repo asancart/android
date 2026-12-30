@@ -4,6 +4,7 @@ import io.github.asancart.android.core.deviceapi.ApiResult
 import io.github.asancart.android.core.deviceapi.CrashReport
 import io.github.asancart.android.core.deviceapi.DeviceApi
 import io.github.asancart.android.core.deviceapi.StubDeviceApi
+import io.github.asancart.android.core.profile.InMemoryCredentialStore
 import io.github.asancart.android.core.deviceapi.WireFormat
 import org.acra.ReportField
 import org.junit.Assert.assertEquals
@@ -36,6 +37,19 @@ class CrashUploaderTest {
     fun eachOptedInProfileGetsItOnce() {
         assertEquals(2, CrashUploader { id, _ -> api(id) }.upload(mapOf("default" to "https://api.asancart.org", "p2" to "https://pay.example.com"), crash))
         assertEquals(listOf("default", "p2"), sent.map { it.first })
+    }
+
+    /** qa-91 S4: an opt-in given for one address, a credential of another. */
+    @Test
+    fun aTargetNeverGetsACredentialItDidNotIssue() {
+        val credentials = InMemoryCredentialStore().apply {
+            put("default", "https://api.asancart.org", "dev-1", "dvc_platform")
+            put("p2", "https://api.asancart.org", "dev-2", "dvc_platform_too")
+        }
+        val asked = mutableListOf<Pair<String, String?>>()
+        val uploader = CrashUploader.with(credentials) { url, credential -> api(url).also { asked += url to credential } }
+        uploader.upload(mapOf("default" to "https://api.asancart.org", "p2" to "https://pay.example.com"), crash)
+        assertEquals(listOf("https://api.asancart.org" to "dvc_platform", "https://pay.example.com" to null), asked)
     }
 
     @Test

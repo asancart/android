@@ -115,7 +115,7 @@ class SendingDeviceTest {
         val profiles = InMemoryProfileRepository(target).apply {
             save(Profile(id = "p1", name = "p", target = target, connection = Connection("dev1", "phone", ShopRef("s", "shop"), emptyList(), emptyList()), heartbeat = HeartbeatSetting(false, 300), enabled = true))
         }
-        val credentials = InMemoryCredentialStore().apply { put("p1", "dvc_test") }
+        val credentials = InMemoryCredentialStore().apply { put("p1", target.baseUrl, "dev1", "dvc_test") }
         val batches = mutableListOf<List<String>>()
         var down = true
         val api = object : DeviceApi by StubDeviceApi() {

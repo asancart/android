@@ -13,6 +13,7 @@ import io.github.asancart.android.core.deviceapi.StubDeviceApi
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
@@ -116,7 +117,7 @@ class ProfileConnectionsTest {
 
         assertEquals(Connection("dev-1", "Galaxy A54", ShopRef("s1", "کافه نارنج"), listOf(card1), listOf(melli)), r.connection)
         assertEquals(r, repo.profiles.value.single())
-        assertEquals(cred(platform.baseUrl), credentials.get(p.id))
+        assertEquals(cred(platform.baseUrl), credentials.stored(p.id))
         assertEquals(listOf("pair cred=null"), target(platform.baseUrl).calls)
         assertEquals(PairRequest("K7QM-2XPA", "Galaxy A54", "0.1.0"), target(platform.baseUrl).lastPair)
         assertTrue(r.paired)
@@ -131,8 +132,8 @@ class ProfileConnectionsTest {
         connections.pair(other.id, "BBBB-BBBB", "Galaxy")
 
         assertEquals(listOf("pair cred=null"), target("https://pay.example.com").calls)
-        assertEquals(cred(custom.baseUrl), credentials.get(other.id))
-        assertEquals(cred(platform.baseUrl), credentials.get(main.id))
+        assertEquals(cred(custom.baseUrl), credentials.stored(other.id))
+        assertEquals(cred(platform.baseUrl), credentials.stored(main.id))
         assertEquals(custom, repo.profiles.value.first { it.id == other.id }.target)
     }
 
@@ -145,7 +146,7 @@ class ProfileConnectionsTest {
         assertIs<ApiResult.Unreachable>(connections.pair(p.id, "XXXX-XXXX", "n"))
 
         assertNull(repo.profiles.value.single().connection)
-        assertNull(credentials.get(p.id))
+        assertNull(credentials.stored(p.id))
     }
 
     @Test
@@ -210,7 +211,7 @@ class ProfileConnectionsTest {
         target(platform.baseUrl).pairAnswer = ApiResult.Ok(paired("dvc_new"))
         val again = assertIs<ApiResult.Ok<Profile>>(connections.pair(p.id, "NEWC-ODE2", "n")).value
         assertFalse(again.revoked)
-        assertEquals("dvc_new", credentials.get(p.id))
+        assertEquals("dvc_new", credentials.stored(p.id))
         assertEquals(listOf(CardBinding("700717", "melli-a", listOf("ck_1"))), again.cardBindings)
     }
 
@@ -223,7 +224,7 @@ class ProfileConnectionsTest {
         assertEquals(Removal.Removed(deviceStillListed = false), connections.remove(b.id, evenIfUnpairFails = false))
         assertEquals("unpair cred=${cred(custom.baseUrl)}", target(custom.baseUrl).calls.last())
         assertEquals(listOf(a.id), repo.profiles.value.map { it.id })
-        assertNull(credentials.get(b.id))
+        assertNull(credentials.stored(b.id))
         assertEquals(listOf(b.id), removed)
     }
 
@@ -250,12 +251,12 @@ class ProfileConnectionsTest {
         val kept = assertIs<Removal.UnpairFailed>(connections.remove(b.id, evenIfUnpairFails = false))
         assertIs<ApiResult.Unreachable>(kept.failure)
         assertEquals(listOf(a.id, b.id), repo.profiles.value.map { it.id })
-        assertEquals(cred(custom.baseUrl), credentials.get(b.id))
+        assertEquals(cred(custom.baseUrl), credentials.stored(b.id))
         assertTrue(removed.isEmpty())
 
         assertEquals(Removal.Removed(deviceStillListed = true), connections.remove(b.id, evenIfUnpairFails = true))
         assertEquals(listOf(a.id), repo.profiles.value.map { it.id })
-        assertNull(credentials.get(b.id))
+        assertNull(credentials.stored(b.id))
     }
 
     @Test
@@ -314,7 +315,7 @@ class ProfileConnectionsTest {
             target(custom.baseUrl).pairAnswer = ApiResult.Ok(paired(bad))
             val e = assertIs<ApiResult.Error>(connections.pair(p.id, "CRLF-0001", "n"))
             assertEquals(ErrorCode.INVALID_RESPONSE, e.code)
-            assertNull(credentials.get(p.id))
+            assertNull(credentials.stored(p.id))
             assertNull(repo.profiles.value.single { it.id == p.id }.connection)
         }
         for (e in events) assertFalse(e.contains("X-Evil") || e.contains("dvc_x"), e)
@@ -324,14 +325,14 @@ class ProfileConnectionsTest {
     fun `a stored credential that is no Bearer token is a lost one, no call, and the Profile can be removed (qa-40 (b))`() = runTest {
         val a = repo.ensureDefaultProfile("a")
         connections.pair(a.id, "K7QM-2XPA", "n")
-        credentials.put(a.id, "dvc_x\r\nX-Evil: 1")
+        credentials.put(a.id, platform.baseUrl, "dev-1", "dvc_x\r\nX-Evil: 1")
         val before = target(platform.baseUrl).calls.size
 
         assertEquals(ApiResult.NoCredential, connections.refreshCards(a.id))
         assertEquals(Removal.CredentialLost, connections.remove(a.id, evenIfUnpairFails = false))
         assertEquals(Removal.Removed(deviceStillListed = true), connections.remove(a.id, evenIfUnpairFails = true))
         assertEquals(before, target(platform.baseUrl).calls.size)
-        assertNull(credentials.get(a.id))
+        assertNull(credentials.stored(a.id))
     }
 
     @Test
@@ -357,7 +358,7 @@ class ProfileConnectionsTest {
         val kept = assertIs<Removal.UnpairFailed>(connections.remove(a.id, evenIfUnpairFails = false))
         assertEquals(ApiResult.Unreachable("IllegalArgumentException"), kept.failure)
         assertEquals(Removal.Removed(deviceStillListed = true), connections.remove(a.id, evenIfUnpairFails = true))
-        assertNull(credentials.get(a.id))
+        assertNull(credentials.stored(a.id))
     }
 
     @Test
@@ -381,13 +382,66 @@ class ProfileConnectionsTest {
     }
 
     @Test
-    fun `orphan credentials are dropped`() {
+    fun `credentials no paired Profile owns are dropped`() = runTest {
         val a = repo.ensureDefaultProfile("a")
-        credentials.put(a.id, "dvc_a")
-        credentials.put("gone", "dvc_gone")
+        val b = repo.add("b", custom)
+        connections.pair(a.id, "AAAA-AAAA", "n")
+        // A removal, and a Pair, that the end of the process cut short.
+        credentials.put("gone", platform.baseUrl, "dev-1", "dvc_gone")
+        credentials.put(b.id, custom.baseUrl, "dev-1", "dvc_cut")
         connections.dropOrphanCredentials()
-        assertEquals("dvc_a", credentials.get(a.id))
-        assertNull(credentials.get("gone"))
+        assertEquals(cred(platform.baseUrl), credentials.stored(a.id))
+        assertNull(credentials.stored("gone"))
+        assertNull(credentials.stored(b.id))
+    }
+
+    @Test
+    fun `the credential of a Pair that is still being written down is not taken for an orphan`() = runTest {
+        lateinit var c: ProfileConnections
+        lateinit var sweep: Deferred<Unit>
+        val store = object : CredentialStore by credentials {
+            override fun put(profileId: String, baseUrl: String, deviceId: String, credential: String): Boolean {
+                sweep = async(Dispatchers.IO) { c.dropOrphanCredentials() }
+                Thread.sleep(100)
+                return credentials.put(profileId, baseUrl, deviceId, credential)
+            }
+        }
+        c = connectionsWith(store)
+        val a = repo.ensureDefaultProfile("a")
+        c.pair(a.id, "AAAA-AAAA", "n")
+        sweep.await()
+        assertFalse(c.credentialLost(a.id))
+        assertEquals(cred(platform.baseUrl), credentials.stored(a.id))
+    }
+
+    /** qa-91 S4: every call that carries a credential, for every way a Profile can end up with one of another service. */
+    @Test
+    fun `a credential never goes to another address than the one that issued it (qa-91 S4)`() = runTest {
+        val p = repo.ensureDefaultProfile("main")
+        suspend fun everyCall() {
+            val now = repo.profiles.value.first { it.id == p.id }
+            connections.api(now).run { cards(); unpair() }
+            (connections.sendAccess(p.id) as? SendAccess.Ready)?.api?.run { cards(); unpair() }
+            connections.refreshCards(p.id)
+            connections.refreshAllCards()
+            connections.remove(p.id, evenIfUnpairFails = false)
+        }
+        // The process ended between storing the credential and the Profile; then another service is chosen.
+        credentials.put(p.id, platform.baseUrl, "dev-1", "dvc_platform")
+        connections.setUp(p.id, "main", custom)
+        assertNull(credentials.stored(p.id), "deleted with the change")
+        // Even one that couldn't be deleted, or whose Profile got its new address some other way.
+        credentials.put(p.id, platform.baseUrl, "dev-1", "dvc_platform")
+        repo.update(p.id) { it.copy(connection = Connection("dev-1", "n", ShopRef("s", "shop"), listOf(card1), listOf(melli))) }
+        everyCall()
+        assertTrue(connections.credentialLost(p.id))
+        assertTrue(target(custom.baseUrl).calls.none { "dvc_" in it }, target(custom.baseUrl).calls.toString())
+        assertEquals(1, repo.profiles.value.size, "kept: Unpair couldn't be called")
+
+        // And not with an older pairing of the same service, whose Device it isn't.
+        credentials.put(p.id, custom.baseUrl, "dev-2", "dvc_second")
+        everyCall()
+        assertTrue(target(custom.baseUrl).calls.none { "dvc_" in it }, target(custom.baseUrl).calls.toString())
     }
 
     @Test
@@ -420,16 +474,16 @@ class ProfileConnectionsTest {
             threads += Thread.currentThread().name
         }
 
-        override fun read(profileId: String): CredentialRead = when (mode) {
-            Mode.OK -> mem.read(profileId).also { seen() }
+        override fun read(profileId: String, baseUrl: String, deviceId: String?): CredentialRead = when (mode) {
+            Mode.OK -> mem.read(profileId, baseUrl, deviceId).also { seen() }
             Mode.UNAVAILABLE -> CredentialRead.Unavailable
             Mode.THROWS -> boom()
         }
 
-        override fun put(profileId: String, credential: String): Boolean = when {
+        override fun put(profileId: String, baseUrl: String, deviceId: String, credential: String): Boolean = when {
             mode == Mode.THROWS -> boom()
             mode == Mode.UNAVAILABLE || putFails -> false
-            else -> mem.put(profileId, credential).also { seen() }
+            else -> mem.put(profileId, baseUrl, deviceId, credential).also { seen() }
         }
 
         override fun writable(): Boolean = when (mode) {
@@ -493,7 +547,7 @@ class ProfileConnectionsTest {
         // The Keystore back: a credential a removal couldn't delete goes with the next orphan sweep.
         store.mode = FlakyStore.Mode.OK
         c.dropOrphanCredentials()
-        assertNull(store.mem.get(a.id))
+        assertNull(store.mem.stored(a.id))
         assertIs<ApiResult.Ok<Profile>>(c.pair(b.id, "BBBB-BBBB", "n"))
     }
 
@@ -597,7 +651,7 @@ class ProfileConnectionsTest {
         val r = staleAnswer(ApiResult.Error(401, ErrorCode.UNAUTHORIZED, ""))
         assertFalse(r.revoked)
         assertFalse(repo.profiles.value.single().revoked)
-        assertEquals("dvc_second", credentials.get(r.id))
+        assertEquals("dvc_second", credentials.stored(r.id))
         assertTrue(events.none { it.startsWith("profile_revoked") }, events.toString())
     }
 
@@ -654,8 +708,8 @@ class ProfileConnectionsTest {
         val reading = CountDownLatch(1)
         val go = CountDownLatch(1)
 
-        override fun read(profileId: String): CredentialRead {
-            val r = mem.read(profileId)
+        override fun read(profileId: String, baseUrl: String, deviceId: String?): CredentialRead {
+            val r = mem.read(profileId, baseUrl, deviceId)
             if (armed) {
                 armed = false
                 reading.countDown()
@@ -664,7 +718,7 @@ class ProfileConnectionsTest {
             return r
         }
 
-        override fun put(profileId: String, credential: String) = mem.put(profileId, credential)
+        override fun put(profileId: String, baseUrl: String, deviceId: String, credential: String) = mem.put(profileId, baseUrl, deviceId, credential)
 
         override fun delete(profileId: String) = mem.delete(profileId)
 
@@ -702,7 +756,7 @@ class ProfileConnectionsTest {
         val now = repo.profiles.value.single()
         assertEquals("dev-2", now.connection!!.deviceId)
         assertFalse(now.revoked, "the new pairing was marked revoked by the old pairing's 401")
-        assertEquals("dvc_second", store.mem.get(p.id))
+        assertEquals("dvc_second", store.mem.stored(p.id))
     }
 
     @Test
@@ -742,7 +796,7 @@ class ProfileConnectionsTest {
         assertEquals(SendAccess.Revoked, connections.sendAccess(p.id))
         repo.update(p.id) { it.copy(connection = it.connection!!.copy(revokedAt = null)) }
         assertEquals(SendAccess.CredentialLost, connections.sendAccess(p.id))
-        credentials.put(p.id, "not a credential\n")
+        credentials.put(p.id, platform.baseUrl, "dev-1", "not a credential\n")
         assertEquals(SendAccess.CredentialLost, connections.sendAccess(p.id))
         assertEquals(SendAccess.Gone, connections.sendAccess("nope"))
     }
@@ -752,7 +806,7 @@ class ProfileConnectionsTest {
         val p = repo.ensureDefaultProfile("main")
         connections.pair(p.id, "AAAA-AAAA", "Galaxy")
         val down = ProfileConnections(repo, object : CredentialStore by credentials {
-            override fun read(profileId: String): CredentialRead = CredentialRead.Unavailable
+            override fun read(profileId: String, baseUrl: String, deviceId: String?): CredentialRead = CredentialRead.Unavailable
         }, { t, c -> target(t.baseUrl).api(c) }, "0.1.0", { "x" }, clock = { now })
         assertEquals(SendAccess.StoreUnavailable, down.sendAccess(p.id))
     }

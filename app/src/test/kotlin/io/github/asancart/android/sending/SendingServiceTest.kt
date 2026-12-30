@@ -82,7 +82,7 @@ class SendingServiceTest {
             ),
         )
     }
-    private val credentials = InMemoryCredentialStore().apply { put("p1", "dvc_test") }
+    private val credentials = InMemoryCredentialStore().apply { put("p1", target.baseUrl, "dev1", "dvc_test") }
 
     /** The target: every reports batch and heartbeat it got, and what it answers next. */
     private inner class Target : DeviceApi by StubDeviceApi() {
@@ -370,7 +370,7 @@ class SendingServiceTest {
     fun aHugeRetryAfterIsCappedAndTheNextProfileStillSends() = runBlocking<Unit> {
         val other = Target()
         profiles.save(profiles.profiles.value.single().copy(id = "p2", name = "q", connection = profiles.profiles.value.single().connection!!.copy(deviceId = "dev2")))
-        credentials.put("p2", "dvc_two")
+        credentials.put("p2", target.baseUrl, "dev2", "dvc_two")
         val both = ProfileConnections(profiles, credentials, { _, c -> if (c == "dvc_two") other else api }, "0.1.0", { "p" }, clock = { now })
         for (retryAfter in listOf(1_000_000_000L, 9_200_000_000_000_000, 100_000_000_000_000_000, Long.MAX_VALUE)) {
             other.batches.clear()
@@ -391,7 +391,7 @@ class SendingServiceTest {
     fun aProfileWhoseSendingThrowsBacksOffAndTheOthersStillSend() = runBlocking<Unit> {
         val other = Target()
         profiles.save(profiles.profiles.value.single().copy(id = "p2", name = "q", connection = profiles.profiles.value.single().connection!!.copy(deviceId = "dev2")))
-        credentials.put("p2", "dvc_two")
+        credentials.put("p2", target.baseUrl, "dev2", "dvc_two")
         val both = ProfileConnections(profiles, credentials, { _, c -> if (c == "dvc_two") other else api }, "0.1.0", { "p" }, clock = { now })
         val store = CaptureStore(context, null).apply { queue(1) }
         store.enqueue("p2", report(2), now)
@@ -482,6 +482,19 @@ class SendingServiceTest {
         assertTrue(api.beats.isEmpty())
         assertEquals(Flush.Stop.CREDENTIAL_LOST, s.queueStatus("p1").stopped)
         assertEquals(null, jobs.wakes.last())
+    }
+
+    /** qa-91 S4: reports and heartbeats, the Profile now naming another service than the one that issued the credential. */
+    @Test
+    fun noReportOrHeartbeatCarriesACredentialToAnotherService() = runBlocking<Unit> {
+        val sentTo = Collections.synchronizedList(mutableListOf<Pair<String, String?>>())
+        val connections = ProfileConnections(profiles, credentials, { t, c -> api.also { sentTo += t.baseUrl to c } }, "0.1.0", { "p" }, clock = { now })
+        profiles.update("p1") { it.copy(target = ApiTarget(ApiTarget.Kind.CUSTOM, "https://pay.example.com")) }
+        val s = SendingService(CaptureStore(context, null).apply { queue(1) }, profiles, connections, jobs, AppLog.forBuild(false), "0.1.0", clock = clock, random = mid)
+        s.runDue()
+        assertTrue(sentTo.toString(), sentTo.none { it.second != null })
+        assertTrue(api.batches.isEmpty() && api.beats.isEmpty())
+        assertEquals(Flush.Stop.CREDENTIAL_LOST, s.queueStatus("p1").stopped)
     }
 
     @Test
