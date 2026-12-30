@@ -1,5 +1,9 @@
 package io.github.asancart.android.capture
 
+import java.time.Duration
+import io.github.asancart.android.core.template.TemplateSchema
+import io.github.asancart.android.core.deviceapi.ReportResult
+import io.github.asancart.android.R
 import io.github.asancart.android.core.capture.UnparsedReason
 import io.github.asancart.android.core.deviceapi.ApiResult
 import io.github.asancart.android.core.deviceapi.Bank
@@ -53,12 +57,17 @@ class CaptureServiceTest {
         val rows = mutableListOf<InboxSms>()
         var failNext = false
 
-        override fun readSince(afterMillis: Long): List<InboxSms> {
+        /** Without the read SMS permission. */
+        var closed = false
+
+        override fun lastId(): Long? = if (closed) null else rows.maxOfOrNull { it.id } ?: 0
+
+        override fun readSince(mark: InboxMark): List<InboxSms> {
             if (failNext) {
                 failNext = false
                 throw IllegalStateException("inbox unavailable")
             }
-            return rows.filter { it.dateMillis > afterMillis }.sortedBy { it.dateMillis }
+            return if (closed) emptyList() else rows.filter { it.dateMillis > mark.dateMillis || mark.lastId?.let { id -> it.id > id } == true }.sortedBy { it.dateMillis }
         }
     }
 
@@ -93,8 +102,9 @@ class CaptureServiceTest {
 
     private val inbox = FakeInbox()
 
-    private fun service(store: CaptureStore = CaptureStore(context, null), api: DeviceApi = Templates(), now: Instant = t0, log: AppLog = AppLog.forBuild(false)) =
-        CaptureService(store, profiles, inbox, api, log, clock = { now })
+    private fun service(store: CaptureStore = CaptureStore(context, null), api: DeviceApi = Templates(), now: Instant = t0, log: AppLog = AppLog.forBuild(false)) = service(store, api, log) { now }
+
+    private fun service(store: CaptureStore, api: DeviceApi, log: AppLog, clock: () -> Instant) = CaptureService(store, profiles, inbox, api, log, clock = clock)
 
     private fun CaptureService.sync(block: CaptureService.() -> Unit) = runBlocking {
         block()
@@ -245,5 +255,53 @@ class CaptureServiceTest {
         val restarted = service(CaptureStore(context, name))
         restarted.sync { start() }
         assertEquals(unknown, restarted.unparsed.value.single().body)
+    }
+
+    // T4.40: a phone clock that was wrong for a while.
+
+    @Test
+    fun anSmsMissedAfterAClockThatWasAheadIsFoundByTheNextRescan() {
+        val store = CaptureStore(context, null)
+        var now = t0.plus(Duration.ofDays(1))
+        val s = service(store, Templates(), AppLog.forBuild(false)) { now }
+        s.sync { start() }
+        // The Profile is on since the clock was ahead, too.
+        profiles.setEnabled("p1", true, now)
+        inbox.rows += InboxSms(1, "700717", deposit, now.plusSeconds(5).toEpochMilli())
+        s.sync { rescan() }
+        assertEquals(1, store.pending("p1").size)
+        // Set right; the receiver misses the next one.
+        now = t0.plusSeconds(600)
+        inbox.rows += InboxSms(2, "700717", deposit.replace("25,000,000", "7,000,000"), t0.plusSeconds(500).toEpochMilli())
+        s.sync { rescan() }
+        s.sync { rescan() }
+        assertEquals(setOf(25_000_000L, 7_000_000L), store.pending("p1").map { it.amount }.toSet())
+    }
+
+    @Test
+    fun noSmsIsReportedTwiceWhenTheClockIsSetForwardAndBack() {
+        profiles.setEnabled("p1", true, t0.minus(Duration.ofDays(90)))
+        val store = CaptureStore(context, null)
+        var now = t0.minus(Duration.ofDays(60))
+        val s = service(store, Templates(), AppLog.forBuild(false)) { now }
+        s.sync { start() }
+        inbox.rows += InboxSms(1, "700717", deposit, now.plusSeconds(5).toEpochMilli())
+        for (at in listOf(t0, t0.plus(Duration.ofDays(400)), Instant.EPOCH, t0.plusSeconds(60))) {
+            now = at
+            s.sync { rescan() }
+        }
+        assertEquals(1, store.pending("p1").size)
+        // The SMS app stores it again under a new id, e.g. from its own backup: still the same SMS.
+        inbox.rows += inbox.rows.single().copy(id = 7)
+        s.sync { rescan() }
+        assertEquals(1, store.pending("p1").size)
+    }
+
+    @Test
+    fun fingerprintsAreKeptByCount() {
+        val store = CaptureStore(context, null)
+        for (i in 1..5) store.markSeen("f$i", t0)
+        store.pruneSeen(3)
+        assertEquals(listOf(false, false, true, true, true), (1..5).map { store.seenNear("f$it", t0, 0) })
     }
 }

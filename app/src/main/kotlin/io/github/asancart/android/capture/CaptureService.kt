@@ -5,6 +5,7 @@ import io.github.asancart.android.core.capture.SmsProcessor
 import io.github.asancart.android.core.capture.UnparsedSms
 import io.github.asancart.android.core.deviceapi.ApiResult
 import io.github.asancart.android.core.deviceapi.DeviceApi
+import io.github.asancart.android.core.profile.Profile
 import io.github.asancart.android.core.profile.ProfileRepository
 import io.github.asancart.android.core.queue.TransferReport
 import io.github.asancart.android.core.sms.IncomingSms
@@ -184,10 +185,13 @@ class CaptureService(
         val checkpoint = store.meta(CaptureStore.KEY_INBOX_CHECKPOINT)?.toLongOrNull()
         if (checkpoint == null) {
             // First start: SMS from before the app was installed are history, not deposits to report.
+            inbox.lastId()?.let { store.setMeta(CaptureStore.KEY_INBOX_LAST_ID, it.toString()) }
             store.setMeta(CaptureStore.KEY_INBOX_CHECKPOINT, now.toEpochMilli().toString())
             return
         }
-        val rows = inbox.readSince(checkpoint)
+        // Before the rows are read, so one that comes in between is read the next time.
+        val lastId = inbox.lastId()
+        val rows = inbox.readSince(InboxMark(checkpoint, store.meta(CaptureStore.KEY_INBOX_LAST_ID)?.toLongOrNull()))
         var handled = 0
         var queued = false
         for (row in rows) {
@@ -195,8 +199,10 @@ class CaptureService(
             if (h != Handled.SEEN) handled++
             if (h == Handled.QUEUED) queued = true
         }
-        rows.maxOfOrNull { it.dateMillis }?.let { store.setMeta(CaptureStore.KEY_INBOX_CHECKPOINT, it.toString()) }
-        store.pruneSeen(now.minus(SEEN_KEEP))
+        // Never back: a clock set back would bring SMS handled long ago in again.
+        rows.maxOfOrNull { it.dateMillis }?.let { store.setMeta(CaptureStore.KEY_INBOX_CHECKPOINT, maxOf(checkpoint, it).toString()) }
+        if (lastId != null) store.setMeta(CaptureStore.KEY_INBOX_LAST_ID, maxOf(lastId, rows.maxOfOrNull { it.id } ?: 0).toString())
+        store.pruneSeen()
         if (rows.isNotEmpty()) log.info("inbox_rescan", "rows" to rows.size, "handled" to handled)
         publish()
         if (queued) onQueued()
@@ -209,7 +215,7 @@ class CaptureService(
         val fp = fingerprint(sms)
         if (store.seenNear(fp, sms.receivedAt, SAME_SMS_WINDOW.toMillis())) return Handled.SEEN
         val templates = store.templates().map { it.template }
-        val decisions = processor.process(sms, profiles.profiles.value, templates)
+        val decisions = processor.process(sms, capturing(), templates)
         // One transaction: a crash before the SMS is marked seen leaves no queued report either, so
         // the next re-scan (REQ-APP-011) queues it once, not again under a new client_report_id.
         val write = {
@@ -238,6 +244,15 @@ class CaptureService(
         return if (reports) Handled.QUEUED else Handled.DONE
     }
 
+    /**
+     * The Profiles, for the check that an SMS came after the switch was turned on. One turned on while the
+     * clock was ahead has a time that is still to come; it is on, and no SMS is dropped for it (T4.40).
+     */
+    private fun capturing(): List<Profile> {
+        val now = clock()
+        return profiles.profiles.value.map { if (it.enabledAt?.isAfter(now) == true) it.copy(enabledAt = null) else it }
+    }
+
     private fun publish() {
         unparsedState.value = store.unparsed()
         queueState.value = store.pendingCounts()
@@ -246,7 +261,6 @@ class CaptureService(
     companion object {
         /** The receiver's time and the inbox's stored time of one SMS differ by seconds at most. */
         val SAME_SMS_WINDOW: Duration = Duration.ofMinutes(15)
-        private val SEEN_KEEP: Duration = Duration.ofDays(30)
 
         /** SHA-256 of the normalized sender and the text; the text itself is not stored for it. */
         fun fingerprint(sms: IncomingSms): String {

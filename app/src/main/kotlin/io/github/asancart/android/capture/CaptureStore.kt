@@ -332,8 +332,12 @@ class CaptureStore(context: Context, name: String? = "capture.db") : SQLiteOpenH
         })
     }
 
-    fun pruneSeen(before: Instant) {
-        writableDatabase.delete("seen", "received_at < ?", arrayOf(before.toEpochMilli().toString()))
+    /**
+     * Keeps the newest [keep] fingerprints. By count and not by age: a clock that was ahead for a moment
+     * would throw them all out, and the same SMS could be reported again (T4.40).
+     */
+    fun pruneSeen(keep: Int = SEEN_KEEP) {
+        writableDatabase.execSQL("DELETE FROM seen WHERE rowid <= (SELECT MAX(rowid) FROM seen) - $keep")
     }
 
     // Parser Templates, in stored order (REQ-DEV-053 ties)
@@ -404,7 +408,11 @@ class CaptureStore(context: Context, name: String? = "capture.db") : SQLiteOpenH
 
         /** Sent reports kept per Profile for Activity. */
         const val SENT_KEEP = 200
+
+        /** Fingerprints of handled SMS kept, a few megabytes: years of SMS on most phones. */
+        const val SEEN_KEEP = 20_000
         const val KEY_INBOX_CHECKPOINT = "inbox_checkpoint"
+        const val KEY_INBOX_LAST_ID = "inbox_last_id"
         const val KEY_TEMPLATES_SINCE = "templates_since"
     }
 }

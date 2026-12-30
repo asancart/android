@@ -40,7 +40,7 @@ class InboxRescanDeviceTest {
         assumeTrue("no SMS was sent to this device for the test", sender != null && text != null)
 
         val inbox = AndroidInbox(context, SmsPermissions(context))
-        val row = inbox.readSince(0).lastOrNull { it.body == text }
+        val row = inbox.readSince(InboxMark(0, null)).lastOrNull { it.body == text }
         assertTrue("the SMS sent by CI is not in the inbox", row != null)
 
         val profiles = InMemoryProfileRepository(ApiTarget.platform("http://10.0.2.2:8080")).apply {
@@ -57,5 +57,9 @@ class InboxRescanDeviceTest {
         val u = capture.unparsed.value.single { it.body == text }
         assertEquals(UnparsedReason.NO_TEMPLATES, u.reason)
         assertEquals(row.dateMillis.toString(), store.meta(CaptureStore.KEY_INBOX_CHECKPOINT))
+        // T4.40: by its row id it is found with a date checkpoint in the future too, by the phone's own SMS provider.
+        assertTrue(inbox.readSince(InboxMark(row.dateMillis + 86_400_000, row.id - 1)).any { it.body == text })
+        assertTrue(inbox.readSince(InboxMark(row.dateMillis + 86_400_000, row.id)).isEmpty())
+        assertEquals(inbox.lastId().toString(), store.meta(CaptureStore.KEY_INBOX_LAST_ID))
     }
 }
