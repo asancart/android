@@ -23,6 +23,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -64,6 +65,8 @@ class SendingService(
     private val onQueueChanged: () -> Unit = {},
     /** A Profile became revoked, by any call's `401` (REQ-APP-030: one notification). */
     private val onRevoked: (Profile) -> Unit = {},
+    /** The Profiles that are revoked now changed: what was said of any other is over (T4.57). */
+    private val onRevokedNow: (ids: Set<String>) -> Unit = {},
     private val clock: DeviceClock,
     private val random: Random = Random.Default,
 ) {
@@ -79,6 +82,9 @@ class SendingService(
 
     /** Held while the next wake-up is worked out and set, and while a report is queued ([queueing]). */
     private val wakeLock = Any()
+
+    /** The end of a wait shorter than [GUARD], in this process. */
+    private var soon: Job? = null
 
     private val statesFlow = MutableStateFlow<Map<String, ProfileSendState>>(emptyMap())
     private val sentFlow = MutableStateFlow<List<SentReport>>(emptyList())
@@ -117,7 +123,13 @@ class SendingService(
         scope.launch { publish() }
         kick()
         scope.launch {
-            profiles.profiles.collect { list -> for (p in list) tellRevoked(p) }
+            var before: Set<String>? = null
+            profiles.profiles.collect { list ->
+                for (p in list) tellRevoked(p)
+                val revoked = list.filter { it.revoked }.map { it.id }.toSet()
+                if (revoked != before) onRevokedNow(revoked)
+                before = revoked
+            }
         }
         scope.launch {
             // Switch, pairing, revoked state or heartbeat setting changed: queues and heartbeats follow.
@@ -327,6 +339,9 @@ class SendingService(
         synchronized(wakeLock) {
             val next = nextWake(sending)
             wake { jobs.set(next) }
+            soon?.cancel()
+            // The scheduler can be half a minute late; while the process lives, a short wait is kept here (T10.40).
+            soon = if (next != null && next < GUARD) scope.launch { delay(next.toMillis() + 1); kick() } else null
         }
     }
 

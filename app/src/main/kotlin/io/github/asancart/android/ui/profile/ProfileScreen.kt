@@ -147,7 +147,7 @@ fun ProfileScreen(
         BackTopBar(profile.name, actions.onBack)
         ScreenBody(scroll = scroll) {
             if (cutOff) Reconnect(card, actions)
-            if (leftover != null) LeftoverNote(leftover, profile, card.credentialLost, otherWorks, actions.onLeftoverChecked)
+            if (leftover != null) LeftoverNote(leftover, profile, otherWorks, actions.onLeftoverChecked)
             if (connection == null) {
                 AcCard {
                     Text(stringResource(R.string.blocker_not_paired), style = AcTheme.type.bodyMedium)

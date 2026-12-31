@@ -8,6 +8,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 /** T4.22: a pairing code, an address and a device name as a Persian keyboard types them. */
 class TypedTextTest {
@@ -70,9 +71,14 @@ class TypedTextTest {
     }
 
     @Test
-    fun `the name offered is the phone's model (REQ-APP-023)`() {
-        assertEquals("SM-A546E", DeviceName.default("SM-A546E"))
-        assertEquals("Android 2201", DeviceName.default("2201"))
-        assertEquals("Android", DeviceName.default(null))
+    fun `the name offered is the phone's model and its own tag (REQ-APP-023)`() {
+        assertEquals("SM-A546E K7QM", DeviceName.default("SM-A546E", "K7QM"))
+        assertEquals("Android 2201 K7QM", DeviceName.default("2201", "K7QM"))
+        assertEquals("Android K7QM", DeviceName.default(null, "K7QM"))
+        val long = DeviceName.default("m".repeat(200), "K7QM")
+        assertTrue(long.length == DeviceName.MAX && long.endsWith(" K7QM"), "the tag is never cut off")
+        val tags = List(200) { DeviceName.newTag() }
+        assertTrue(tags.all { t -> t.length == 4 && t.none { it in "0O1IBS852GZ" } })
+        assertTrue(tags.toSet().size > 190, "two phones of one model differ (T4.56)")
     }
 }

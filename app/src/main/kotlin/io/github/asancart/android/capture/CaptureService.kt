@@ -98,9 +98,30 @@ class CaptureService(
 
     /** App start: templates if there are none yet, then the inbox re-scan (REQ-APP-011). */
     fun start(): Job = scope.launch {
+        dropOrphans()
         publish()
         if (store.templates().isEmpty()) refreshTemplatesNow()
         rescanNow()
+    }
+
+    /**
+     * The process can end after a removal is stored and before [forgetProfile] ran (REQ-APP-040, T4.55). A Profile
+     * that is only missing wasn't removed: the file it was in couldn't be read, and its reports are still wanted.
+     */
+    private fun dropOrphans() = try {
+        val missing = store.profileIds() - profiles.profiles.value.map { it.id }.toSet()
+        for (id in missing intersect profiles.removed) delete(id)
+        val kept = (missing - profiles.removed).size
+        if (kept > 0) log.warn("data_without_profile", "profiles" to kept)
+        Unit
+    } catch (e: RuntimeException) {
+        // A full disk refuses the delete. The re-scan goes on; the next start tries again.
+        log.error("orphans_not_deleted", e)
+    }
+
+    private fun delete(profileId: String) {
+        store.deleteProfileData(profileId)
+        log.info("profile_data_deleted", "profile_id" to profileId)
     }
 
     /** From [SmsReceiver] (REQ-APP-010). */
@@ -216,8 +237,7 @@ class CaptureService(
 
     /** A removed Profile: its queue and unparsed SMS go (REQ-APP-040). */
     fun forgetProfile(profileId: String): Job = scope.launch {
-        store.deleteProfileData(profileId)
-        log.info("profile_data_deleted", "profile_id" to profileId)
+        delete(profileId)
         publish()
     }
 

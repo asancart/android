@@ -358,6 +358,14 @@ class CaptureStore(context: Context, name: String? = "capture.db") : SQLiteOpenH
             buildMap { while (c.moveToNext()) put(c.getString(0), c.getInt(1)) }
         }
 
+    /** Every Profile that has something here ([deleteProfileData]). */
+    fun profileIds(): Set<String> =
+        readableDatabase.rawQuery(
+            "SELECT profile_id FROM outgoing UNION SELECT profile_id FROM unparsed UNION SELECT profile_id FROM sent UNION SELECT profile_id FROM profile_state " +
+                "UNION SELECT substr(key, ${KEY_REVOKED_TOLD.length + 1}) FROM meta WHERE substr(key, 1, ${KEY_REVOKED_TOLD.length}) = '$KEY_REVOKED_TOLD'",
+            null,
+        ).use { c -> buildSet { while (c.moveToNext()) add(c.getString(0)) } }
+
     /**
      * A removed Profile's queue and unparsed SMS (REQ-APP-030, REQ-APP-040: the queue goes after the
      * warning). Both in one transaction.

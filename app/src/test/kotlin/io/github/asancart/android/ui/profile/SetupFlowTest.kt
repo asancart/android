@@ -1,5 +1,6 @@
 package io.github.asancart.android.ui.profile
 
+import android.os.Build
 import android.os.Bundle
 import android.os.Parcel
 import android.view.WindowManager
@@ -12,7 +13,7 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -37,7 +38,9 @@ import io.github.asancart.android.core.deviceapi.PairRequest
 import io.github.asancart.android.core.deviceapi.PairResponse
 import io.github.asancart.android.core.deviceapi.StubDeviceApi
 import io.github.asancart.android.core.profile.ApiTarget
+import io.github.asancart.android.core.profile.DeviceName
 import io.github.asancart.android.core.profile.TargetUrl
+import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -53,7 +56,6 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowDialog
-import java.util.concurrent.CopyOnWriteArrayList
 
 /** T4.22 through the real activity: setting a Profile up, and what can go wrong on the way. */
 @RunWith(RobolectricTestRunner::class)
@@ -287,21 +289,22 @@ class SetupFlowTest {
         pairAnswer = ApiResult.Unreachable("SocketTimeoutException", maybeReceived = true)
         connect("AAAA-BBBB")
         await(R.string.pair_fail_lost)
-        part(R.string.leftover_revoke_any).assertExists()
+        rule.onNode(hasText("«\u2068" + DeviceName.default(Build.MODEL, container.settings.deviceTag) + "\u2069»", substring = true)).assertExists()
+        part(R.string.leftover_unsure).assertExists()
         pairAnswer = ApiResult.Error(422, ErrorCode.PAIRING_INVALID, "")
         connect("AAAA-BBBB")
         await(R.string.pair_fail_code_after_lost)
         pairAnswer = null
         connect()
         await(R.string.connected_title)
-        part(R.string.leftover_keep_newest).assertExists()
+        part(R.string.leftover_unsure).assertExists()
         tap(R.string.setup_continue)
         fromChecklistToProfile()
         await(R.string.profile_section_connection)
-        part(R.string.leftover_keep_newest).assertExists()
+        part(R.string.leftover_unsure).assertExists()
         tap(R.string.leftover_checked)
         rule.waitUntil(5_000) { container.profileTasks.leftovers.value.isEmpty() }
-        part(R.string.leftover_keep_newest).assertDoesNotExist()
+        part(R.string.leftover_unsure).assertDoesNotExist()
     }
 
     /** qa-91: a dialog's text must be readable to its end on a small phone with large text. */
@@ -318,7 +321,8 @@ class SetupFlowTest {
         await(R.string.leftover_title)
         rule.onNode(hasText("هیچ پروفایلی", substring = true) and hasScrollAction()).assertIsDisplayed()
         node(R.string.ok).assertIsDisplayed()
-        part(R.string.elsewhere_keep).assertDoesNotExist()
+        part(R.string.leftover_unsure).assertExists()
+        part(R.string.leftover_others).assertDoesNotExist()
         // Back and a tap beside it would lose the note.
         rule.runOnUiThread { (ShadowDialog.getLatestDialog() as ComponentDialog).onBackPressedDispatcher.onBackPressed() }
         rule.waitForIdle()
@@ -340,7 +344,7 @@ class SetupFlowTest {
         back()
         back()
         await(R.string.leftover_title)
-        part(R.string.elsewhere_keep).assertExists()
+        part(R.string.leftover_others).assertExists()
     }
 
     /** The code is a secret until it is used, and then it is of no use. */
@@ -354,7 +358,7 @@ class SetupFlowTest {
         rule.onNodeWithText(StubDeviceApi.SAMPLE_PAIRING_CODE).assertDoesNotExist()
     }
 
-    /** qa-91 N2: neither "revoke it" nor "keep only the newest" while another Profile works there. */
+    /** qa-91 N2: another Profile of this phone works there, with a Device of the same name. */
     @Test
     fun theNoteSparesTheDeviceOfAnotherProfile() {
         toCode()
@@ -369,24 +373,8 @@ class SetupFlowTest {
         await(R.string.home_section_profiles)
         rule.onNodeWithText("two").performScrollTo().performClick()
         await(R.string.remove_profile)
-        part(R.string.leftover_spare_others).assertExists()
-        part(R.string.leftover_revoke_any).assertDoesNotExist()
-    }
-
-    /** qa-91 S5: the older one is the revoked one. */
-    @Test
-    fun afterARevokeAndALostAnswerNoOlderOrNewerDeviceIsNamed() {
-        pairedOnProfileScreen()
-        cardsAnswer = ApiResult.Error(401, ErrorCode.UNAUTHORIZED, "")
-        tap(R.string.cards_refresh)
-        rule.waitUntil(5_000) { profile.revoked }
-        pairAnswer = ApiResult.Unreachable("SocketTimeoutException", maybeReceived = true)
-        container.profileTasks.pair(profile.id, "AAAA-BBBB", "Galaxy")
-        rule.waitUntil(5_000) { container.profileTasks.leftovers.value.isNotEmpty() }
-        rule.waitForIdle()
-        part(R.string.leftover_revoke_any).assertExists()
-        part(R.string.leftover_keep_newest).assertDoesNotExist()
-        part(R.string.leftover_revoke_newer).assertDoesNotExist()
+        part(R.string.leftover_others).assertExists()
+        part(R.string.leftover_unsure).assertExists()
     }
 
     /** qa-91 S6: only the name while a Pair waits, and it is kept. */

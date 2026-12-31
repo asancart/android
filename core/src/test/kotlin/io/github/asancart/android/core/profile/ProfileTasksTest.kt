@@ -40,7 +40,7 @@ class ProfileTasksTest {
     private var ids = 0
     private var failWrites = false
     private val repo = object : ListProfileRepository(platform, { "p${++ids}" }, emptyList()) {
-        override fun persist(profiles: List<Profile>) {
+        override fun persist(profiles: List<Profile>, removed: Set<String>) {
             if (failWrites) throw IOException("no space left")
         }
     }
@@ -62,6 +62,9 @@ class ProfileTasksTest {
     private var unpairAnswer: ApiResult<Unit> = ApiResult.Ok(Unit)
     private var cardsAnswer: ApiResult<CardsResponse> = ApiResult.Ok(CardsResponse(emptyList(), emptyList()))
     private var unpairs = 0
+    private var cardsCalls = 0
+    private var lastCredential: String? = null
+    private val usedForUnpair = mutableListOf<String?>()
 
     private val api = object : DeviceApi by StubDeviceApi() {
         override suspend fun pair(request: PairRequest): ApiResult<PairResponse> {
@@ -72,17 +75,18 @@ class ProfileTasksTest {
 
         override suspend fun unpair(): ApiResult<Unit> {
             unpairs++
+            usedForUnpair += lastCredential
             gate?.await()
             return unpairAnswer
         }
 
-        override suspend fun cards(): ApiResult<CardsResponse> = cardsAnswer
+        override suspend fun cards(): ApiResult<CardsResponse> = cardsAnswer.also { cardsCalls++ }
     }
 
     private fun TestScope.connections() = ProfileConnections(
         profiles = repo,
         credentials = credentials,
-        apiFor = { _, _ -> api },
+        apiFor = { _, credential -> api.also { lastCredential = credential } },
         appVersion = "0.1.0",
         defaultProfileName = { "main" },
         onTargetChanging = { targetChanges += it },
@@ -101,10 +105,7 @@ class ProfileTasksTest {
         clock = { now },
     )
 
-    private fun lost(deviceId: String? = null, replaced: Boolean = false) = Leftover(platform.baseUrl, deviceId, answerLost = true, replaced = replaced)
-
-    private fun ProfileTasks.advice(id: String, credentialLost: Boolean = false) =
-        leftovers.value.getValue(id).advice(repo.profiles.value.first { it.id == id }, credentialLost)
+    private fun lost() = Leftover(platform.baseUrl, setOf("Galaxy"), answerLost = true)
 
     private fun ProfileTasks.failure(id: String) = assertIs<PairState.Failed>(pairing.value[id]).why
 
@@ -156,7 +157,6 @@ class ProfileTasksTest {
         assertEquals(PairState.Done, t.pairing.value[p.id])
         assertEquals(mapOf(p.id to lost()), t.leftovers.value)
         assertEquals(mapOf(p.id to lost()), tasks().leftovers.value, "also after a restart")
-        assertEquals(Leftover.Advice.KEEP_NEWEST, t.advice(p.id))
         t.leftoverChecked(p.id)
         assertTrue(t.leftovers.value.isEmpty())
         assertTrue(journal.all().isEmpty())
@@ -190,11 +190,10 @@ class ProfileTasksTest {
         val next = tasks()
         assertNull(next.pairing.value[p.id])
         assertEquals(mapOf(p.id to lost()), next.leftovers.value)
-        assertEquals(Leftover.Advice.REVOKE_ANY, next.advice(p.id))
         next.leftoverChecked(p.id)
 
         // Ended right after the Profile was stored, before the journal was cleared: it did pair.
-        journal.put(p.id, PairJournal.Entry(platform.baseUrl, running = PairJournal.Running(null, credentialLost = false)))
+        journal.put(p.id, PairJournal.Entry(platform.baseUrl, running = PairJournal.Running(null, credentialLost = false, "Galaxy")))
         gate = null
         connections().pair(p.id, "AAAA-BBBB", "Galaxy")
         assertTrue(tasks().leftovers.value.isEmpty())
@@ -202,20 +201,20 @@ class ProfileTasksTest {
 
         // The same for pairing again: the Device id tells the old pairing from the new one.
         val old = repo.profiles.value.single().connection!!.deviceId
-        journal.put(p.id, PairJournal.Entry(platform.baseUrl, running = PairJournal.Running(old, credentialLost = false)))
-        assertEquals(mapOf(p.id to lost(old)), tasks().leftovers.value)
+        journal.put(p.id, PairJournal.Entry(platform.baseUrl, running = PairJournal.Running(old, credentialLost = false, "Galaxy")))
+        assertEquals(mapOf(p.id to lost()), tasks().leftovers.value)
 
         // The same again after a credential that was lost: paired since, so the old Device is the extra one.
-        journal.put(p.id, PairJournal.Entry(platform.baseUrl, running = PairJournal.Running("dev-0", credentialLost = true)))
-        assertEquals(mapOf(p.id to Leftover(platform.baseUrl, "dev-0", answerLost = false, replaced = true)), tasks().leftovers.value)
+        journal.put(p.id, PairJournal.Entry(platform.baseUrl, running = PairJournal.Running("dev-0", credentialLost = true, "Galaxy", oldName = "Old")))
+        assertEquals(mapOf(p.id to Leftover(platform.baseUrl, setOf("Old"), answerLost = false, replaced = true)), tasks().leftovers.value)
 
         // Of a Profile removed meanwhile, the note stays (qa-91 S1).
-        journal.put("gone", PairJournal.Entry(custom.baseUrl, running = PairJournal.Running(null, credentialLost = false)))
+        journal.put("gone", PairJournal.Entry(custom.baseUrl, running = PairJournal.Running(null, credentialLost = false, "Galaxy")))
         val after = tasks()
         assertFalse("gone" in after.leftovers.value)
         assertFalse("gone" in journal.all())
-        assertEquals(setOf(custom.baseUrl), after.elsewhere.value)
-        assertEquals(setOf(custom.baseUrl), tasks().elsewhere.value, "also after another restart")
+        assertEquals(mapOf(custom.baseUrl to setOf("Galaxy")), after.elsewhere.value)
+        assertEquals(mapOf(custom.baseUrl to setOf("Galaxy")), tasks().elsewhere.value, "also after another restart")
     }
 
     @Test
@@ -295,8 +294,8 @@ class ProfileTasksTest {
         assertEquals(RemoveState.Removed(deviceStillListed = true), again.removing.value[p.id])
         assertTrue(again.leftovers.value.isEmpty())
         assertFalse(repo.profiles.value.single().id == p.id)
-        assertEquals(setOf(platform.baseUrl), again.elsewhere.value)
-        assertEquals(setOf(platform.baseUrl), tasks().elsewhere.value, "until the user has read it")
+        assertEquals(mapOf(platform.baseUrl to setOf("Galaxy")), again.elsewhere.value)
+        assertEquals(mapOf(platform.baseUrl to setOf("Galaxy")), tasks().elsewhere.value, "until the user has read it")
         again.elsewhereRead(platform.baseUrl)
         assertTrue(again.elsewhere.value.isEmpty())
         assertTrue(journal.all().isEmpty())
@@ -323,8 +322,8 @@ class ProfileTasksTest {
         gate!!.complete(Unit)
         advanceUntilIdle()
         assertEquals(RemoveState.Removed(deviceStillListed = true), t.removing.value[p.id])
-        assertEquals(setOf(platform.baseUrl), t.elsewhere.value)
-        assertEquals(setOf(platform.baseUrl), tasks().elsewhere.value)
+        assertEquals(mapOf(platform.baseUrl to setOf("Galaxy")), t.elsewhere.value)
+        assertEquals(mapOf(platform.baseUrl to setOf("Galaxy")), tasks().elsewhere.value)
         assertEquals(1, journal.all().size, "nothing under the Profile's own id")
     }
 
@@ -360,7 +359,7 @@ class ProfileTasksTest {
         held!!()
         advanceUntilIdle()
         assertEquals(RemoveState.Removed(deviceStillListed = true), t.removing.value[p.id])
-        assertEquals(setOf(platform.baseUrl), t.elsewhere.value)
+        assertEquals(mapOf(platform.baseUrl to setOf("Galaxy")), t.elsewhere.value)
     }
 
     @Test
@@ -389,7 +388,7 @@ class ProfileTasksTest {
         unpairAnswer = ApiResult.Unreachable("ConnectException")
         t.remove(p.id, evenIfUnpairFails = true)
         advanceUntilIdle()
-        assertEquals(setOf(platform.baseUrl), tasks().elsewhere.value)
+        assertEquals(mapOf(platform.baseUrl to setOf("Galaxy")), tasks().elsewhere.value)
     }
 
     @Test
@@ -408,31 +407,83 @@ class ProfileTasksTest {
         pairAnswer = works
         t.pair(p.id, "AAAA-CCCC", "Galaxy")
         advanceUntilIdle()
-        assertEquals(mapOf(p.id to Leftover(platform.baseUrl, "dev-1", answerLost = false, replaced = true)), t.leftovers.value)
+        assertEquals(mapOf(p.id to Leftover(platform.baseUrl, setOf("Galaxy"), answerLost = false, replaced = true)), t.leftovers.value)
         assertEquals(t.leftovers.value, tasks().leftovers.value)
-        assertEquals(Leftover.Advice.KEEP_NEWEST, t.advice(p.id))
     }
 
     @Test
-    fun `which Device to revoke, after a revoke and a lost answer (qa-91 S5)`() = runTest {
+    fun `the note names every Device that can be the extra one (T4_56)`() = runTest {
+        val p = repo.ensureDefaultProfile("main")
+        val t = tasks()
+        val works = pairAnswer
+        pairAnswer = { ApiResult.Unreachable("SocketTimeoutException", maybeReceived = true) }
+        t.pair(p.id, "K7QM-2XP4", "Galaxy")
+        advanceUntilIdle()
+        t.pair(p.id, "AAAA-BBBB", "Shop phone")
+        advanceUntilIdle()
+        assertEquals(setOf("Galaxy", "Shop phone"), t.leftovers.value.getValue(p.id).names)
+        assertEquals(t.leftovers.value, tasks().leftovers.value)
+        pairAnswer = works
+        t.pair(p.id, "AAAA-CCCC", "Third")
+        advanceUntilIdle()
+        assertEquals(setOf("Galaxy", "Shop phone"), t.leftovers.value.getValue(p.id).names, "not the one in use")
+        unpairAnswer = ApiResult.Unreachable("ConnectException")
+        t.remove(p.id, evenIfUnpairFails = true)
+        advanceUntilIdle()
+        assertEquals(mapOf(platform.baseUrl to setOf("Galaxy", "Shop phone", "Third")), t.elsewhere.value)
+        assertEquals(t.elsewhere.value, tasks().elsewhere.value)
+    }
+
+    /** "The last contact is never" tells the extra Device from this phone's own only once that one was heard of. */
+    @Test
+    fun `paired with a note left, the new Device is heard of at once (T4_56)`() = runTest {
         val p = repo.ensureDefaultProfile("main")
         val t = tasks()
         t.pair(p.id, "K7QM-2XP4", "Galaxy")
         advanceUntilIdle()
-        repo.update(p.id) { it.copy(connection = it.connection!!.copy(revokedAt = now)) }
+        assertEquals(0, cardsCalls, "nothing to tell apart")
         val works = pairAnswer
+        repo.update(p.id) { it.copy(connection = it.connection!!.copy(revokedAt = now)) }
         pairAnswer = { ApiResult.Unreachable("SocketTimeoutException", maybeReceived = true) }
         t.pair(p.id, "AAAA-BBBB", "Galaxy")
         advanceUntilIdle()
-        assertEquals(Leftover.Advice.REVOKE_ANY, t.advice(p.id), "this Profile's own Device is the revoked one")
-        // The 401 came from elsewhere, and "try again" worked: the old pairing is the one in use.
-        repo.update(p.id) { it.copy(connection = it.connection!!.copy(revokedAt = null)) }
-        assertEquals(Leftover.Advice.REVOKE_NEWER, t.advice(p.id))
-        assertEquals(Leftover.Advice.REVOKE_ANY, t.advice(p.id, credentialLost = true))
+        assertEquals(0, cardsCalls)
         pairAnswer = works
         t.pair(p.id, "AAAA-CCCC", "Galaxy")
         advanceUntilIdle()
-        assertEquals(Leftover.Advice.KEEP_NEWEST, t.advice(p.id))
+        assertEquals(1, cardsCalls)
+        assertNull(t.refreshing.value[p.id], "the user didn't ask for it")
+    }
+
+    @Test
+    fun `a revoked pairing that a new one replaces is unpaired once, whatever the answer (T4_56)`() = runTest {
+        val p = repo.ensureDefaultProfile("main")
+        val t = tasks()
+        t.pair(p.id, "K7QM-2XP4", "Galaxy")
+        advanceUntilIdle()
+        val old = credentials.stored(p.id)!!
+        fun revoke() = repo.update(p.id) { it.copy(connection = it.connection!!.copy(revokedAt = now)) }
+        revoke()
+        // Refused: the old pairing stays, and so may its Device.
+        val works = pairAnswer
+        pairAnswer = { ApiResult.Error(422, ErrorCode.PAIRING_INVALID, "") }
+        t.pair(p.id, "AAAA-BBBB", "Galaxy")
+        advanceUntilIdle()
+        assertEquals(0, unpairs)
+        pairAnswer = works
+        for (answer in listOf(ApiResult.Ok(Unit), ApiResult.Error(401, ErrorCode.UNAUTHORIZED, ""), ApiResult.Unreachable("ConnectException"))) {
+            unpairs = 0
+            unpairAnswer = answer
+            t.pair(p.id, "AAAA-CCCC", "Galaxy")
+            advanceUntilIdle()
+            assertEquals(1, unpairs, answer.toString())
+            val now = repo.profiles.value.single()
+            assertTrue(now.paired && !now.revoked, "a 401 for the old pairing says nothing about the new one")
+            assertEquals(PairState.Done, t.pairing.value[p.id])
+            assertTrue(t.leftovers.value.isEmpty())
+            revoke()
+        }
+        assertTrue(old in usedForUnpair, "with the credential it had")
     }
 
     @Test
@@ -444,12 +495,11 @@ class ProfileTasksTest {
         t.pair(p.id, "K7QM-2XP4", "Galaxy")
         advanceUntilIdle()
         connections().setUp(p.id, "main", custom)
-        assertEquals(Leftover.Advice.REVOKE_ANY, t.advice(p.id))
         pairAnswer = works
         t.pair(p.id, "x", "Galaxy")
         advanceUntilIdle()
         assertTrue(t.leftovers.value.isEmpty())
-        assertEquals(setOf(platform.baseUrl), t.elsewhere.value)
+        assertEquals(mapOf(platform.baseUrl to setOf("Galaxy")), t.elsewhere.value)
     }
 
     @Test
@@ -501,7 +551,7 @@ class ProfileTasksTest {
     }
 
     @Test
-    fun `another Profile's Device at the same service is never the one to revoke (qa-91 N2)`() = runTest {
+    fun `another Profile's Device in use at the same service is known (qa-91 N2)`() = runTest {
         val a = repo.ensureDefaultProfile("main")
         val b = repo.add("two", platform)
         val t = tasks()
@@ -511,17 +561,11 @@ class ProfileTasksTest {
         pairAnswer = { ApiResult.Unreachable("SocketTimeoutException", maybeReceived = true) }
         t.pair(b.id, "AAAA-BBBB", "Galaxy")
         advanceUntilIdle()
-        fun advice(): Leftover.Advice = t.leftovers.value.getValue(b.id).let { note ->
-            note.advice(repo.profiles.value.first { it.id == b.id }, credentialLost = false, repo.profiles.value.worksAt(note.service, exceptId = b.id))
-        }
-        assertEquals(Leftover.Advice.SPARE_OTHERS, advice())
         pairAnswer = works
         t.pair(b.id, "AAAA-CCCC", "Galaxy")
         advanceUntilIdle()
-        assertEquals(Leftover.Advice.SPARE_OTHERS, advice())
         // The other one's Device doesn't work any more, or is somewhere else.
         repo.update(a.id) { it.copy(connection = it.connection!!.copy(revokedAt = now)) }
-        assertEquals(Leftover.Advice.KEEP_NEWEST, advice())
         assertFalse(repo.profiles.value.worksAt(custom.baseUrl))
         assertFalse(repo.profiles.value.worksAt(platform.baseUrl, exceptId = b.id))
         assertTrue(repo.profiles.value.worksAt(platform.baseUrl))

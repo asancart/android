@@ -161,7 +161,7 @@ private fun ProfileCardView(profile: ProfileCard, actions: HomeActions, onToggle
                         append(profile.shopName ?: notConnected)
                         append(" · ")
                         // Host stays LTR inside the RTL line (U+2066..U+2069 isolate it).
-                        withStyle(SpanStyle(fontFamily = FontFamily.Monospace, fontSize = 12.sp)) { append("\u2066${profile.host}\u2069") }
+                        withStyle(SpanStyle(fontFamily = FontFamily.Monospace, fontSize = 12.sp)) { append("\u2066${breakable(profile.host)}\u2069") }
                     },
                     style = AcTheme.type.caption,
                     color = c.muted,
@@ -260,3 +260,6 @@ internal fun describe(e: SendError): String = when (e) {
     // Status 0: no request failed, the phone couldn't write its own state down.
     is SendError.Answer -> if (e.httpStatus == 0) stringResource(R.string.error_phone_storage) else e.message.ifBlank { stringResource(R.string.error_http, PersianFormat.digits(e.httpStatus.toString())) }
 }
+
+/** At large text a host with a port is longer than its line: it breaks before the port or a dot, never inside a number (T4.56). */
+internal fun breakable(host: String): String = host.replace(".", "\u200B.").replace(":", "\u200B:")

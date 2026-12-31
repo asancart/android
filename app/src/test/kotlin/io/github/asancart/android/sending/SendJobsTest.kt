@@ -1,14 +1,15 @@
 package io.github.asancart.android.sending
 
-import android.app.job.JobInfo
 import android.app.job.JobScheduler
 import android.content.BroadcastReceiver
 import android.content.Intent
+import android.net.NetworkCapabilities
 import io.github.asancart.android.AsancartApp
 import io.github.asancart.android.core.time.DeviceClock
 import io.github.asancart.android.core.time.Moment
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -42,7 +43,11 @@ class SendJobsTest {
         assertEquals(mapOf(a to 600L), pending())
         val job = scheduler.allPendingJobs.single()
         assertTrue(job.isPersisted)
-        assertEquals(JobInfo.NETWORK_TYPE_ANY, @Suppress("DEPRECATION") job.networkType)
+        // Also one Android couldn't validate: Google out of reach doesn't mean that the target is (T4.56).
+        val network = job.requiredNetwork!!
+        assertTrue(network.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET))
+        assertFalse(network.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED))
+        assertFalse("a VPN will do", network.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN))
         // About the same time: not written again. Another time, also from a new process: replaced.
         elapsed += 2_000
         j.set(min(10))

@@ -70,7 +70,7 @@ class SendingDeviceTest {
         jobs.set(Duration.ofMinutes(10))
         val job = pending().single()
         assertTrue(job.isPersisted)
-        if (Build.VERSION.SDK_INT >= 28) assertNotNull(job.requiredNetwork) else assertEquals(JobInfo.NETWORK_TYPE_ANY, @Suppress("DEPRECATION") job.networkType)
+        if (Build.VERSION.SDK_INT >= 28) assertNotNull(job.requiredNetwork) else assertEquals(JobInfo.NETWORK_TYPE_NONE, @Suppress("DEPRECATION") job.networkType)
         assertEquals(Duration.ofMinutes(10).toMillis(), job.minLatencyMillis)
         assertEquals(SendJobService::class.java.name, job.service.className)
 

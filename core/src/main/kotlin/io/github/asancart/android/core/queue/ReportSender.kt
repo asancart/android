@@ -229,6 +229,10 @@ data class QueueStatus(
  * many phones don't retry in step. A `Retry-After` that is longer is waited out, up to
  * [MAX_RETRY_AFTER]: a wrong one must not park a queue. An unreachable target waits at most 5
  * minutes: the app also sends at once when the network returns (REQ-APP-013).
+ *
+ * A `429` with a short `Retry-After` is a busy moment, not an outage (REQ-DEV-036, T10.40): the first
+ * [QUICK_TRIES] waits are that long plus a random part, which doubles, so phones refused together
+ * don't come back together. If it goes on, the backoff starts from its beginning.
  */
 object Backoff {
     val FIRST: Duration = Duration.ofSeconds(30)
@@ -237,14 +241,26 @@ object Backoff {
     /** Within a heartbeat interval and well inside a Session's 15 minutes (my call, T4.4 review). */
     val MAX_RETRY_AFTER: Duration = Duration.ofMinutes(5)
 
+    const val QUICK_TRIES = 3
+
+    /** The random part of the first quick wait is at most this long. */
+    val QUICK_SPREAD: Duration = Duration.ofSeconds(5)
+
     private const val JITTER = 0.2
 
     /** The wait after the [failures]th failure in a row; [longest] caps the backoff, not a `Retry-After`. */
     fun delay(failures: Int, error: SendError?, random: Random = Random.Default, longest: Duration = MAX): Duration {
         val cap = minOf(longest, if (error is SendError.Unreachable) MAX_UNREACHABLE else MAX)
-        val base = minOf(FIRST.multipliedBy(1L shl (failures - 1).coerceIn(0, 16)), cap)
+        val asked = retryAfter(error)
+        val busy = error is SendError.Answer && error.httpStatus == 429 && !asked.isZero && asked <= FIRST
+        if (busy && failures <= QUICK_TRIES) {
+            val spread = QUICK_SPREAD.multipliedBy(1L shl (failures - 1).coerceAtLeast(0))
+            return asked.plusMillis((spread.toMillis() * random.nextDouble()).toLong())
+        }
+        val n = if (busy) failures - QUICK_TRIES else failures
+        val base = minOf(FIRST.multipliedBy(1L shl (n - 1).coerceIn(0, 16)), cap)
         val jittered = Duration.ofMillis((base.toMillis() * (1 - JITTER + 2 * JITTER * random.nextDouble())).toLong())
-        return maxOf(jittered, retryAfter(error))
+        return maxOf(jittered, asked)
     }
 
     /** [error]'s `Retry-After`, at most [MAX_RETRY_AFTER]; zero when it has none, or a negative one. */

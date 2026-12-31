@@ -6,6 +6,9 @@ import android.app.job.JobScheduler
 import android.app.job.JobService
 import android.content.ComponentName
 import android.content.Context
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
+import android.os.Build
 import android.os.PersistableBundle
 import io.github.asancart.android.AsancartApp
 import io.github.asancart.android.core.time.DeviceClock
@@ -16,6 +19,11 @@ import java.util.Collections
  * The JobScheduler jobs that wake the app to send (T4.4): the framework's scheduler, no Google Play
  * Services (REQ-APP-041). Persisted, so they survive a reboot (RECEIVE_BOOT_COMPLETED), and they need
  * a network, so they wait out airplane mode and run when the network returns (REQ-APP-013).
+ *
+ * Any network, also one Android could not validate (T4.56): it validates by reaching Google's servers, and
+ * the target can be reached where those can't. `setRequiredNetworkType` waits for a validated one, for
+ * ever if need be. Before Android 9 there is no other condition, so there the job has none: without a
+ * network it fails at once and backs off.
  *
  * Replacing or cancelling a job that runs stops it (T4.35 found that with ACRA's), and a job that just
  * started this process runs before the app hears of it. So there are two ids: the next wake-up goes to
@@ -100,19 +108,24 @@ open class SendJobs(private val context: Context, private val clock: DeviceClock
     private fun schedule(s: JobScheduler, id: Int, delay: Duration) {
         val now = clock.now()
         val job = JobInfo.Builder(id, ComponentName(context, SendJobService::class.java))
-            .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
             .setPersisted(true)
             .setMinimumLatency(delay.toMillis().coerceAtLeast(0))
             .setExtras(PersistableBundle().apply {
                 putLong(DUE, now.elapsedMs + delay.toMillis())
                 putInt(BOOT, now.boot)
             })
+            .apply { if (Build.VERSION.SDK_INT >= 28) setRequiredNetwork(ANY_NETWORK) }
             .build()
         if (s.schedule(job) == JobScheduler.RESULT_SUCCESS) ended -= id
     }
 
     companion object {
         val JOB_IDS = listOf(4_004, 4_005)
+
+        /** Internet, through a VPN too. */
+        private val ANY_NETWORK: NetworkRequest by lazy {
+            NetworkRequest.Builder().addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN).build()
+        }
         private const val DUE = "due_elapsed_ms"
         private const val BOOT = "boot"
         private val SAME: Duration = Duration.ofSeconds(5)

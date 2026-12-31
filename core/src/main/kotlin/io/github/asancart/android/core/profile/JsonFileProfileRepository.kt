@@ -37,32 +37,38 @@ import java.util.UUID
  * is kept as `<name>.bad` and the app starts with no Profiles ([onUnreadable]), then creates its
  * default one (REQ-APP-021).
  */
-class JsonFileProfileRepository(
+class JsonFileProfileRepository private constructor(
     private val file: File,
     platform: ApiTarget,
-    newId: () -> String = { UUID.randomUUID().toString() },
-    onUnreadable: (Exception) -> Unit = {},
-) : ListProfileRepository(platform, newId, load(file, platform, onUnreadable)) {
+    newId: () -> String,
+    stored: ProfileJson.Stored,
+) : ListProfileRepository(platform, newId, stored.profiles, stored.removed) {
+    constructor(
+        file: File,
+        platform: ApiTarget,
+        newId: () -> String = { UUID.randomUUID().toString() },
+        onUnreadable: (Exception) -> Unit = {},
+    ) : this(file, platform, newId, load(file, platform, onUnreadable))
 
-    override fun persist(profiles: List<Profile>) {
+    override fun persist(profiles: List<Profile>, removed: Set<String>) {
         file.parentFile?.mkdirs()
         val tmp = File(file.path + ".tmp")
         FileOutputStream(tmp).use { out ->
-            out.write(ProfileJson.encode(profiles).toByteArray(Charsets.UTF_8))
+            out.write(ProfileJson.encode(profiles, removed).toByteArray(Charsets.UTF_8))
             out.fd.sync()
         }
         if (!tmp.renameTo(file)) throw IOException("could not replace ${file.name}")
     }
 
     private companion object {
-        fun load(file: File, platform: ApiTarget, onUnreadable: (Exception) -> Unit): List<Profile> {
-            if (!file.exists()) return emptyList()
+        fun load(file: File, platform: ApiTarget, onUnreadable: (Exception) -> Unit): ProfileJson.Stored {
+            if (!file.exists()) return ProfileJson.Stored()
             return try {
                 ProfileJson.decode(file.readText(Charsets.UTF_8), platform)
             } catch (e: Exception) {
                 file.renameTo(File(file.path + ".bad"))
                 onUnreadable(e)
-                emptyList()
+                ProfileJson.Stored()
             }
         }
     }
@@ -72,16 +78,23 @@ class JsonFileProfileRepository(
 object ProfileJson {
     private const val VERSION = 1
 
-    fun encode(profiles: List<Profile>): String = buildJsonObject {
+    /** [removed]: [ProfileRepository.removed]; a file from before T4.56 has none. */
+    class Stored(val profiles: List<Profile> = emptyList(), val removed: Set<String> = emptySet())
+
+    fun encode(profiles: List<Profile>, removed: Set<String> = emptySet()): String = buildJsonObject {
         put("version", VERSION)
         putJsonArray("profiles") { profiles.forEach { add(profile(it)) } }
+        putJsonArray("removed") { removed.forEach { add(it) } }
     }.toString()
 
     /** [platform] is the address a PLATFORM target gets: the build's, never a stored one. */
-    fun decode(text: String, platform: ApiTarget): List<Profile> {
+    fun decode(text: String, platform: ApiTarget): Stored {
         val root = Json.parseToJsonElement(text).jsonObject
         require(root["version"]?.jsonPrimitive?.int == VERSION) { "unknown profiles version" }
-        return root["profiles"]!!.jsonArray.map { profile(it.jsonObject, platform) }
+        return Stored(
+            root["profiles"]!!.jsonArray.map { profile(it.jsonObject, platform) },
+            (root["removed"] as? JsonArray).orEmpty().map { it.jsonPrimitive.content }.toSet(),
+        )
     }
 
     private fun profile(p: Profile): JsonObject = buildJsonObject {
