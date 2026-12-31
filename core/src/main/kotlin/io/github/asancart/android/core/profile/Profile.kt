@@ -76,9 +76,17 @@ data class Connection(
     val shop: ShopRef,
     val cards: List<Card>,
     val banks: List<Bank>,
+    /**
+     * Cards that Card Bindings name and the last Cards answer left out, e.g. a disabled one, as last
+     * received: their banks and numbers still count (REQ-APP-007).
+     */
+    val absentCards: List<Card> = emptyList(),
     /** When a `401` marked the Profile revoked (REQ-APP-030); null while the credential works. */
     val revokedAt: Instant? = null,
-)
+) {
+    /** The Card with [cardKey], also one the last answer left out; null when nothing is known of it. */
+    fun knownCard(cardKey: String): Card? = cards.firstOrNull { it.cardKey == cardKey } ?: absentCards.firstOrNull { it.cardKey == cardKey }
+}
 
 /**
  * A Card Binding (REQ-APP-002): an SMS sender and a Parser Template mapped to one or more Card Keys

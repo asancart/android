@@ -32,7 +32,8 @@ class JsonFileProfileRepositoryTest {
             deviceId = "dev-1",
             deviceName = "Galaxy A54",
             shop = ShopRef("s1", "کافه نارنج"),
-            cards = listOf(Card("c1", "ck_1", "6037 99•• •••• 4821", "melli")),
+            cards = listOf(Card("c1", "ck_1", "6037 99•• •••• 4821", "melli", smsBankIds = listOf("melli", "saman"))),
+            absentCards = listOf(Card("c3", "ck_3", "6037 99•• •••• 1111", "melli")),
             banks = listOf(Bank("melli", "بانک ملی", listOf("reference"))),
             revokedAt = Instant.parse("2026-11-17T08:00:00Z"),
         ),
@@ -74,5 +75,15 @@ class JsonFileProfileRepositoryTest {
         assertTrue(reported)
         assertTrue(repo.profiles.value.isEmpty())
         assertTrue(File(dir, "profiles.json.bad").exists())
+    }
+
+    @Test
+    fun `a file from before sms_bank_ids and absent_cards is read (T4_23)`() {
+        JsonFileProfileRepository(file, platform).save(full)
+        file.writeText(file.readText().replace(Regex(",\"sms_bank_ids\":\\[[^]]*]"), "").replace(Regex("\"absent_cards\":\\[[^]]*],"), ""))
+        assertFalse("sms_bank_ids" in file.readText() || "absent_cards" in file.readText())
+        val c = JsonFileProfileRepository(file, platform).profiles.value.single().connection!!
+        assertEquals(setOf("melli"), c.cards.single().smsBanks)
+        assertTrue(c.absentCards.isEmpty())
     }
 }

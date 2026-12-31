@@ -2,20 +2,24 @@ package io.github.asancart.android.capture
 
 import io.github.asancart.android.core.capture.CaptureDecision
 import io.github.asancart.android.core.capture.SmsProcessor
+import io.github.asancart.android.core.capture.UnparsedReason
 import io.github.asancart.android.core.capture.UnparsedSms
 import io.github.asancart.android.core.deviceapi.ApiResult
 import io.github.asancart.android.core.deviceapi.DeviceApi
+import io.github.asancart.android.core.profile.CardBinding
+import io.github.asancart.android.core.profile.Profile
 import io.github.asancart.android.core.profile.ProfileRepository
 import io.github.asancart.android.core.queue.TransferReport
 import io.github.asancart.android.core.sms.IncomingSms
 import io.github.asancart.android.core.sms.Normalizer
 import io.github.asancart.android.core.template.DefaultTemplateEngine
-import io.github.asancart.android.core.template.ParserTemplate
 import io.github.asancart.android.core.template.StoredTemplate
+import io.github.asancart.android.core.template.TemplateSchema
 import io.github.asancart.android.core.template.TemplateSync
 import io.github.asancart.android.log.AppLog
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
@@ -66,6 +70,21 @@ class CaptureService(
     /** Pending Transfer Reports per Profile id (REQ-APP-014). */
     val queueSizes: StateFlow<Map<String, Int>> = queueState.asStateFlow()
 
+    private val templatesState = MutableStateFlow<List<StoredTemplate>>(emptyList())
+
+    /** The Parser Templates on the phone, official ones first (REQ-APP-003). */
+    val templates: StateFlow<List<StoredTemplate>> = templatesState.asStateFlow()
+
+    private val loadedState = MutableStateFlow<List<StoredTemplate>?>(null)
+
+    /** As [templates], and null until they were read from the store after a start. */
+    val loadedTemplates: StateFlow<List<StoredTemplate>?> = loadedState.asStateFlow()
+
+    private val refusedState = MutableStateFlow<Set<String>>(emptySet())
+
+    /** The Profiles whose last answered report was refused. */
+    val refused: StateFlow<Set<String>> = refusedState.asStateFlow()
+
     /** Called after a Transfer Report was queued, so sending starts at once (T4.4, REQ-APP-013). */
     @Volatile
     var onQueued: () -> Unit = {}
@@ -100,25 +119,33 @@ class CaptureService(
      */
     fun reread(id: String? = null): Job = scope.launch {
         refreshTemplatesNow()
-        val templates = store.templates().map { it.template }
+        val templates = store.templates()
         val entries = store.unparsed().filter { id == null || it.id == id }
+        val all = capturing()
         var queued = false
         for (u in entries) {
-            val profile = profiles.profiles.value.firstOrNull { it.id == u.profileId } ?: continue
-            when (val d = processor.reread(u.sms, profile, templates)) {
+            if (all.none { it.id == u.profileId }) continue
+            when (val d = processor.reread(u.sms, u.profileId, all, templates)) {
                 is CaptureDecision.Report -> {
+                    if (u.reportId != null && d.doubt != null) {
+                        // Reported once with this doubt; again would only repeat it (REQ-APP-007).
+                        store.insertUnparsed(u.copy(reason = d.doubt!!, templateName = d.templateName, templatesTried = d.templatesTried))
+                        log.info("unparsed_reread", "result" to "unparsed", "reason" to d.doubt)
+                        continue
+                    }
                     // Together: a report queued while its unparsed entry stays could be queued twice.
                     queueing {
                         store.inTransaction {
+                            u.reportId?.let(store::withdraw)
                             store.enqueue(d.profileId, d.report, clock())
-                            store.deleteUnparsed(u.id)
+                            store.insertUnparsed(u.reported(d))
                         }
                     }
                     log.info("unparsed_reread", "result" to "report", "profile_id" to d.profileId, "template" to d.templateName)
                     queued = true
                 }
                 is CaptureDecision.Ignored -> {
-                    store.deleteUnparsed(u.id)
+                    drop(u)
                     log.info("unparsed_reread", "result" to "ignored", "template" to d.templateName)
                 }
                 is CaptureDecision.Unparsed -> {
@@ -132,19 +159,59 @@ class CaptureService(
     }
 
     /**
-     * Stores a custom Parser Template made on the phone (DEC-014), replacing one with the same name.
-     * The template editor (and REQ-APP-015's offer to re-read after saving) builds on this.
+     * Stores a custom Parser Template made on the phone (DEC-014) from its schema v1 [body], replacing
+     * one with the same name; one with errors (REQ-DEV-043) is refused and not stored. The template
+     * editor (and REQ-APP-015's offer to re-read after saving) builds on this.
      */
-    fun saveCustomTemplate(template: ParserTemplate): Job = scope.launch {
-        val id = "custom/" + template.name
-        val others = store.templates().filterNot { it.id == id }
-        store.replaceTemplates(others + StoredTemplate(id, bankId = null, version = 1, custom = true, template = template))
+    suspend fun saveCustomTemplate(body: String): TemplateSchema.Result = withContext(dispatcher) {
+        val result = TemplateSchema.parse(body)
+        if (result is TemplateSchema.Result.Valid) {
+            val id = "custom/" + result.template.name
+            val others = store.templates().filterNot { it.id == id }
+            store.replaceTemplates(others + StoredTemplate(id, bankId = null, version = 1, custom = true, template = result.template))
+            publish()
+        }
+        result
+    }
+
+    /** What a report for [sms] would be if [binding] were the only one; stores and sends nothing (REQ-APP-025). */
+    fun preview(sms: IncomingSms, profile: Profile, binding: CardBinding): CaptureDecision? = processor.preview(sms, profile, binding, templates.value)
+
+    /** The last 30 days of the inbox, newest first; null when it can't be read. */
+    suspend fun recentInbox(): List<IncomingSms>? = withContext(Dispatchers.IO) {
+        if (inbox.lastId() == null) return@withContext null
+        inbox.readSince(InboxMark(clock().minus(RECENT).toEpochMilli(), lastId = null)).asReversed().map { IncomingSms(it.address, it.body, Instant.ofEpochMilli(it.dateMillis)) }
+    }
+
+    /** Fetches new official Parser Templates (REQ-DEV-004), for Card Binding setup. */
+    fun refreshTemplates(): Job = scope.launch {
+        refreshTemplatesNow()
+        publish()
     }
 
     /** «واریز نیست، حذفش کن»: the user says it isn't a deposit. */
-    fun dismiss(id: String): Job = scope.launch {
-        store.deleteUnparsed(id)
+    fun dismiss(u: UnparsedSms): Job = scope.launch {
+        drop(u)
         publish()
+    }
+
+    private val tooLateState = MutableStateFlow(false)
+
+    /** An SMS the user took off the list had a report that may have reached the target before (REQ-APP-015): to be told once. */
+    val tooLate: StateFlow<Boolean> = tooLateState.asStateFlow()
+
+    fun tooLateTold() {
+        tooLateState.value = false
+    }
+
+    /** No deposit after all: the SMS goes, and with it the report it still has in the queue (REQ-APP-007). */
+    private fun drop(u: UnparsedSms) {
+        val late = store.inTransaction {
+            store.deleteUnparsed(u.id)
+            u.reportId?.let(store::recall) ?: false
+        }
+        if (u.reportId != null) log.info("report_recalled", "profile_id" to u.profileId, "result" to if (late) "too_late" else "held_back")
+        if (late) tooLateState.value = true
     }
 
     /** A removed Profile: its queue and unparsed SMS go (REQ-APP-040). */
@@ -184,10 +251,13 @@ class CaptureService(
         val checkpoint = store.meta(CaptureStore.KEY_INBOX_CHECKPOINT)?.toLongOrNull()
         if (checkpoint == null) {
             // First start: SMS from before the app was installed are history, not deposits to report.
+            inbox.lastId()?.let { store.setMeta(CaptureStore.KEY_INBOX_LAST_ID, it.toString()) }
             store.setMeta(CaptureStore.KEY_INBOX_CHECKPOINT, now.toEpochMilli().toString())
             return
         }
-        val rows = inbox.readSince(checkpoint)
+        // Before the rows are read, so one that comes in between is read the next time.
+        val lastId = inbox.lastId()
+        val rows = inbox.readSince(InboxMark(checkpoint, store.meta(CaptureStore.KEY_INBOX_LAST_ID)?.toLongOrNull()))
         var handled = 0
         var queued = false
         for (row in rows) {
@@ -195,12 +265,18 @@ class CaptureService(
             if (h != Handled.SEEN) handled++
             if (h == Handled.QUEUED) queued = true
         }
-        rows.maxOfOrNull { it.dateMillis }?.let { store.setMeta(CaptureStore.KEY_INBOX_CHECKPOINT, it.toString()) }
-        store.pruneSeen(now.minus(SEEN_KEEP))
+        // Never back: a clock set back would bring SMS handled long ago in again.
+        rows.maxOfOrNull { it.dateMillis }?.let { store.setMeta(CaptureStore.KEY_INBOX_CHECKPOINT, maxOf(checkpoint, it).toString()) }
+        if (lastId != null) store.setMeta(CaptureStore.KEY_INBOX_LAST_ID, maxOf(lastId, rows.maxOfOrNull { it.id } ?: 0).toString())
+        store.pruneSeen()
         if (rows.isNotEmpty()) log.info("inbox_rescan", "rows" to rows.size, "handled" to handled)
         publish()
         if (queued) onQueued()
     }
+
+    /** This entry, kept beside the report [d] that went out for it. */
+    private fun UnparsedSms.reported(d: CaptureDecision.Report) =
+        copy(reason = d.doubt ?: UnparsedReason.REFUSED, templateName = d.templateName, templatesTried = d.templatesTried, reportId = d.report.clientReportId)
 
     private enum class Handled { SEEN, DONE, QUEUED }
 
@@ -208,17 +284,22 @@ class CaptureService(
     private fun handleOnce(sms: IncomingSms): Handled {
         val fp = fingerprint(sms)
         if (store.seenNear(fp, sms.receivedAt, SAME_SMS_WINDOW.toMillis())) return Handled.SEEN
-        val templates = store.templates().map { it.template }
-        val decisions = processor.process(sms, profiles.profiles.value, templates)
+        val templates = store.templates()
+        val decisions = processor.process(sms, capturing(), templates)
         // One transaction: a crash before the SMS is marked seen leaves no queued report either, so
         // the next re-scan (REQ-APP-011) queues it once, not again under a new client_report_id.
         val write = {
             store.inTransaction {
                 for (d in decisions) {
+                    fun kept(reason: UnparsedReason, template: String?, tried: List<String>) =
+                        UnparsedSms(UUID.randomUUID().toString(), d.profileId, sms.sender, sms.body, sms.receivedAt, reason, template, tried)
                     when (d) {
-                        is CaptureDecision.Report -> store.enqueue(d.profileId, d.report, clock())
+                        is CaptureDecision.Report -> {
+                            store.enqueue(d.profileId, d.report, clock())
+                            store.insertUnparsed(kept(d.doubt ?: UnparsedReason.REFUSED, d.templateName, d.templatesTried).reported(d))
+                        }
                         is CaptureDecision.Ignored -> Unit
-                        is CaptureDecision.Unparsed -> store.insertUnparsed(UnparsedSms(UUID.randomUUID().toString(), d.profileId, sms.sender, sms.body, sms.receivedAt, d.reason, d.templateName, d.templatesTried))
+                        is CaptureDecision.Unparsed -> store.insertUnparsed(kept(d.reason, d.templateName, d.templatesTried))
                     }
                 }
                 store.markSeen(fp, sms.receivedAt)
@@ -230,7 +311,7 @@ class CaptureService(
         if (reports) queueing(write) else write()
         for (d in decisions) {
             when (d) {
-                is CaptureDecision.Report -> log.info("report_queued", "profile_id" to d.profileId, "template" to d.templateName)
+                is CaptureDecision.Report -> log.info("report_queued", "profile_id" to d.profileId, "template" to d.templateName, "doubt" to d.doubt)
                 is CaptureDecision.Ignored -> log.info("sms_ignored", "profile_id" to d.profileId, "template" to d.templateName)
                 is CaptureDecision.Unparsed -> log.info("sms_unparsed", "profile_id" to d.profileId, "reason" to d.reason)
             }
@@ -238,15 +319,30 @@ class CaptureService(
         return if (reports) Handled.QUEUED else Handled.DONE
     }
 
+    /**
+     * The Profiles, for the check that an SMS came after the switch was turned on. One turned on while the
+     * clock was ahead has a time that is still to come; it is on, and no SMS is dropped for it (T4.40).
+     */
+    private fun capturing(): List<Profile> {
+        val now = clock()
+        return profiles.profiles.value.map { if (it.enabledAt?.isAfter(now) == true) it.copy(enabledAt = null) else it }
+    }
+
     private fun publish() {
+        store.templates().let {
+            templatesState.value = it
+            loadedState.value = it
+        }
         unparsedState.value = store.unparsed()
         queueState.value = store.pendingCounts()
+        refusedState.value = store.lastRefused()
     }
 
     companion object {
         /** The receiver's time and the inbox's stored time of one SMS differ by seconds at most. */
         val SAME_SMS_WINDOW: Duration = Duration.ofMinutes(15)
-        private val SEEN_KEEP: Duration = Duration.ofDays(30)
+
+        private val RECENT: Duration = Duration.ofDays(30)
 
         /** SHA-256 of the normalized sender and the text; the text itself is not stored for it. */
         fun fingerprint(sms: IncomingSms): String {

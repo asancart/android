@@ -27,6 +27,9 @@ object TemplateSchema {
     const val SCHEMA_VERSION = 1
 
     val TOP_LEVEL_KEYS = listOf("schema_version", "name", "sender_patterns", "normalize", "pattern", "flags", "direction", "amount_unit", "priority")
+    /** The longest pattern, in UTF-16 units as sent (REQ-DEV-040). */
+    const val MAX_PATTERN_UNITS = 2_000
+
     val NORMALIZE_KEYS = listOf("bidi_controls", "arabic_letters", "digits", "punctuation", "whitespace", "drop_blank_lines")
 
     /** Named groups the schema allows (REQ-DEV-041). */
@@ -43,6 +46,7 @@ object TemplateSchema {
         UNKNOWN_FIELD("unknownField"),
         SCHEMA_VERSION("schemaVersion"),
         EMPTY("empty"),
+        TOO_LONG("tooLong"),
         NAME_FORMAT("nameFormat"),
         NOT_ANCHORED("notAnchored"),
         DIALECT("dialect"),
@@ -138,6 +142,8 @@ object TemplateSchema {
             patternElement == null -> err("pattern", Code.REQUIRED)
             pattern == null -> err("pattern", Code.TYPE)
             pattern.isEmpty() -> err("pattern", Code.EMPTY)
+            // Alone: such a pattern isn't looked at any further (REQ-DEV-043).
+            pattern.length > MAX_PATTERN_UNITS -> err("pattern", Code.TOO_LONG)
             else -> {
                 if (!isAnchored(pattern)) err("pattern", Code.NOT_ANCHORED)
                 try {

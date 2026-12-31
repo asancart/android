@@ -35,6 +35,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.asancart.android.LocalAppContainer
 import io.github.asancart.android.R
 import io.github.asancart.android.core.heartbeat.Beat
+import io.github.asancart.android.core.profile.ActivationBlocker
 import io.github.asancart.android.core.queue.ReportSender
 import io.github.asancart.android.core.queue.SendError
 import io.github.asancart.android.ui.components.AcBanner
@@ -68,6 +69,9 @@ fun homeViewModel(): HomeViewModel {
             container.sending.states,
             container.connections::credentialLost,
             container.sending::test,
+            container.capture.loadedTemplates,
+            container.sending::heartbeatChanged,
+            container.capture.refused,
         )
     }
 }
@@ -176,12 +180,15 @@ private fun ProfileCardView(profile: ProfileCard, actions: HomeActions, onToggle
         when {
             profile.revoked -> AcBanner(R.drawable.ic_lock, stringResource(R.string.profile_revoked_title), tone = Tone.BAD, body = stringResource(R.string.profile_revoked_body))
             profile.credentialLost -> AcBanner(R.drawable.ic_lock, stringResource(R.string.profile_credential_lost_title), tone = Tone.BAD, body = stringResource(R.string.profile_credential_lost_body))
+            profile.enabled && ActivationBlocker.SMS_PERMISSION_MISSING in profile.blockers -> AcBanner(R.drawable.ic_sms, stringResource(R.string.home_sms_missing), tone = Tone.BAD)
             profile.queueError != null -> Text(
                 stringResource(R.string.profile_queue_error, describe(profile.queueError)),
                 style = AcTheme.type.small,
                 color = c.muted,
             )
+            profile.enabled && profile.signalError != null -> Text(stringResource(R.string.profile_signal_error, describe(profile.signalError)), style = AcTheme.type.small, color = c.muted)
         }
+        if (profile.repairs.isNotEmpty()) AcBanner(R.drawable.ic_info, stringResource(R.string.home_repair_title), body = stringResource(R.string.home_repair_body))
         val showChips = profile.boundCards.isNotEmpty() || !profile.enabled
         if (showChips) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {

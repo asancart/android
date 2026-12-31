@@ -19,12 +19,14 @@ import io.github.asancart.android.core.time.Moment
 import io.github.asancart.android.core.time.Wait
 import java.time.Duration
 import java.time.Instant
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Capture data on the phone, in app-private storage (backups are off): the unparsed list
  * (REQ-APP-015), the outgoing queue (REQ-APP-013) with the reports it sent and each Profile's send
  * and heartbeat state (T4.4), fingerprints of handled SMS, the Parser Templates and the inbox
- * checkpoint (REQ-APP-011). SMS text is kept only for unparsed SMS and never leaves the Device
+ * checkpoint (REQ-APP-011). SMS text is kept only for unparsed SMS and for reported ones until
+ * their answer, and never leaves the Device
  * (DEC-003).
  *
  * [name] null keeps the database in memory (tests).
@@ -33,11 +35,11 @@ class CaptureStore(context: Context, name: String? = "capture.db") : SQLiteOpenH
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
             "CREATE TABLE unparsed (id TEXT PRIMARY KEY, profile_id TEXT NOT NULL, sender TEXT NOT NULL, body TEXT NOT NULL, " +
-                "received_at INTEGER NOT NULL, reason TEXT NOT NULL, template_name TEXT, templates_tried TEXT NOT NULL)",
+                "received_at INTEGER NOT NULL, reason TEXT NOT NULL, template_name TEXT, templates_tried TEXT NOT NULL, report_id TEXT)",
         )
         db.execSQL(
             "CREATE TABLE outgoing (client_report_id TEXT PRIMARY KEY, profile_id TEXT NOT NULL, card_keys TEXT NOT NULL, " +
-                "amount INTEGER NOT NULL, sms_time INTEGER NOT NULL, reference TEXT, created_at INTEGER NOT NULL)",
+                "amount INTEGER NOT NULL, sms_time INTEGER NOT NULL, reference TEXT, created_at INTEGER NOT NULL, bank_id TEXT, tries INTEGER NOT NULL DEFAULT 0)",
         )
         db.execSQL("CREATE TABLE seen (fingerprint TEXT NOT NULL, received_at INTEGER NOT NULL)")
         db.execSQL("CREATE INDEX seen_fingerprint ON seen (fingerprint)")
@@ -47,6 +49,11 @@ class CaptureStore(context: Context, name: String? = "capture.db") : SQLiteOpenH
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        if (oldVersion < 4) {
+            if (!hasColumn(db, "unparsed", "report_id")) db.execSQL("ALTER TABLE unparsed ADD COLUMN report_id TEXT")
+            if (!hasColumn(db, "outgoing", "bank_id")) db.execSQL("ALTER TABLE outgoing ADD COLUMN bank_id TEXT")
+        }
+        if (oldVersion < 5 && !hasColumn(db, "outgoing", "tries")) db.execSQL("ALTER TABLE outgoing ADD COLUMN tries INTEGER NOT NULL DEFAULT 0")
         if (oldVersion < 2) {
             createSendTables(db)
         } else if (!hasColumn(db, "profile_state", "retry")) {
@@ -103,8 +110,8 @@ class CaptureStore(context: Context, name: String? = "capture.db") : SQLiteOpenH
         writableDatabase.delete("unparsed", "id = ?", arrayOf(id))
     }
 
-    /** Newest first. */
-    fun unparsed(): List<UnparsedSms> = readableDatabase.query("unparsed", null, null, null, null, null, "received_at DESC").use { c ->
+    /** Newest first; without the SMS of reports still to be answered, kept in case the target refuses them ([UnparsedReason.REFUSED]). */
+    fun unparsed(): List<UnparsedSms> = readableDatabase.query("unparsed", null, NOT_WAITING, null, null, null, "received_at DESC").use { c ->
         buildList {
             while (c.moveToNext()) {
                 add(
@@ -117,6 +124,7 @@ class CaptureStore(context: Context, name: String? = "capture.db") : SQLiteOpenH
                         reason = UnparsedReason.valueOf(c.getString(c.getColumnIndexOrThrow("reason"))),
                         templateName = c.getString(c.getColumnIndexOrThrow("template_name")),
                         templatesTried = c.getString(c.getColumnIndexOrThrow("templates_tried")).split('\n').filter { it.isNotEmpty() },
+                        reportId = c.getString(c.getColumnIndexOrThrow("report_id")),
                     ),
                 )
             }
@@ -132,6 +140,7 @@ class CaptureStore(context: Context, name: String? = "capture.db") : SQLiteOpenH
         put("reason", reason.name)
         put("template_name", templateName)
         put("templates_tried", templatesTried.joinToString("\n"))
+        put("report_id", reportId)
     }
 
     // Outgoing queue, one per Profile (REQ-APP-013)
@@ -144,10 +153,44 @@ class CaptureStore(context: Context, name: String? = "capture.db") : SQLiteOpenH
             put("amount", report.amount)
             put("sms_time", report.smsTime.toEpochMilli())
             put("reference", report.reference)
+            put("bank_id", report.bankId)
             put("created_at", now.toEpochMilli())
         }
         writableDatabase.insertWithOnConflict("outgoing", null, v, SQLiteDatabase.CONFLICT_IGNORE)
     }
+
+    /** Takes a report not sent yet out of the queue: a new one replaces it (REQ-APP-015 re-read). */
+    fun withdraw(clientReportId: String) {
+        writableDatabase.delete("outgoing", "client_report_id = ?", arrayOf(clientReportId))
+    }
+
+    /** Reports taken back while they may have been on their way: their answer still counts as sent ([settle]). */
+    private val recalled: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+    /**
+     * Takes a report back for good, as the user says that it is no deposit. True: it may have reached the
+     * target before, so it isn't held back for sure.
+     */
+    fun recall(clientReportId: String): Boolean = inTransaction {
+        val tries = readableDatabase.rawQuery("SELECT tries FROM outgoing WHERE client_report_id = ?", arrayOf(clientReportId)).use { c -> if (c.moveToFirst()) c.getInt(0) else null }
+        withdraw(clientReportId)
+        when (tries) {
+            null -> readableDatabase.rawQuery("SELECT 1 FROM sent WHERE client_report_id = ? AND result <> ?", arrayOf(clientReportId, ReportResult.Outcome.REJECTED.name)).use { it.moveToFirst() }
+            0 -> false
+            else -> true.also { recalled += clientReportId }
+        }
+    }
+
+    override fun trying(batch: List<TransferReport>): List<TransferReport> = inTransaction { batch.filter { addTries(it, 1) } }
+
+    override fun notTaken(batch: List<TransferReport>) = inTransaction { batch.forEach { addTries(it, -1) } }
+
+    /** False: it isn't in the queue any more. */
+    private fun addTries(report: TransferReport, n: Int): Boolean =
+        writableDatabase.compileStatement("UPDATE outgoing SET tries = tries + $n WHERE client_report_id = ?").use {
+            it.bindString(1, report.clientReportId)
+            it.executeUpdateDelete() > 0
+        }
 
     /** Oldest first. */
     fun pending(profileId: String): List<TransferReport> = pending(profileId, Int.MAX_VALUE)
@@ -164,6 +207,7 @@ class CaptureStore(context: Context, name: String? = "capture.db") : SQLiteOpenH
                             amount = c.getLong(c.getColumnIndexOrThrow("amount")),
                             smsTime = Instant.ofEpochMilli(c.getLong(c.getColumnIndexOrThrow("sms_time"))),
                             reference = c.getString(c.getColumnIndexOrThrow("reference")),
+                            bankId = c.getString(c.getColumnIndexOrThrow("bank_id")),
                         ),
                     )
                 }
@@ -178,7 +222,11 @@ class CaptureStore(context: Context, name: String? = "capture.db") : SQLiteOpenH
         inTransaction {
             for ((report, result) in results) {
                 val gone = writableDatabase.delete("outgoing", "client_report_id = ? AND profile_id = ?", arrayOf(report.clientReportId, profileId))
-                if (gone == 0) continue
+                if (gone == 0 && !recalled.remove(report.clientReportId)) continue
+                // REQ-APP-007: the answer settles what the SMS was kept for, or it stays for the user.
+                if (result.result != ReportResult.Outcome.REJECTED) {
+                    writableDatabase.delete("unparsed", "report_id = ?", arrayOf(report.clientReportId))
+                }
                 writableDatabase.insertWithOnConflict("sent", null, ContentValues().apply {
                     put("client_report_id", report.clientReportId)
                     put("profile_id", profileId)
@@ -196,6 +244,12 @@ class CaptureStore(context: Context, name: String? = "capture.db") : SQLiteOpenH
             )
         }
     }
+
+    /** The Profiles whose last answer refused a report. */
+    fun lastRefused(): Set<String> =
+        readableDatabase.rawQuery("SELECT DISTINCT profile_id FROM sent s WHERE result = ? AND sent_at = (SELECT MAX(sent_at) FROM sent WHERE profile_id = s.profile_id)", arrayOf(ReportResult.Outcome.REJECTED.name)).use { c ->
+            buildSet { while (c.moveToNext()) add(c.getString(0)) }
+        }
 
     /** Sent reports of every Profile, newest first (Activity). */
     fun sent(limit: Int = SENT_KEEP): List<SentReport> =
@@ -229,6 +283,7 @@ class CaptureStore(context: Context, name: String? = "capture.db") : SQLiteOpenH
                             amount = c.getLong(c.getColumnIndexOrThrow("amount")),
                             smsTime = Instant.ofEpochMilli(c.getLong(c.getColumnIndexOrThrow("sms_time"))),
                             reference = c.getString(c.getColumnIndexOrThrow("reference")),
+                            bankId = c.getString(c.getColumnIndexOrThrow("bank_id")),
                         ),
                     )
                 }
@@ -313,6 +368,7 @@ class CaptureStore(context: Context, name: String? = "capture.db") : SQLiteOpenH
             writableDatabase.delete("unparsed", "profile_id = ?", arrayOf(profileId))
             writableDatabase.delete("sent", "profile_id = ?", arrayOf(profileId))
             writableDatabase.delete("profile_state", "profile_id = ?", arrayOf(profileId))
+            writableDatabase.delete("meta", "key = ?", arrayOf(KEY_REVOKED_TOLD + profileId))
         }
     }
 
@@ -332,8 +388,12 @@ class CaptureStore(context: Context, name: String? = "capture.db") : SQLiteOpenH
         })
     }
 
-    fun pruneSeen(before: Instant) {
-        writableDatabase.delete("seen", "received_at < ?", arrayOf(before.toEpochMilli().toString()))
+    /**
+     * Keeps the newest [keep] fingerprints. By count and not by age: a clock that was ahead for a moment
+     * would throw them all out, and the same SMS could be reported again (T4.40).
+     */
+    fun pruneSeen(keep: Int = SEEN_KEEP) {
+        writableDatabase.execSQL("DELETE FROM seen WHERE rowid <= (SELECT MAX(rowid) FROM seen) - $keep")
     }
 
     // Parser Templates, in stored order (REQ-DEV-053 ties)
@@ -393,9 +453,13 @@ class CaptureStore(context: Context, name: String? = "capture.db") : SQLiteOpenH
     companion object {
         /**
          * 2: T4.4's sent and profile_state tables. 3: profile_state with waits on the time since boot
-         * (a version 2 can have either profile_state, see [onUpgrade]).
+         * (a version 2 can have either profile_state, see [onUpgrade]). 4: the bank of a queued report,
+         * and the report an unparsed SMS went out with (T4.44). 5: how often a queued report may have
+         * reached the target.
          */
-        private const val VERSION = 3
+        private const val VERSION = 5
+
+        private val NOT_WAITING = "NOT (reason = '${UnparsedReason.REFUSED}' AND report_id IN (SELECT client_report_id FROM outgoing))"
 
         private const val PROFILE_STATE =
             "CREATE TABLE profile_state (profile_id TEXT PRIMARY KEY, failures INTEGER NOT NULL DEFAULT 0, retry TEXT, " +
@@ -404,7 +468,14 @@ class CaptureStore(context: Context, name: String? = "capture.db") : SQLiteOpenH
 
         /** Sent reports kept per Profile for Activity. */
         const val SENT_KEEP = 200
+
+        /** Fingerprints of handled SMS kept, a few megabytes: years of SMS on most phones. */
+        const val SEEN_KEEP = 20_000
         const val KEY_INBOX_CHECKPOINT = "inbox_checkpoint"
+        const val KEY_INBOX_LAST_ID = "inbox_last_id"
+
+        /** Followed by the Profile's id: the revoked time the user was notified of (T4.49). */
+        const val KEY_REVOKED_TOLD = "revoked_told:"
         const val KEY_TEMPLATES_SINCE = "templates_since"
     }
 }

@@ -207,14 +207,16 @@ class HttpDeviceApiTest {
         server.answer(200, """{"results":[{"client_report_id":"a","result":"ACCEPTED"},{"client_report_id":"b","result":"REJECTED","reason":"MIXED_BANKS"}]}""")
         val reports = listOf(
             TransferReport("a", listOf("ck_1"), 2_750_000, Instant.parse("2026-11-17T07:59:00Z"), null),
-            TransferReport("b", listOf("ck_1", "ck_2"), 10_000, Instant.parse("2026-11-17T07:58:00Z"), "123456"),
+            TransferReport("b", listOf("ck_1", "ck_2"), 10_000, Instant.parse("2026-11-17T07:58:00Z"), "123456", "melli"),
         )
         val results = assertIs<ApiResult.Ok<List<ReportResult>>>(api().submitReports(reports)).value
         assertEquals(listOf(ReportResult.Outcome.ACCEPTED, ReportResult.Outcome.REJECTED), results.map { it.result })
         assertEquals("MIXED_BANKS", results[1].reason)
         val body = Json.parseToJsonElement(server.requests.single().body).jsonObject
         assertEquals("2026-11-17T08:00:00Z", body["device_time"]!!.jsonPrimitive.content)
-        assertEquals(WireFormat.REPORT_FIELDS.toSet(), body["reports"]!!.jsonArray[0].jsonObject.keys)
+        // The first one's bank isn't known (a custom template): the field is left out (REQ-DEV-017).
+        assertEquals(WireFormat.REPORT_FIELDS.toSet() - "bank_id", body["reports"]!!.jsonArray[0].jsonObject.keys)
+        assertEquals(WireFormat.REPORT_FIELDS.toSet(), body["reports"]!!.jsonArray[1].jsonObject.keys)
     }
 
     @Test

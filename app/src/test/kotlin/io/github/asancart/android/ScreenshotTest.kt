@@ -1,5 +1,25 @@
 package io.github.asancart.android
 
+import io.github.asancart.android.ui.profile.Told
+import io.github.asancart.android.ui.profile.SignalCard
+import io.github.asancart.android.ui.listener.SetupScreen
+import io.github.asancart.android.ui.listener.ListenerView
+import io.github.asancart.android.ui.listener.ListenerScreen
+import io.github.asancart.android.ui.listener.ListenerInput
+import io.github.asancart.android.ui.listener.ListenerActions
+import io.github.asancart.android.ui.home.TestState
+import io.github.asancart.android.core.template.StoredTemplate
+import io.github.asancart.android.core.template.ParserTemplate
+import io.github.asancart.android.core.template.Direction
+import io.github.asancart.android.core.template.DefaultTemplateEngine
+import io.github.asancart.android.core.sms.IncomingSms
+import io.github.asancart.android.core.queue.SendError
+import io.github.asancart.android.core.profile.CardBinding
+import io.github.asancart.android.core.profile.BindingRepair
+import io.github.asancart.android.core.profile.BindingProblem
+import io.github.asancart.android.core.heartbeat.HeartbeatSetting
+import io.github.asancart.android.core.capture.SmsProcessor
+import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -155,10 +175,10 @@ class ScreenshotTest {
     @Composable
     private fun Pair(p: Profile, code: String, state: PairState?, leftover: Leftover? = null) = PairScreen(p, code, {}, "SM-A546E", state, leftover, { _, _ -> }, {}, {})
 
-    private fun card(p: Profile, blockers: Set<ActivationBlocker> = emptySet(), enabled: Boolean = false, revoked: Boolean = false, lost: Boolean = false, queue: Int = 0) = ProfileCard(
+    private fun card(p: Profile, blockers: Set<ActivationBlocker> = emptySet(), enabled: Boolean = false, revoked: Boolean = false, lost: Boolean = false, queue: Int = 0, error: SendError? = null, repairs: Map<CardBinding, BindingRepair> = emptyMap()) = ProfileCard(
         id = p.id, name = p.name, isPlatform = p.target.kind == ApiTarget.Kind.PLATFORM, shopName = p.connection?.shop?.name, host = p.target.host, enabled = enabled,
         blockers = blockers, queueLength = queue, boundCards = emptyList(), setupFinished = enabled, paired = p.paired, revoked = revoked, credentialLost = lost,
-        lastSmsAt = now.minusSeconds(3600), lastSignalAt = now.minusSeconds(120),
+        lastSmsAt = now.minusSeconds(3600), lastSignalAt = now.minusSeconds(120), queueError = error, repairs = repairs, conflictWith = "شعبه دو".takeIf { ActivationBlocker.NO_SHARED_CARD in blockers },
     )
 
     @Composable
@@ -211,6 +231,64 @@ class ScreenshotTest {
     @Test fun homeProfiles() = shoots("home-profiles") {
         HomeScreen(HomeUiState(listOf(card(paired, enabled = true), card(paired.copy(id = "r", name = "شعبه دو"), revoked = true), card(custom.copy(id = "c")))), 0, HomeActions(), { _, _ -> }, now = now)
     }
+
+    // T4.23, T4.44, T4.47, T4.41: Card Bindings, the setup checklist, the signal card, Home with trouble.
+    private val listen = CardBinding("700717", "melli-account", listOf("k1"))
+    private val listening get() = paired.copy(cardBindings = listOf(listen))
+
+    private fun official(name: String, bank: String, sender: String) =
+        StoredTemplate(name, bank, 1, false, ParserTemplate(name = name, senderPatterns = listOf(sender), pattern = "^بانک ملی ایران\\nانتقال:(?<amount>[\\d,]+)\\+[\\s\\S]*$", direction = Direction.Fixed(true), priority = 10))
+
+    private val templates = listOf(official("melli-account", "melli", "700717"), official("melli-transfer", "melli", "700717"), official("mellat-account", "mellat", "Bank Mellat"))
+    private val bankSms = IncomingSms("700717", "بانک ملی ایران\nانتقال:25,000,000+\nحساب:10000\nمانده:198,088,329\n0820-14:21", now.minusSeconds(3600))
+
+    @Composable
+    private fun Listener(p: Profile, input: ListenerInput, inbox: List<IncomingSms>? = listOf(bankSms), problem: BindingProblem? = null, typing: Boolean = false) {
+        val processor = SmsProcessor(DefaultTemplateEngine())
+        val view = ListenerView.of(input, p, templates, inbox.orEmpty()) { sms, b -> processor.preview(sms, p, b, templates) }
+        ListenerScreen(p.connection!!, isNew = p.cardBindings.isEmpty(), isLast = false, view, true, input, typing, inbox == null, problem, false, ListenerActions())
+    }
+
+    @Test fun listener() = shoots("listener") { Listener(paired, ListenerInput(listOf("k1"))) }
+
+    @Test @Config(qualifiers = "fa-rIR-ldrtl-w360dp-h1700dp-port-xhdpi")
+    fun listenerWhole() = shoots("listener-whole") { Listener(listening, ListenerInput(listOf("k1"), "700717", "melli-account")) }
+
+    @Test @Config(qualifiers = "fa-rIR-ldrtl-w360dp-h1500dp-port-xhdpi")
+    fun listenerClosed() = shoots("listener-closed") { Listener(paired, ListenerInput(listOf("k2"), ""), inbox = null, typing = true) }
+
+    @Test @Config(qualifiers = "fa-rIR-ldrtl-w360dp-h1700dp-port-xhdpi")
+    fun listenerOtherBank() = shoots("listener-other-bank") {
+        Listener(paired, ListenerInput(listOf("k2"), "700717", "melli-account"), problem = BindingProblem.OtherBank("melli", setOf("mellat")))
+    }
+
+    @Test fun checklistStart() = shoots("checklist-start") { SetupScreen(paired, connection, card(paired, setOf(ActivationBlocker.NO_CARD_BINDING, ActivationBlocker.SMS_PERMISSION_MISSING)), 3, null, ProfileActions(), {}) }
+
+    @Test @Config(qualifiers = "fa-rIR-ldrtl-w360dp-h1100dp-port-xhdpi")
+    fun checklistDone() = shoots("checklist-done") {
+        val p = paired.copy(cardBindings = listOf(listen, CardBinding("Bank Mellat", "mellat-account", listOf("k2"))))
+        SetupScreen(p, connection, card(p, enabled = true).copy(test = TestState.Ok(now, 87)), 0, null, ProfileActions(), {})
+    }
+
+    @Test @Config(qualifiers = "fa-rIR-ldrtl-w360dp-h1800dp-port-xhdpi")
+    fun profileWhole() = shoots("profile-whole") {
+        val p = paired.copy(cardBindings = listOf(listen, CardBinding("Bank Mellat", "melli-account", listOf("k2"))), heartbeat = HeartbeatSetting(true, 900))
+        OneProfile(p, card(p, setOf(ActivationBlocker.NO_SHARED_CARD), repairs = mapOf(p.cardBindings[1] to BindingRepair.OTHER_BANK)))
+    }
+
+    @Test fun signalInterval() = shoots("signal") { Column { SignalCard(HeartbeatSetting(true, 900)) { true }; SignalCard(HeartbeatSetting(false, 900)) { false } } }
+
+    @Test fun homeAllOk() = shoots("home-all-ok") { HomeScreen(HomeUiState(listOf(card(listening, enabled = true))), 0, HomeActions(), { _, _ -> }, now = now) }
+
+    @Test fun homeCantSend() = shoots("home-cant-send") {
+        val p = card(listening, enabled = true, queue = 2, error = SendError.Answer(503, "HTTP_ERROR", ""))
+        HomeScreen(HomeUiState(listOf(p, card(listening.copy(id = "2", name = "شعبه دو"), enabled = true, repairs = mapOf(listen to BindingRepair.CARD_GONE)).copy(signalError = SendError.Answer(503, "HTTP_ERROR", "")))), 0, HomeActions(), { _, _ -> }, now = now)
+    }
+
+    @Test fun unparsedOtherBank() = shoots("unparsed-other-bank") { UnparsedDetailScreen(samples[0].copy(reason = UnparsedReason.OTHER_BANK, reportId = "r"), {}, {}, {}) }
+    @Test fun unparsedRefused() = shoots("unparsed-refused") { UnparsedDetailScreen(samples[0].copy(reason = UnparsedReason.REFUSED, reportId = "r"), {}, {}, {}) }
+    @Test fun unparsedOtherSender() = shoots("unparsed-other-sender") { UnparsedDetailScreen(samples[0].copy(reason = UnparsedReason.OTHER_SENDER, reportId = "r"), {}, {}, {}) }
+    @Test fun unparsedTooLate() = shoots("unparsed-too-late") { Told(androidx.compose.ui.res.stringResource(R.string.unparsed_too_late_title), androidx.compose.ui.res.stringResource(R.string.unparsed_too_late_body)) {} }
 
     /** Light, dark, and light with 200 % text. */
     private fun shoots(name: String, content: @Composable () -> Unit) {

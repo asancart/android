@@ -141,6 +141,15 @@ class SetupFlowTest {
         connect()
         await(R.string.connected_title)
         tap(R.string.setup_continue)
+        fromChecklistToProfile()
+    }
+
+    /** The first pairing leads to the setup checklist (REQ-APP-024); the Profile screen is a tap on Home's card away. */
+    private fun fromChecklistToProfile() {
+        await(R.string.checklist_step_listeners)
+        tap(R.string.checklist_later)
+        await(R.string.home_section_profiles)
+        rule.onNodeWithText(profile.name).performScrollTo().performClick()
         await(R.string.profile_section_connection)
     }
 
@@ -173,7 +182,9 @@ class SetupFlowTest {
         rule.onNodeWithText("\u20666037 •••• •••• 4821\u2069").assertExists()
 
         tap(R.string.setup_continue)
-        await(R.string.profile_section_connection)
+        await(R.string.checklist_step_listeners)
+        node(R.string.checklist_locked).assertExists()
+        fromChecklistToProfile()
         // Off until a Card has its Card Binding and SMS are allowed (REQ-APP-027).
         rule.onNodeWithContentDescription(text(R.string.profile_switch_label, profile.name)).assertIsNotEnabled()
         rule.onNodeWithText("• " + text(R.string.blocker_no_binding)).assertExists()
@@ -250,7 +261,7 @@ class SetupFlowTest {
         rule.activityRule.scenario.recreate()
         await(R.string.connected_title)
         back()
-        await(R.string.profile_section_connection)
+        await(R.string.checklist_step_listeners)
     }
 
     @Test
@@ -285,6 +296,7 @@ class SetupFlowTest {
         await(R.string.connected_title)
         part(R.string.leftover_keep_newest).assertExists()
         tap(R.string.setup_continue)
+        fromChecklistToProfile()
         await(R.string.profile_section_connection)
         part(R.string.leftover_keep_newest).assertExists()
         tap(R.string.leftover_checked)

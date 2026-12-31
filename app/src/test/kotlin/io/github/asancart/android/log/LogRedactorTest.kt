@@ -61,6 +61,36 @@ class LogRedactorTest {
         assertTrue(qr, qr.contains("https://api.asancart.org"))
     }
 
+    /** T4.52: the time grew with the square of the text, minutes for a crash with 100,000 letters in a row. */
+    @Test(timeout = 20_000)
+    fun aLongTextWithoutSpacesTakesNoTime() {
+        LogRedactor.redact("token=warm up")
+        for (long in listOf("x".repeat(100_000), "token".repeat(20_000), "\"" + "x_".repeat(50_000))) {
+            val start = System.nanoTime()
+            LogRedactor.redact(long)
+            val ms = (System.nanoTime() - start) / 1_000_000
+            assertTrue("$ms ms", ms < 1_000)
+        }
+    }
+
+    /** T4.52: the word may stand anywhere in the name, as before the pattern was made faster. */
+    @Test
+    fun aSecretWordAnywhereInTheNameMasksTheValue() {
+        for (name in listOf("token", "MyTokenValue", "x_otp", "otp_x", "_pin_", "ipg_token", "pairing_code_text", "1token", "cards.cookie", "x".repeat(3_000) + "secret" + "y".repeat(3_000))) {
+            for ((before, after) in listOf("=" to "", ": " to " next", "=\"" to "\" next", "\":\"" to "\"}")) {
+                val quote = if (before.startsWith("\"")) "\"" else ""
+                assertEquals("a $quote$name$before${LogRedactor.REDACTED}$after", LogRedactor.redact("a $quote$name${before}hunter2$after"))
+            }
+        }
+        // With a space before the sign, only the sign was masked after these three words.
+        for (line in listOf("token : hunter2 next", "Credential = hunter2 next", "token\n=\thunter2 next", "token hunter2 next")) {
+            val r = LogRedactor.redact(line)
+            leaks("hunter2", r)
+            assertTrue(r, r.endsWith(" next"))
+        }
+        assertEquals("tok=1 pass=2 word:3 token", LogRedactor.redact("tok=1 pass=2 word:3 token"))
+    }
+
     @Test
     fun secretFieldNamesLoseTheirValue() {
         for (key in listOf("device_credential", "token", "callback_secret", "password", "otp", "pairing_code", "sms_body", "text", "balance", "account")) {

@@ -6,7 +6,7 @@
 
     <string name="welcome_title">آسان‌کارت</string>
     <string name="welcome_tagline">شنونده پیامک بانک برای فروشگاه شما</string>
-    <string name="welcome_privacy_title">فقط مبلغ و زمان واریز ارسال می‌شود</string>
+    <string name="welcome_privacy_title">فقط مشخصات واریز ارسال می‌شود</string>
     <string name="welcome_privacy_body">مانده حساب و متن پیامک هرگز از این گوشی خارج نمی‌شود.</string>
     <string name="welcome_open_title">متن‌باز و شفاف</string>
     <string name="welcome_open_body">کد برنامه عمومی است و هر کسی می‌تواند آن را بررسی کند.</string>
@@ -36,7 +36,7 @@
     <string name="activity_tab_unparsed">شناخته‌نشده</string>
     <string name="activity_sent_empty">هنوز واریزی ارسال نشده است.</string>
     <string name="activity_queue_empty">صف خالی است.</string>
-    <string name="activity_unparsed_intro">این پیامک‌ها از فرستنده یکی از کارت‌ها آمده‌اند ولی هیچ قالبی آن‌ها را نخواند. فقط روی همین گوشی‌اند.</string>
+    <string name="activity_unparsed_intro">این پیامک‌ها را ببینید: واریزشان ثبت نشده یا جای تردید دارد. دلیل هر کدام در خودش آمده است. متن پیامک‌ها فقط روی همین گوشی است.</string>
     <string name="activity_unparsed_empty">همه پیامک‌ها خوانده شدند.</string>
 
     <string name="templates_title">قالب‌ها</string>
@@ -52,7 +52,7 @@
     <string name="theme_system">سیستم</string>
     <string name="settings_section_privacy">حریم خصوصی</string>
     <string name="privacy_sent_title">ارسال می‌شود</string>
-    <string name="privacy_sent_body">مبلغ واریز، زمان دریافت پیامک، کارت، و کد پیگیری اگر بانک لازم بداند.</string>
+    <string name="privacy_sent_body">مبلغ واریز، زمان دریافت پیامک، کارت، نام بانک، و کد پیگیری اگر بانک لازم بداند.</string>
     <string name="privacy_never_title">هرگز ارسال نمی‌شود</string>
     <string name="privacy_never_body">مانده حساب، شماره حساب، متن پیامک و پیامک‌های دیگر.</string>
     <string name="settings_section_about">درباره</string>
@@ -64,7 +64,7 @@
     <string name="source_url" translatable="false">github.com/asancart/android</string>
 
     <string name="back">بازگشت</string>
-    <string name="home_unparsed_title">%1$s پیامک شناخته نشد</string>
+    <string name="home_unparsed_title">%1$s پیامک را باید ببینید</string>
     <string name="home_unparsed_body">بررسی کنید تا واریزی از قلم نیفتد.</string>
     <string name="activity_reread_all">قالب‌ها را به‌روز کن و همه را دوباره بخوان</string>
     <string name="unparsed_title">پیامک شناخته‌نشده</string>
@@ -76,12 +76,14 @@
     <string name="unparsed_what_now">چه کار کنم؟</string>
     <string name="unparsed_reread">قالب‌ها را به‌روز کن و دوباره بخوان</string>
     <string name="unparsed_reread_sub">اگر قالب تازه‌ای منتشر شده باشد، واریز ارسال می‌شود.</string>
+    <string name="unparsed_too_late_title">شاید گزارش آن رسیده باشد</string>
+    <string name="unparsed_too_late_body">این پیامک از فهرست حذف شد، ولی گزارشش پیش از آن فرستاده شده بود و شاید به فروشگاه رسیده باشد. در داشبورد فروشگاه ببینید پرداختی با آن تأیید نشده باشد.</string>
     <string name="unparsed_dismiss">واریز نیست، حذفش کن</string>
     <string name="reason_short_no_match">با هیچ قالبی جور نشد</string>
     <string name="reason_short_bad_amount">مبلغ خوانده نشد</string>
     <string name="reason_short_direction">نوع تراکنش شناخته نشد</string>
     <string name="reason_short_missing_field">اطلاعات لازم بانک در پیامک نیست</string>
-    <string name="reason_short_ambiguous">دو شنونده یک فرستنده دارند</string>
+    <string name="reason_short_ambiguous">شنونده‌ها با هم جور نیستند</string>
     <string name="reason_short_no_templates">قالبی برای این فرستنده نیست</string>
     <string name="reason_short_no_binding">شنونده‌ای برای این فرستنده نیست</string>
     <string name="reason_short_text_too_long">پیامک بیش از اندازه بلند است</string>
@@ -89,7 +91,7 @@
     <string name="reason_bad_amount">یک قالب متن را خواند، ولی مبلغ آن یک عدد درست نبود.</string>
     <string name="reason_direction">یک قالب متن را خواند، ولی نوع تراکنش نه در فهرست واریزهاست و نه در فهرست برداشت‌ها.</string>
     <string name="reason_missing_field">این پیامک واریز است، ولی این بانک برای ثبت واریز کد پیگیری لازم دارد و پیامک آن را ندارد.</string>
-    <string name="reason_ambiguous">در این پروفایل دو شنونده کارت این فرستنده را گوش می‌دهند و معلوم نیست واریز مال کدام کارت است. کارت‌ها را در یک شنونده بگذارید.</string>
+    <string name="reason_ambiguous">چند شنونده این پروفایل این پیامک را خواندند، ولی مبلغ یا بانک کارت‌هایشان یکی نیست و معلوم نیست واریز مال کدام کارت است. شنونده‌ها را در صفحه پروفایل اصلاح کنید و پیامک را دوباره بخوانید.</string>
     <string name="reason_no_templates">هنوز هیچ قالبی برای این فرستنده روی گوشی نیست. قالب‌ها را به‌روز کنید.</string>
     <string name="reason_no_binding">این پروفایل دیگر شنونده‌ای برای این فرستنده ندارد.</string>
     <string name="reason_text_too_long">این پیامک بیش از ۱۰۰۰ نویسه دارد. قالب‌ها فقط پیامک‌های کوتاه‌تر را می‌خوانند و پیامک واریز بانک هیچ‌وقت این‌قدر بلند نیست.</string>
@@ -297,4 +299,110 @@
     <string name="remove_lost_title">کلید اتصال روی این گوشی نیست</string>
     <string name="remove_lost_body">برای همین برنامه نمی‌تواند اتصال را در سرور قطع کند. بعد از حذف پروفایل، در صفحه «دستگاه‌ها»ی داشبورد دسترسی این گوشی را لغو کنید.</string>
     <string name="remove_anyway">با این حال حذف کن</string>
+    <!-- Card Bindings («شنونده کارت», T4.23, T4.44). -->
+    <string name="reason_short_several_profiles">دو پروفایل برای کارت‌های متفاوت خواندند</string>
+    <string name="reason_short_other_sender">واریز از فرستنده دیگری رسید</string>
+    <string name="reason_short_other_bank">فرستاده شد، ولی از بانک دیگری است</string>
+    <string name="reason_short_bank_unknown">فرستاده شد، ولی بانک کارت معلوم نیست</string>
+    <string name="reason_short_refused">سرویس آن را نپذیرفت</string>
+    <string name="reason_short_card_gone">فرستاده شد، ولی کارت در فهرست فروشگاه نیست</string>
+    <string name="reason_several_profiles">دو پروفایل روشن این پیامک را برای کارت‌های متفاوت خواندند. اگر هر دو فرستاده می‌شد، یک واریز دو بار حساب می‌شد؛ برای همین هیچ‌کدام فرستاده نشد. شنونده یکی از پروفایل‌ها را اصلاح کنید و پیامک را دوباره بخوانید.</string>
+    <string name="reason_other_sender">این پیامک شبیه واریز بانک شماست، ولی از شماره یا نامی رسید که هیچ شنونده‌ای ندارد، برای همین به فروشگاه فرستاده نشد. پیامک واریز جعلی هم همین شکل را دارد: اول در حساب بانکی ببینید پول رسیده باشد. اگر این فرستنده بانک شماست، برایش یک شنونده بسازید و پیامک را دوباره بخوانید.</string>
+    <string name="reason_other_bank">این پیامک از بانک دیگری است، نه بانک کارت این شنونده. واریز فرستاده شد، ولی سرویس احتمالاً آن را نمی‌پذیرد. اگر پذیرفته شود، پیامک از این فهرست می‌رود؛ وگرنه کارت شنونده را اصلاح کنید و پیامک را دوباره بخوانید.</string>
+    <string name="reason_bank_unknown">بانک کارت این شنونده روی گوشی معلوم نیست. واریز فرستاده شد. اگر سرویس آن را بپذیرد، پیامک از این فهرست می‌رود؛ وگرنه شنونده را اصلاح کنید و پیامک را دوباره بخوانید.</string>
+    <string name="reason_refused">این واریز فرستاده شد، ولی سرویس آن را نپذیرفت؛ دلیلش در «فعالیت»، بخش «ارسال‌شده» آمده است. در صفحه پروفایل «به‌روزرسانی کارت‌ها» را بزنید، شنونده را اصلاح کنید و پیامک را دوباره بخوانید.</string>
+    <string name="reason_card_gone">کارت این شنونده در آخرین فهرست کارت‌های فروشگاه نیست، مثلاً چون غیرفعال شده است. واریز فرستاده شد. اگر سرویس آن را بپذیرد، پیامک از این فهرست می‌رود.</string>
+    <string name="unparsed_why_kept">چرا اینجاست؟</string>
+    <string name="rejected_wrong_bank">پیامک از بانک این کارت نیست؛ شنونده کارت را اصلاح کنید</string>
+
+    <string name="listeners_title">شنونده کارت‌ها</string>
+    <string name="listener_new">شنونده جدید</string>
+    <string name="listener_title">شنونده کارت</string>
+    <string name="listener_ready">آماده</string>
+    <string name="listener_none">تنظیم نشده</string>
+    <string name="listener_repair">نیاز به اصلاح</string>
+    <string name="listener_row_sender">پیامک از %1$s</string>
+    <string name="listener_unknown_card">کارت ناشناس</string>
+    <string name="listener_repair_bank">قالب این شنونده دیگر مال بانک این کارت نیست. تا اصلاح نکنید، سرویس شاید واریزهایش را نپذیرد.</string>
+    <string name="listener_repair_template">قالب این شنونده روی گوشی نیست و شاید واریزهایش خوانده نشود. اینترنت گوشی را بررسی کنید؛ اگر درست نشد، شنونده را باز کنید و قالب دیگری انتخاب کنید.</string>
+    <string name="listener_repair_gone">یکی از کارت‌های این شنونده در فهرست کارت‌های فروشگاه نیست. اگر دیگر استفاده نمی‌شود، از شنونده برش دارید.</string>
+    <string name="home_repair_title">یک شنونده کارت نیاز به اصلاح دارد</string>
+    <string name="home_repair_body">پروفایل را باز کنید و شنونده را درست کنید تا واریزی از دست نرود.</string>
+    <string name="listener_cards">کدام کارت؟</string>
+    <string name="listener_cards_help">اگر پیامک چند کارت یک بانک مثل هم است، همه را با هم انتخاب کنید.</string>
+    <string name="listener_card_absent">در فهرست کارت‌های فروشگاه نیست</string>
+    <string name="listener_sender">پیامک‌های این کارت از کدام فرستنده می‌آید؟</string>
+    <string name="listener_sender_hint">بر اساس قالب رسمی بانک و پیامک‌های همین گوشی پیشنهاد شد.</string>
+    <string name="listener_sender_suggested">پیشنهادی</string>
+    <string name="listener_sender_count">%1$s پیامک در ۳۰ روز گذشته</string>
+    <string name="listener_sender_count_none">در ۳۰ روز گذشته پیامکی از این فرستنده نرسیده است</string>
+    <string name="listener_sender_other">فرستنده دیگر…</string>
+    <string name="listener_sender_field">شماره یا نام فرستنده</string>
+    <string name="listener_sender_field_help">همان‌طور که بالای پیامک‌های بانک نوشته شده است.</string>
+    <string name="listener_no_read_title">پیامک‌های گوشی خوانده نمی‌شود</string>
+    <string name="listener_no_read_body">بدون این دسترسی، برنامه نمی‌تواند فرستنده را پیشنهاد کند و شنونده را روی پیامک واقعی آزمایش کند.</string>
+    <string name="listener_template">قالب خواندن پیامک</string>
+    <string name="listener_template_official">رسمی · خودکار انتخاب شد</string>
+    <string name="listener_template_official_chosen">رسمی</string>
+    <string name="listener_template_custom">سفارشی · فقط روی این گوشی</string>
+    <string name="listener_template_change">تغییر قالب</string>
+    <string name="listener_template_none_title">قالبی برای این بانک روی گوشی نیست</string>
+    <string name="listener_template_none_body">اینترنت گوشی را بررسی کنید و قالب‌ها را دوباره بگیرید.</string>
+    <string name="listener_template_refresh">گرفتن قالب‌ها</string>
+    <string name="listener_check">آزمایش روی آخرین پیامک این فرستنده</string>
+    <string name="listener_check_local">این متن فقط روی همین گوشی است.</string>
+    <string name="listener_check_none">هنوز پیامکی از این فرستنده روی گوشی نیست. شنونده را می‌توانید ذخیره کنید؛ اولین پیامکی که خوانده نشود در «فعالیت» می‌آید.</string>
+    <string name="listener_check_ok">درست خوانده شد</string>
+    <string name="listener_check_sent">فرستاده می‌شود:</string>
+    <string name="listener_check_not_sent">فرستاده نمی‌شود: مانده، شماره حساب و متن پیامک.</string>
+    <string name="listener_check_other_bank">این پیامک از بانک دیگری است، نه بانک این کارت. سرویس واریز آن را نمی‌پذیرد.</string>
+    <string name="listener_check_card_gone">این کارت در فهرست کارت‌های فروشگاه نیست. سرویس شاید واریز آن را نپذیرد.</string>
+    <string name="listener_check_bank_unknown">بانک این کارت روی گوشی معلوم نیست. سرویس شاید واریز آن را نپذیرد.</string>
+    <string name="listener_check_ignored">این پیامک واریز نیست و چیزی فرستاده نمی‌شود.</string>
+    <string name="kv_amount">مبلغ</string>
+    <string name="kv_time">زمان</string>
+    <string name="kv_card">کارت</string>
+    <string name="kv_bank">بانک</string>
+    <string name="bank_other">بانک دیگری</string>
+    <string name="kv_reference">کد پیگیری</string>
+    <string name="listener_save">ذخیره شنونده</string>
+    <string name="listener_delete">حذف شنونده</string>
+    <string name="listener_delete_ask">این شنونده حذف شود؟</string>
+    <string name="listener_delete_body">واریزهای پیامک‌های %1$s دیگر از راه آن فرستاده نمی‌شود.</string>
+    <string name="listener_delete_last">این آخرین شنونده پروفایل است و پروفایل خاموش می‌شود.</string>
+    <string name="listener_error_card">دست‌کم یک کارت انتخاب کنید.</string>
+    <string name="listener_error_sender">فرستنده پیامک‌ها را انتخاب کنید یا بنویسید.</string>
+    <string name="listener_error_title">شنونده ذخیره نشد</string>
+    <string name="listener_error_several_banks">کارت‌های یک شنونده باید از یک بانک باشند.</string>
+    <string name="listener_error_same">شنونده دیگری همین فرستنده و همین قالب را دارد: %1$s. این کارت را در همان شنونده انتخاب کنید.</string>
+    <string name="listener_error_other_bank">این قالب مال %1$s است، ولی پیامک این کارت از %2$s می‌آید. قالب یا کارت را عوض کنید.</string>
+    <string name="listener_error_no_shared">پروفایل «%1$s» همین پیامک‌ها را برای کارت‌های دیگری می‌خواند و یک واریز دو بار حساب می‌شد. در هر دو پروفایل دست‌کم یک کارت مشترک انتخاب کنید.</string>
+    <string name="listener_error_gone">این پروفایل یا قالب دیگر روی گوشی نیست. صفحه را ببندید و دوباره باز کنید.</string>
+    <string name="blocker_no_shared">پروفایل روشن «%1$s» همین پیامک‌ها را برای کارت‌های دیگری می‌خواند. تا کارت مشترکی نداشته باشند، فقط یکی از آن‌ها روشن می‌ماند.</string>
+    <string name="profile_signal_error">آخرین سیگنال نرسید: %1$s</string>
+    <string name="home_sms_missing">دسترسی پیامک گرفته شده و این پروفایل واریزها را نمی‌بیند.</string>
+
+    <string name="checklist_title">راه‌اندازی «%1$s»</string>
+    <string name="checklist_done">%1$s از ۳ مرحله انجام شد</string>
+    <string name="checklist_step_listeners">۱. شنونده کارت‌ها</string>
+    <string name="checklist_step_permissions">۲. دسترسی‌ها</string>
+    <string name="checklist_step_test">۳. روشن کردن و آزمایش</string>
+    <string name="checklist_step_done">انجام شد</string>
+    <string name="checklist_locked">اول برای یک کارت شنونده بسازید و دسترسی پیامک را بدهید.</string>
+    <string name="checklist_later">بعداً ادامه می‌دهم</string>
+    <string name="checklist_home">رفتن به خانه</string>
+
+    <!-- Heartbeat setting (T4.47): the word is «سیگنال», REQ-APP-004. -->
+    <string name="signal_title">سیگنال</string>
+    <string name="signal_switch">ارسال خودکار سیگنال</string>
+    <string name="signal_on_sub">اگر سیگنال این گوشی قطع شود، سرویس به فروشگاه خبر می‌دهد.</string>
+    <string name="signal_off_sub">اگر این گوشی از کار بیفتد، کسی خبردار نمی‌شود.</string>
+    <string name="signal_every">هر %1$s</string>
+    <string name="signal_change">تغییر فاصله</string>
+    <string name="signal_interval_title">سیگنال هر چند وقت یک بار فرستاده شود؟</string>
+    <string name="signal_interval_body">فاصله کوتاه‌تر زودتر خبر می‌دهد و باتری بیشتری مصرف می‌کند.</string>
+
+    <!-- Custom Parser Template errors (REQ-DEV-043, T4.46). -->
+    <string name="template_error_too_long">الگوی قالب بیش از ۲۰۰۰ نویسه است. کوتاه‌ترش کنید.</string>
+    <string name="template_error_other">این قالب درست نیست و ذخیره نشد.</string>
 </resources>

@@ -5,10 +5,12 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import io.github.asancart.android.capture.AndroidInbox
 import io.github.asancart.android.capture.CaptureService
 import io.github.asancart.android.capture.CaptureStore
+import io.github.asancart.android.capture.InboxSource
 import io.github.asancart.android.capture.SmsPermissions
 import io.github.asancart.android.core.deviceapi.DeviceApi
 import io.github.asancart.android.core.deviceapi.HttpDeviceApi
 import io.github.asancart.android.core.profile.ApiTarget
+import io.github.asancart.android.core.profile.BindingEditor
 import io.github.asancart.android.core.profile.CredentialStore
 import io.github.asancart.android.core.profile.JsonFileProfileRepository
 import io.github.asancart.android.core.profile.ProfileConnections
@@ -39,6 +41,7 @@ class AppContainer(
     deviceApiFor: ((ApiTarget, String?) -> DeviceApi)? = null,
     credentials: CredentialStore? = null,
     sendJobs: SendJobs? = null,
+    inbox: InboxSource? = null,
 ) {
     private val app = context.applicationContext
 
@@ -75,7 +78,10 @@ class AppContainer(
      */
     val captureStore = CaptureStore(app)
 
-    val capture = CaptureService(captureStore, profiles, AndroidInbox(app, smsPermissions), this.deviceApiFor(platform, null), log)
+    val capture = CaptureService(captureStore, profiles, inbox ?: AndroidInbox(app, smsPermissions), this.deviceApiFor(platform, null), log)
+
+    /** Saves and deletes Card Bindings by their rules (T4.23). */
+    val bindings = BindingEditor(profiles, captureStore::templates) { name, fields -> log.info(name, *fields) }
 
     /** Pair, Cards refresh, revoked state and removal with Unpair (T4.3). */
     val connections = ProfileConnections(

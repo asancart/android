@@ -15,6 +15,12 @@ fun UnparsedReason.label(): Int = when (this) {
     UnparsedReason.NO_TEMPLATES -> R.string.reason_short_no_templates
     UnparsedReason.NO_BINDING -> R.string.reason_short_no_binding
     UnparsedReason.TEXT_TOO_LONG -> R.string.reason_short_text_too_long
+    UnparsedReason.SEVERAL_PROFILES -> R.string.reason_short_several_profiles
+    UnparsedReason.OTHER_SENDER -> R.string.reason_short_other_sender
+    UnparsedReason.OTHER_BANK -> R.string.reason_short_other_bank
+    UnparsedReason.BANK_UNKNOWN -> R.string.reason_short_bank_unknown
+    UnparsedReason.CARD_GONE -> R.string.reason_short_card_gone
+    UnparsedReason.REFUSED -> R.string.reason_short_refused
 }
 
 @StringRes
@@ -27,4 +33,10 @@ fun UnparsedReason.explanation(): Int = when (this) {
     UnparsedReason.NO_TEMPLATES -> R.string.reason_no_templates
     UnparsedReason.NO_BINDING -> R.string.reason_no_binding
     UnparsedReason.TEXT_TOO_LONG -> R.string.reason_text_too_long
+    UnparsedReason.SEVERAL_PROFILES -> R.string.reason_several_profiles
+    UnparsedReason.OTHER_SENDER -> R.string.reason_other_sender
+    UnparsedReason.OTHER_BANK -> R.string.reason_other_bank
+    UnparsedReason.BANK_UNKNOWN -> R.string.reason_bank_unknown
+    UnparsedReason.CARD_GONE -> R.string.reason_card_gone
+    UnparsedReason.REFUSED -> R.string.reason_refused
 }

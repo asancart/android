@@ -8,6 +8,7 @@ import io.github.asancart.android.core.sms.IncomingSms
 import io.github.asancart.android.core.template.DefaultTemplateEngine
 import io.github.asancart.android.core.template.Direction
 import io.github.asancart.android.core.template.ParserTemplate
+import io.github.asancart.android.core.template.StoredTemplate
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -32,6 +33,11 @@ class ReportWireTest {
 
     @Test
     fun `the request body holds only the report fields`() {
+        // The bank is named for its official template only (REQ-DEV-017, DEC-014).
+        for (custom in listOf(false, true)) check(StoredTemplate("t", if (custom) null else "melli", 1, custom, melli))
+    }
+
+    private fun check(template: StoredTemplate) {
         val profile = Profile(
             id = "p",
             name = "p",
@@ -40,11 +46,12 @@ class ReportWireTest {
             enabled = true,
         )
         val d = SmsProcessor(DefaultTemplateEngine(), newReportId = { "r" })
-            .process(IncomingSms("700717", sms, Instant.parse("1999-01-01T00:00:00Z")), listOf(profile), listOf(melli))
+            .process(IncomingSms("700717", sms, Instant.parse("1999-01-01T00:00:00Z")), listOf(profile), listOf(template))
             .single() as CaptureDecision.Report
         val wire = WireFormat.reportsRequest(listOf(d.report))
         val item = Json.parseToJsonElement(wire).jsonObject["reports"]!!.jsonArray.single().jsonObject
-        assertEquals(WireFormat.REPORT_FIELDS.toSet(), item.keys)
+        assertEquals(WireFormat.REPORT_FIELDS.toSet() - setOfNotNull("bank_id".takeIf { template.custom }), item.keys)
+        if (!template.custom) assertEquals("\"melli\"", item["bank_id"].toString())
         assertEquals("25000000", item["amount"].toString())
         for (secret in listOf("198088329", "198,088,329", "10000", "0820")) assertTrue(secret !in wire, wire)
         assertTrue(wire.none { it.code > 127 }, wire)

@@ -2,7 +2,7 @@
 
 Open-source SMS listener for [Asancart](https://github.com/asancart) (آسان‌کارت). It reads bank deposit SMS on the shop owner's phone, parses them on the device, and reports each deposit (amount, time, card, and a reference when the bank needs one) to Asancart or any backend that implements the Device API. Account balance and SMS text never leave the phone.
 
-Status: in development. Kotlin and Jetpack Compose, Persian right-to-left UI, Asancart theme, first screens (welcome, home with the default profile, activity, templates, settings), SMS capture and parsing, logging and crash reports, the Device API client (pairing, Cards refresh, unpair), and sending: the per-Profile queue with retries, heartbeats and the test heartbeat. Profile setup screens come next.
+Status: in development. Kotlin and Jetpack Compose, Persian right-to-left UI, Asancart theme, first screens (welcome, home with the default profile, activity, templates, settings), SMS capture and parsing, logging and crash reports, the Device API client (pairing, Cards refresh, unpair), and sending: the per-Profile queue with retries, heartbeats and the test heartbeat, and setup: pairing a Profile, Card Bindings with suggestions and a check on a real SMS, and the setup checklist. The editor for custom Parser Templates comes next.
 
 ## Build
 
@@ -44,7 +44,7 @@ Packages:
 
 | Package | Role |
 |---|---|
-| `core.profile` | Profiles (stored as JSON in app storage), API targets, Card Bindings, the rule for turning a profile on; pairing, Cards refresh and removal with unpair (`ProfileConnections`) |
+| `core.profile` | Profiles (stored as JSON in app storage), API targets, Card Bindings, the rule for turning a profile on; pairing, Cards refresh and removal with unpair (`ProfileConnections`); what a Card Binding may be and which need repair (`BindingRules`), and what its setup suggests (`BindingSetup`) |
 | `core.sms`, `core.template` | Incoming SMS, normalization and Parser Template engine (schema v1) |
 | `core.queue`, `core.heartbeat` | Transfer Reports and the rules for sending them (`ReportSender`: batches, results, backoff, `401`), heartbeats (`HeartbeatSender`) |
 | `core.time` | Waits measured with the time since boot, so a change of the phone's clock moves none |

@@ -59,9 +59,9 @@ class ProfileTest {
         val bare = Profile(id = "p", name = "n", target = platform)
         val bound = bare.copy(cardBindings = listOf(CardBinding("Bank Mellat", "mellat-account", listOf("ck_1"))))
 
-        assertEquals(setOf(ActivationBlocker.NO_CARD_BINDING, ActivationBlocker.SMS_PERMISSION_MISSING), bare.activationBlockers(false))
-        assertEquals(setOf(ActivationBlocker.NO_CARD_BINDING), bare.activationBlockers(true))
-        assertEquals(setOf(ActivationBlocker.SMS_PERMISSION_MISSING), bound.activationBlockers(false))
-        assertTrue(bound.activationBlockers(true).isEmpty())
+        assertEquals(setOf(ActivationBlocker.NO_CARD_BINDING, ActivationBlocker.SMS_PERMISSION_MISSING), bare.activationBlockers(false, emptyList()))
+        assertEquals(setOf(ActivationBlocker.NO_CARD_BINDING), bare.activationBlockers(true, emptyList()))
+        assertEquals(setOf(ActivationBlocker.SMS_PERMISSION_MISSING), bound.activationBlockers(false, emptyList()))
+        assertTrue(bound.activationBlockers(true, emptyList()).isEmpty())
     }
 }

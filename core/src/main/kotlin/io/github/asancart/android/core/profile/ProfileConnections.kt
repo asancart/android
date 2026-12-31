@@ -1,6 +1,7 @@
 package io.github.asancart.android.core.profile
 
 import io.github.asancart.android.core.deviceapi.ApiResult
+import io.github.asancart.android.core.deviceapi.CardsResponse
 import io.github.asancart.android.core.deviceapi.DeviceApi
 import io.github.asancart.android.core.deviceapi.DeviceCredential
 import io.github.asancart.android.core.deviceapi.ErrorCode
@@ -201,7 +202,7 @@ class ProfileConnections(
             when (r) {
                 is ApiResult.Ok -> {
                     val updated = profiles.update(profileId) { p ->
-                        p.copy(connection = p.connection?.copy(cards = r.value.cards, banks = r.value.banks))
+                        p.copy(connection = p.connection?.refreshed(r.value, p.cardBindings))
                     } ?: now
                     events.event("cards_refreshed", "profile_id" to profileId, "cards" to r.value.cards.size)
                     ApiResult.Ok(updated)
@@ -221,6 +222,16 @@ class ProfileConnections(
                 }
             }
         }
+    }
+
+    /** The answer's Cards and Banks, and what is still needed of Cards it left out ([Connection.absentCards]). */
+    private fun Connection.refreshed(r: CardsResponse, bindings: List<CardBinding>): Connection {
+        val sent = r.cards.map { it.cardKey }.toSet()
+        val bound = bindings.flatMap { it.cardKeys }.toSet()
+        val absent = (cards + absentCards).distinctBy { it.cardKey }.filter { it.cardKey in bound && it.cardKey !in sent }
+        val sentBanks = r.banks.map { it.id }.toSet()
+        val absentBanks = absent.map { it.bankId }.toSet() - sentBanks
+        return copy(cards = r.cards, banks = r.banks + banks.filter { it.id in absentBanks }, absentCards = absent)
     }
 
     /** [now] is still the pairing [before] was when its call went out with [credential]. */

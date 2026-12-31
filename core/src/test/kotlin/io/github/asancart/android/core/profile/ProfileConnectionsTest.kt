@@ -161,6 +161,26 @@ class ProfileConnectionsTest {
     }
 
     @Test
+    fun `a Card that a Binding names and the refresh leaves out keeps its bank (REQ-APP-007)`() = runTest {
+        val p = repo.ensureDefaultProfile("main")
+        connections.pair(p.id, "K7QM-2XPA", "n")
+        val before = repo.profiles.value.single().connection!!
+        val gone = before.cards.first { it.cardKey != card2.cardKey }
+        repo.update(p.id) { it.copy(cardBindings = listOf(CardBinding("700717", "t", listOf(gone.cardKey)))) }
+        val c = assertIs<ApiResult.Ok<Profile>>(connections.refreshCards(p.id)).value.connection!!
+        assertEquals(listOf(card2), c.cards)
+        assertEquals(listOf(gone), c.absentCards)
+        assertEquals(gone, c.knownCard(gone.cardKey))
+        assertTrue(c.banks.any { it.id == gone.bankId })
+        // Still so after the next refresh, and gone with its Binding.
+        assertEquals(listOf(gone), assertIs<ApiResult.Ok<Profile>>(connections.refreshCards(p.id)).value.connection!!.absentCards)
+        repo.update(p.id) { it.copy(cardBindings = emptyList()) }
+        val last = assertIs<ApiResult.Ok<Profile>>(connections.refreshCards(p.id)).value.connection!!
+        assertTrue(last.absentCards.isEmpty())
+        assertEquals(listOf(mellat), last.banks)
+    }
+
+    @Test
     fun `refreshing all Cards on start skips unpaired and revoked Profiles (REQ-APP-040)`() = runTest {
         val a = repo.ensureDefaultProfile("a")
         repo.add("b", custom)

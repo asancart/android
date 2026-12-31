@@ -18,6 +18,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -28,8 +29,13 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.ViewModelStoreOwner
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
+import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.asancart.android.BuildConfig
 import io.github.asancart.android.LocalAppContainer
 import io.github.asancart.android.R
@@ -47,7 +53,10 @@ import io.github.asancart.android.ui.home.HomeRoute
 import io.github.asancart.android.ui.home.HomeViewModel
 import io.github.asancart.android.ui.home.homeViewModel
 import io.github.asancart.android.ui.logs.LogsRoute
+import io.github.asancart.android.ui.listener.ListenerRoute
+import io.github.asancart.android.ui.listener.SetupScreen
 import io.github.asancart.android.ui.permissions.PermissionStatus
+import io.github.asancart.android.ui.profile.ProfileActions
 import io.github.asancart.android.ui.permissions.PermissionsRoute
 import io.github.asancart.android.ui.profile.ConnectedScreen
 import io.github.asancart.android.ui.profile.DialogText
@@ -55,6 +64,7 @@ import io.github.asancart.android.ui.profile.ElsewhereDialog
 import io.github.asancart.android.ui.profile.PairRoute
 import io.github.asancart.android.ui.profile.ProfileRoute
 import io.github.asancart.android.ui.profile.TargetRoute
+import io.github.asancart.android.ui.profile.Told
 import io.github.asancart.android.ui.profile.otherWorks
 import io.github.asancart.android.ui.settings.SettingsScreen
 import io.github.asancart.android.ui.templates.TemplatesScreen
@@ -105,6 +115,12 @@ private sealed interface Overlay {
 
     data class Connected(val id: String) : Overlay
 
+    /** The setup checklist (REQ-APP-024). */
+    data class Setup(val id: String) : Overlay
+
+    /** A Card Binding by its [place] in the Profile's list, or a new one for a Card, by the Card's id. */
+    data class Listener(val id: String, val place: Int?, val cardId: String?) : Overlay
+
     /** The Profile this screen can't be shown without. */
     val profileId: String?
         get() = when (this) {
@@ -112,6 +128,8 @@ private sealed interface Overlay {
             is Target -> id
             is Pair -> id
             is Connected -> id
+            is Setup -> id
+            is Listener -> id
             Permissions, Logs, is Unparsed -> null
         }
 
@@ -124,6 +142,8 @@ private sealed interface Overlay {
             is Target -> "target:" + o.id.orEmpty()
             is Pair -> "pair:" + o.id
             is Connected -> "connected:" + o.id
+            is Setup -> "setup:" + o.id
+            is Listener -> "listener:${o.id}:${o.place ?: ""}:${o.cardId.orEmpty()}"
         }
 
         fun restore(s: String): Overlay? = when {
@@ -134,9 +154,32 @@ private sealed interface Overlay {
             s.startsWith("target:") -> Target(s.removePrefix("target:").ifEmpty { null })
             s.startsWith("pair:") -> Pair(s.removePrefix("pair:"))
             s.startsWith("connected:") -> Connected(s.removePrefix("connected:"))
+            s.startsWith("setup:") -> Setup(s.removePrefix("setup:"))
+            s.startsWith("listener:") -> s.removePrefix("listener:").split(':', limit = 3).takeIf { it.size == 3 }?.let { (id, place, card) -> Listener(id, place.toIntOrNull(), card.ifEmpty { null }) }
             else -> null
         }
     }
+}
+
+/**
+ * The state of each screen over the tabs, by its key: kept while the screen is in the stack, also when the
+ * activity is made again, and gone with it. In the activity's own store an editor that was saved would still
+ * be there, saved, when it is opened the next time.
+ */
+internal class OverlayStores : ViewModel() {
+    private val owners = HashMap<String, ViewModelStoreOwner>()
+
+    fun owner(key: String): ViewModelStoreOwner = owners.getOrPut(key) {
+        object : ViewModelStoreOwner {
+            override val viewModelStore = ViewModelStore()
+        }
+    }
+
+    fun keepOnly(keys: Collection<String>) {
+        for (key in owners.keys - keys.toSet()) owners.remove(key)?.viewModelStore?.clear()
+    }
+
+    override fun onCleared() = keepOnly(emptySet())
 }
 
 @Composable
@@ -153,6 +196,10 @@ fun MainShell(initialTab: Tab = Tab.HOME, initialActivityTab: ActivityTab = Acti
     }
     val overlays = keys.mapNotNull(Overlay::restore)
     val overlay = overlays.lastOrNull()
+    val tooLate by container.capture.tooLate.collectAsStateWithLifecycle()
+    if (tooLate) Told(stringResource(R.string.unparsed_too_late_title), stringResource(R.string.unparsed_too_late_body), onRead = container.capture::tooLateTold)
+    val stores = viewModel { OverlayStores() }
+    LaunchedEffect(keys) { stores.keepOnly(keys) }
     fun show(vararg stack: Overlay) {
         keys = stack.mapTo(ArrayList(), Overlay::save)
     }
@@ -179,34 +226,39 @@ fun MainShell(initialTab: Tab = Tab.HOME, initialActivityTab: ActivityTab = Acti
     if (overlay != null) {
         // Also above the keyboard: edge to edge, the window doesn't shrink for it.
         Box(Modifier.fillMaxSize().background(AcTheme.colors.bg).windowInsetsPadding(WindowInsets.safeDrawing)) {
-            when (overlay) {
-                Overlay.Permissions -> PermissionsRoute(onBack = ::back)
-                Overlay.Logs -> LogsRoute(onBack = ::back)
-                is Overlay.Unparsed -> {
-                    val entry = unparsed.firstOrNull { it.id == overlay.id }
-                    // Re-read or dismiss removed it: back to the list.
-                    LaunchedEffect(entry == null) { if (entry == null) back() }
-                    if (entry != null) {
-                        UnparsedDetailScreen(
-                            u = entry,
+            val id = Overlay.save(overlay)
+            key(id) {
+                CompositionLocalProvider(LocalViewModelStoreOwner provides stores.owner(id)) {
+                    when (overlay) {
+                        Overlay.Permissions -> PermissionsRoute(onBack = ::back)
+                        Overlay.Logs -> LogsRoute(onBack = ::back)
+                        is Overlay.Unparsed -> {
+                            val entry = unparsed.firstOrNull { it.id == overlay.id }
+                            // Re-read or dismiss removed it: back to the list.
+                            LaunchedEffect(entry == null) { if (entry == null) back() }
+                            if (entry != null) {
+                                UnparsedDetailScreen(
+                                    u = entry,
+                                    onBack = ::back,
+                                    onReread = { container.capture.reread(entry.id) },
+                                    onDismiss = { container.capture.dismiss(entry) },
+                                )
+                            }
+                        }
+                        is Overlay.Target if overlay.id == null -> TargetRoute(
+                            profile = null,
+                            profileCount = profiles.size,
                             onBack = ::back,
-                            onReread = { container.capture.reread(entry.id) },
-                            onDismiss = { container.capture.dismiss(entry.id) },
+                            // Back from the code leads to the Profile that was just made, not to one more new one.
+                            onSaved = { show(Overlay.Target(it), Overlay.Pair(it)) },
                         )
+                        is Overlay.OfProfile, is Overlay.Target, is Overlay.Pair, is Overlay.Connected, is Overlay.Setup, is Overlay.Listener -> {
+                            val profile = profiles.firstOrNull { it.id == overlay.profileId }
+                            // Removed: nothing left to show here.
+                            LaunchedEffect(profile == null) { if (profile == null) show() }
+                            if (profile != null) ProfileOverlay(overlay, profile, profiles.size, homeModel, missingPermissions, ::back, ::open) { show(*it) }
+                        }
                     }
-                }
-                is Overlay.Target if overlay.id == null -> TargetRoute(
-                    profile = null,
-                    profileCount = profiles.size,
-                    onBack = ::back,
-                    // Back from the code leads to the Profile that was just made, not to one more new one.
-                    onSaved = { show(Overlay.Target(it), Overlay.Pair(it)) },
-                )
-                is Overlay.OfProfile, is Overlay.Target, is Overlay.Pair, is Overlay.Connected -> {
-                    val profile = profiles.firstOrNull { it.id == overlay.profileId }
-                    // Removed: nothing left to show here.
-                    LaunchedEffect(profile == null) { if (profile == null) show() }
-                    if (profile != null) ProfileOverlay(overlay, profile, profiles.size, homeModel, ::back, ::open) { show(*it) }
                 }
             }
         }
@@ -226,7 +278,7 @@ fun MainShell(initialTab: Tab = Tab.HOME, initialActivityTab: ActivityTab = Acti
                         onOpenProfile = { open(Overlay.OfProfile(it)) },
                         onContinueSetup = { id ->
                             val paired = profiles.firstOrNull { it.id == id }?.paired == true
-                            open(if (paired) Overlay.OfProfile(id) else Overlay.Target(id))
+                            open(if (paired) Overlay.Setup(id) else Overlay.Target(id))
                         },
                         onReconnect = { open(Overlay.Pair(it)) },
                         onNewProfile = { open(Overlay.Target(null)) },
@@ -270,7 +322,7 @@ fun MainShell(initialTab: Tab = Tab.HOME, initialActivityTab: ActivityTab = Acti
 
 /** The screens of one Profile. */
 @Composable
-private fun ProfileOverlay(overlay: Overlay, profile: Profile, count: Int, model: HomeViewModel, back: () -> Unit, open: (Overlay) -> Unit, show: (Array<Overlay>) -> Unit) {
+private fun ProfileOverlay(overlay: Overlay, profile: Profile, count: Int, model: HomeViewModel, permissionsMissing: Int, back: () -> Unit, open: (Overlay) -> Unit, show: (Array<Overlay>) -> Unit) {
     val container = LocalAppContainer.current
     val tasks = container.profileTasks
     when (overlay) {
@@ -282,6 +334,8 @@ private fun ProfileOverlay(overlay: Overlay, profile: Profile, count: Int, model
             onReconnect = { open(Overlay.Pair(profile.id)) },
             onEdit = { open(Overlay.Target(profile.id)) },
             onOpenPermissions = { open(Overlay.Permissions) },
+            onOpenListener = { open(Overlay.Listener(profile.id, it, null)) },
+            onNewListener = { open(Overlay.Listener(profile.id, null, it)) },
         )
         is Overlay.Target -> TargetRoute(
             profile = profile,
@@ -297,7 +351,7 @@ private fun ProfileOverlay(overlay: Overlay, profile: Profile, count: Int, model
                 }
             },
         )
-        is Overlay.Pair -> PairRoute(profile, onBack = back, onPaired = { show(arrayOf(Overlay.OfProfile(profile.id), Overlay.Connected(profile.id))) })
+        is Overlay.Pair -> PairRoute(profile, onBack = back, onPaired = { show(arrayOf(if (profile.cardBindings.isEmpty()) Overlay.Setup(profile.id) else Overlay.OfProfile(profile.id), Overlay.Connected(profile.id))) })
         is Overlay.Connected -> {
             val leftovers by tasks.leftovers.collectAsStateWithLifecycle()
             val connection = profile.connection
@@ -306,6 +360,30 @@ private fun ProfileOverlay(overlay: Overlay, profile: Profile, count: Int, model
                 ConnectedScreen(profile, connection, leftovers[profile.id], onLeftoverChecked = { tasks.leftoverChecked(profile.id) }, onContinue = back, otherWorks = otherWorks(profile, leftovers[profile.id]))
             }
         }
+        is Overlay.Setup -> {
+            val state by model.state.collectAsStateWithLifecycle()
+            val refreshing by tasks.refreshing.collectAsStateWithLifecycle()
+            LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { model.refresh() }
+            val connection = profile.connection
+            LaunchedEffect(connection == null) { if (connection == null) back() }
+            val card = state.profiles.firstOrNull { it.id == profile.id }
+            if (connection != null && card != null) {
+                SetupScreen(
+                    profile, connection, card, permissionsMissing, refreshing[profile.id],
+                    ProfileActions(
+                        onBack = back,
+                        onToggle = { model.setEnabled(profile.id, it) },
+                        onTest = { model.test(profile.id) },
+                        onRefreshCards = { tasks.refresh(profile.id) },
+                        onOpenPermissions = { open(Overlay.Permissions) },
+                        onOpenListener = { open(Overlay.Listener(profile.id, it, null)) },
+                        onNewListener = { open(Overlay.Listener(profile.id, null, it)) },
+                    ),
+                    onHome = { show(emptyArray()) },
+                )
+            }
+        }
+        is Overlay.Listener -> ListenerRoute(profile, overlay.place, overlay.cardId, onClose = back, onOpenPermissions = { open(Overlay.Permissions) })
         Overlay.Permissions, Overlay.Logs, is Overlay.Unparsed -> Unit
     }
 }
