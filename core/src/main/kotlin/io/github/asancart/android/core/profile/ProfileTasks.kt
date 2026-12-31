@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.time.Instant
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Pair, Cards refresh and removal as the Profile screens start and watch them (T4.22). They run in
@@ -38,6 +39,9 @@ class ProfileTasks(
     private val pairs = MutableStateFlow<Map<String, PairState>>(emptyMap())
     private val removals = MutableStateFlow<Map<String, RemoveState>>(emptyMap())
     private val refreshes = MutableStateFlow<Map<String, RefreshState>>(emptyMap())
+
+    /** By Profile id: the only code whose answers were lost, in memory only. If it works later, nothing had used it up. */
+    private val lostCodes = ConcurrentHashMap<String, String>()
     private val away = MutableStateFlow<Set<String>>(emptySet())
     private val left = MutableStateFlow(cutShort())
 
@@ -86,8 +90,19 @@ class ProfileTasks(
                 is ApiResult.Ok -> PairState.Done
                 else -> PairState.Failed(PairFailure.of(result, lostBefore = before?.answerLost == true))
             }
-            val mayBeListed = (state as? PairState.Failed)?.why?.mayBeListed == true
-            setLeftover(profileId, if (mayBeListed) running.lostAnswer(service, before) else if (state == PairState.Done) running.paired(service, before) else before)
+            val why = (state as? PairState.Failed)?.why
+            val note = when {
+                why?.mayBeListed == true -> running.lostAnswer(service, before)
+                // The same code worked after all, and it works once: no other Device came of it (qa-91).
+                state == PairState.Done -> running.paired(service, before.takeIf { lostCodes[profileId] != code })
+                else -> before
+            }
+            if (why == PairFailure.AnswerLost && (before == null || lostCodes[profileId] == code)) {
+                lostCodes[profileId] = code
+            } else if (state == PairState.Done || why?.mayBeListed == true) {
+                lostCodes -= profileId
+            }
+            setLeftover(profileId, note)
             // What an earlier refresh said was about the old pairing.
             if (state == PairState.Done) refreshes.update { if (it[profileId] == RefreshState.Running) it else it - profileId }
             pairs.update { it + (profileId to state) }
@@ -175,7 +190,12 @@ class ProfileTasks(
     }
 
     private fun setLeftover(profileId: String, note: Leftover?) {
-        if (note != null) journal.put(profileId, PairJournal.Entry(note.service, note)) else journal.remove(profileId)
+        if (note != null) {
+            journal.put(profileId, PairJournal.Entry(note.service, note))
+        } else {
+            journal.remove(profileId)
+            lostCodes -= profileId
+        }
         left.update { if (note != null) it + (profileId to note) else it - profileId }
     }
 
@@ -225,10 +245,14 @@ class ProfileTasks(
  * it is that old pairing itself, whose credential the phone had lost, and a new one took its place (qa-91 S2).
  */
 data class Leftover(val service: String, val deviceId: String?, val answerLost: Boolean, val replaced: Boolean = false) {
-    /** Which Device the user should revoke in the dashboard, where all have this phone's name (qa-91 S5). */
-    fun advice(profile: Profile, credentialLost: Boolean): Advice {
+    /**
+     * Which Device the user should revoke in the dashboard, where all have this phone's name (qa-91 S5).
+     * [otherWorks]: another Profile [works at][worksAt] this service, with a Device that must stay.
+     */
+    fun advice(profile: Profile, credentialLost: Boolean, otherWorks: Boolean = false): Advice {
         val connection = profile.connection
         return when {
+            otherWorks -> Advice.SPARE_OTHERS
             connection == null || profile.revoked || credentialLost || profile.target.baseUrl != service -> Advice.REVOKE_ANY
             connection.deviceId == deviceId -> Advice.REVOKE_NEWER
             else -> Advice.KEEP_NEWEST
@@ -236,6 +260,9 @@ data class Leftover(val service: String, val deviceId: String?, val answerLost: 
     }
 
     enum class Advice {
+        /** Neither "any" nor "all but the newest": one of them is another Profile's. */
+        SPARE_OTHERS,
+
         /** This Profile works with none of them. */
         REVOKE_ANY,
 
@@ -246,6 +273,10 @@ data class Leftover(val service: String, val deviceId: String?, val answerLost: 
         REVOKE_NEWER,
     }
 }
+
+/** Whether a Profile other than [exceptId] has a Device in use at [service] (a base URL). */
+fun List<Profile>.worksAt(service: String, exceptId: String? = null): Boolean =
+    any { it.id != exceptId && it.paired && !it.revoked && it.target.baseUrl == service }
 
 /**
  * Pairs on their way, and Devices that may be listed for nothing, on disk; written before Pair is sent.
@@ -274,7 +305,7 @@ interface PairJournal {
 
 /** For tests and previews. */
 class InMemoryPairJournal : PairJournal {
-    private val map = java.util.concurrent.ConcurrentHashMap<String, PairJournal.Entry>()
+    private val map = ConcurrentHashMap<String, PairJournal.Entry>()
 
     override fun all(): Map<String, PairJournal.Entry> = map.toMap()
 

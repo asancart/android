@@ -48,6 +48,7 @@ import io.github.asancart.android.core.profile.PairFailure
 import io.github.asancart.android.core.profile.PairState
 import io.github.asancart.android.core.profile.PairingCode
 import io.github.asancart.android.core.profile.Profile
+import io.github.asancart.android.core.profile.worksAt
 import io.github.asancart.android.ui.components.AcBanner
 import io.github.asancart.android.ui.components.AcButton
 import io.github.asancart.android.ui.components.AcCard
@@ -118,6 +119,7 @@ fun PairRoute(profile: Profile, onBack: () -> Unit, onPaired: () -> Unit) {
         onPair = { code, name -> tasks.pair(profile.id, code, name) },
         onLeftoverChecked = { tasks.leftoverChecked(profile.id) },
         onBack = onBack,
+        otherWorks = otherWorks(profile, leftovers[profile.id]),
     )
 }
 
@@ -132,6 +134,7 @@ fun PairScreen(
     onPair: (String, String) -> Unit,
     onLeftoverChecked: () -> Unit,
     onBack: () -> Unit,
+    otherWorks: Boolean = false,
 ) {
     SecureScreen()
     var deviceName by rememberSaveable { mutableStateOf(defaultDeviceName) }
@@ -161,7 +164,7 @@ fun PairScreen(
                 val (title, body) = describe(failure, custom)
                 AcBanner(R.drawable.ic_info, title, modifier = Modifier.announced(), tone = Tone.BAD, body = body)
             }
-            if (leftover != null && !busy) LeftoverNote(leftover, profile, credentialLost = true, onLeftoverChecked)
+            if (leftover != null && !busy) LeftoverNote(leftover, profile, credentialLost = true, otherWorks, onLeftoverChecked)
             Text(stringResource(if (custom) R.string.pair_intro_custom else R.string.pair_intro_platform), style = AcTheme.type.small)
             AcField(
                 label = stringResource(R.string.pair_code),
@@ -172,8 +175,7 @@ fun PairScreen(
                 placeholder = if (custom) null else "K7QM-2XP4",
                 ltr = true,
                 enabled = !busy,
-                // As a password, so that no keyboard learns or suggests it; the text stays readable.
-                keyboard = KeyboardOptions(KeyboardCapitalization.Characters, autoCorrectEnabled = false, keyboardType = KeyboardType.Password, imeAction = ImeAction.Next),
+                keyboard = CODE_KEYBOARD,
             )
             AcField(
                 label = stringResource(R.string.pair_device_name),
@@ -241,12 +243,23 @@ private fun wait(seconds: Long?): String = when {
     else -> stringResource(R.string.since_hours, PersianFormat.number((seconds + 3599) / 3600))
 }
 
+/** For the pairing code: as a password, so that no keyboard learns or suggests it; the text stays readable. */
+internal val CODE_KEYBOARD = KeyboardOptions(KeyboardCapitalization.Characters, autoCorrectEnabled = false, keyboardType = KeyboardType.Password, imeAction = ImeAction.Next)
+
+/** Whether another Profile has a Device in use where [leftover] tells of an extra one (qa-91 N2). */
+@Composable
+internal fun otherWorks(profile: Profile, leftover: Leftover?): Boolean {
+    val profiles by LocalAppContainer.current.profiles.profiles.collectAsStateWithLifecycle()
+    return leftover != null && profiles.worksAt(leftover.service, exceptId = profile.id)
+}
+
 /** The dashboard may list a Device of this phone that nothing here uses: why, and which one to revoke ([Leftover]). */
 @Composable
-internal fun LeftoverNote(leftover: Leftover, profile: Profile, credentialLost: Boolean, onChecked: () -> Unit) {
+internal fun LeftoverNote(leftover: Leftover, profile: Profile, credentialLost: Boolean, otherWorks: Boolean, onChecked: () -> Unit) {
     val why = stringResource(if (leftover.answerLost) R.string.leftover_answer_lost else R.string.leftover_replaced)
     val advice = stringResource(
-        when (leftover.advice(profile, credentialLost)) {
+        when (leftover.advice(profile, credentialLost, otherWorks)) {
+            Leftover.Advice.SPARE_OTHERS -> R.string.leftover_spare_others
             Leftover.Advice.REVOKE_ANY -> R.string.leftover_revoke_any
             Leftover.Advice.KEEP_NEWEST -> R.string.leftover_keep_newest
             Leftover.Advice.REVOKE_NEWER -> R.string.leftover_revoke_newer
@@ -273,7 +286,7 @@ private fun hostOf(baseUrl: String): String = ApiTarget(ApiTarget.Kind.CUSTOM, b
 
 /** Design screen 5: the Shop and its Cards, as Pair answered. */
 @Composable
-fun ConnectedScreen(profile: Profile, connection: Connection, leftover: Leftover?, onLeftoverChecked: () -> Unit, onContinue: () -> Unit) {
+fun ConnectedScreen(profile: Profile, connection: Connection, leftover: Leftover?, onLeftoverChecked: () -> Unit, onContinue: () -> Unit, otherWorks: Boolean = false) {
     val c = AcTheme.colors
     Column(Modifier.fillMaxSize()) {
         ScreenBody(Modifier.weight(1f).padding(top = 14.dp)) {
@@ -284,7 +297,7 @@ fun ConnectedScreen(profile: Profile, connection: Connection, leftover: Leftover
                 Text(stringResource(R.string.connected_title), style = AcTheme.type.display, modifier = Modifier.semantics { heading() }.announced())
                 Text(stringResource(R.string.connected_body, connection.shop.name), style = AcTheme.type.small, color = c.muted, textAlign = TextAlign.Center)
             }
-            if (leftover != null) LeftoverNote(leftover, profile, credentialLost = false, onLeftoverChecked)
+            if (leftover != null) LeftoverNote(leftover, profile, credentialLost = false, otherWorks, onLeftoverChecked)
             AcCard {
                 KeyValues(
                     stringResource(R.string.kv_profile) to profile.name,

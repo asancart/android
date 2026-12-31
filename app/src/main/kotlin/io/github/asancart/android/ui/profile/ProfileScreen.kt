@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -117,6 +118,7 @@ fun ProfileRoute(profile: Profile, vm: HomeViewModel, onBack: () -> Unit, onConn
             onNewListener = onNewListener,
             onHeartbeat = { vm.setHeartbeat(profile.id, it) },
         ),
+        otherWorks = otherWorks(profile, leftovers[profile.id]),
     )
 }
 
@@ -130,6 +132,7 @@ fun ProfileScreen(
     unparsedCount: Int,
     actions: ProfileActions,
     now: Instant = Instant.now(),
+    otherWorks: Boolean = false,
 ) {
     val connection = profile.connection
     val removing = removal == RemoveState.Running
@@ -144,7 +147,7 @@ fun ProfileScreen(
         BackTopBar(profile.name, actions.onBack)
         ScreenBody(scroll = scroll) {
             if (cutOff) Reconnect(card, actions)
-            if (leftover != null) LeftoverNote(leftover, profile, card.credentialLost, actions.onLeftoverChecked)
+            if (leftover != null) LeftoverNote(leftover, profile, card.credentialLost, otherWorks, actions.onLeftoverChecked)
             if (connection == null) {
                 AcCard {
                     Text(stringResource(R.string.blocker_not_paired), style = AcTheme.type.bodyMedium)
@@ -321,7 +324,7 @@ internal fun Ask(title: String, body: String, yes: String, onYes: () -> Unit, on
     AlertDialog(
         onDismissRequest = onNo,
         title = { Text(title, style = AcTheme.type.title) },
-        text = { Text(body, style = AcTheme.type.small) },
+        text = { DialogText(body) },
         confirmButton = {
             Column(horizontalAlignment = Alignment.End) {
                 if (retry != null) TextButton(onClick = retry) { Text(stringResource(R.string.profile_try_again), color = AcTheme.colors.primaryText) }
@@ -333,13 +336,17 @@ internal fun Ask(title: String, body: String, yes: String, onYes: () -> Unit, on
     )
 }
 
+/** At 200 % text on a small phone it is longer than the screen. */
+@Composable
+internal fun DialogText(text: String) = Text(text, Modifier.verticalScroll(rememberScrollState()), style = AcTheme.type.small)
+
 /** A message to read and close. */
 @Composable
 internal fun Told(title: String, body: String, mustRead: Boolean = false, onRead: () -> Unit) {
     AlertDialog(
         onDismissRequest = { if (!mustRead) onRead() },
         title = { Text(title, style = AcTheme.type.title) },
-        text = { Text(body, style = AcTheme.type.small) },
+        text = { DialogText(body) },
         confirmButton = { TextButton(onClick = onRead) { Text(stringResource(R.string.ok), color = AcTheme.colors.primaryText) } },
         containerColor = AcTheme.colors.surface,
     )

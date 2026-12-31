@@ -36,6 +36,7 @@ import io.github.asancart.android.R
 import io.github.asancart.android.core.profile.ApiTarget
 import io.github.asancart.android.core.profile.Profile
 import io.github.asancart.android.core.profile.RemoveState
+import io.github.asancart.android.core.profile.worksAt
 import io.github.asancart.android.ui.activity.ActivityScreen
 import io.github.asancart.android.ui.activity.ActivityTab
 import io.github.asancart.android.ui.activity.UnparsedDetailScreen
@@ -52,10 +53,12 @@ import io.github.asancart.android.ui.permissions.PermissionStatus
 import io.github.asancart.android.ui.profile.ProfileActions
 import io.github.asancart.android.ui.permissions.PermissionsRoute
 import io.github.asancart.android.ui.profile.ConnectedScreen
+import io.github.asancart.android.ui.profile.DialogText
 import io.github.asancart.android.ui.profile.ElsewhereDialog
 import io.github.asancart.android.ui.profile.PairRoute
 import io.github.asancart.android.ui.profile.ProfileRoute
 import io.github.asancart.android.ui.profile.TargetRoute
+import io.github.asancart.android.ui.profile.otherWorks
 import io.github.asancart.android.ui.settings.SettingsScreen
 import io.github.asancart.android.ui.templates.TemplatesScreen
 import io.github.asancart.android.ui.theme.AcTheme
@@ -317,7 +320,7 @@ private fun ProfileOverlay(overlay: Overlay, profile: Profile, count: Int, model
             val connection = profile.connection
             LaunchedEffect(connection == null) { if (connection == null) back() }
             if (connection != null) {
-                ConnectedScreen(profile, connection, leftovers[profile.id], onLeftoverChecked = { tasks.leftoverChecked(profile.id) }, onContinue = back)
+                ConnectedScreen(profile, connection, leftovers[profile.id], onLeftoverChecked = { tasks.leftoverChecked(profile.id) }, onContinue = back, otherWorks = otherWorks(profile, leftovers[profile.id]))
             }
         }
         is Overlay.Setup -> {
@@ -368,7 +371,7 @@ private fun ElsewhereNote() {
     val profiles by container.profiles.profiles.collectAsStateWithLifecycle()
     val service = services.firstOrNull() ?: return
     // Its Device has the same name there: that one must stay.
-    ElsewhereDialog(service, keepOne = profiles.any { it.paired && it.target.baseUrl == service }) { container.profileTasks.elsewhereRead(service) }
+    ElsewhereDialog(service, keepOne = profiles.worksAt(service)) { container.profileTasks.elsewhereRead(service) }
 }
 
 /**
@@ -391,7 +394,7 @@ private fun CrashReportsQuestion() {
     AlertDialog(
         onDismissRequest = {},
         title = { Text(stringResource(R.string.crash_prompt_title), style = AcTheme.type.title) },
-        text = { Text(stringResource(R.string.crash_prompt_body), style = AcTheme.type.small) },
+        text = { DialogText(stringResource(R.string.crash_prompt_body)) },
         confirmButton = { TextButton(onClick = { answer(true) }) { Text(stringResource(R.string.crash_prompt_yes), color = AcTheme.colors.primaryText) } },
         dismissButton = { TextButton(onClick = { answer(false) }) { Text(stringResource(R.string.crash_prompt_no), color = AcTheme.colors.muted) } },
         containerColor = AcTheme.colors.surface,

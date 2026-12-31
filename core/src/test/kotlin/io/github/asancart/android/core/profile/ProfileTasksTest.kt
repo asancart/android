@@ -8,9 +8,11 @@ import io.github.asancart.android.core.deviceapi.PairRequest
 import io.github.asancart.android.core.deviceapi.PairResponse
 import io.github.asancart.android.core.deviceapi.StubDeviceApi
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -19,6 +21,7 @@ import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import java.io.IOException
 import java.time.Instant
+import kotlin.coroutines.CoroutineContext
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -325,6 +328,41 @@ class ProfileTasksTest {
         assertEquals(1, journal.all().size, "nothing under the Profile's own id")
     }
 
+    /** The removal has its turn as soon as the Pair is over, which may be before its result is written down. */
+    @Test
+    fun `the removal waits for what its Pair has to say`() = runTest {
+        val p = repo.ensureDefaultProfile("main")
+        val inner = StandardTestDispatcher(testScheduler)
+        var holdNext = false
+        var held: (() -> Unit)? = null
+        val dispatcher = object : CoroutineDispatcher() {
+            override fun dispatch(context: CoroutineContext, block: Runnable) {
+                if (holdNext) {
+                    holdNext = false
+                    held = { inner.dispatch(context, block) }
+                } else {
+                    inner.dispatch(context, block)
+                }
+            }
+        }
+        val t = ProfileTasks(CoroutineScope(dispatcher + Job()), repo, connections(), journal, clock = { now })
+        gate = CompletableDeferred()
+        pairAnswer = { ApiResult.Unreachable("SocketException", maybeReceived = true) }
+        t.pair(p.id, "K7QM-2XP4", "Galaxy")
+        advanceUntilIdle()
+        t.remove(p.id, evenIfUnpairFails = false)
+        advanceUntilIdle()
+        // The next thing the tasks' own dispatcher gets is the Pair's result.
+        holdNext = true
+        gate!!.complete(Unit)
+        advanceUntilIdle()
+        assertFalse(repo.profiles.value.any { it.id == p.id }, "the removal itself is done")
+        held!!()
+        advanceUntilIdle()
+        assertEquals(RemoveState.Removed(deviceStillListed = true), t.removing.value[p.id])
+        assertEquals(setOf(platform.baseUrl), t.elsewhere.value)
+    }
+
     @Test
     fun `removed while its Pair waits, and the answer arrives - unpaired, nothing to tell`() = runTest {
         val p = repo.ensureDefaultProfile("main")
@@ -429,6 +467,64 @@ class ProfileTasksTest {
         t.pair(p.id, "K7QM-2XP4", "Galaxy")
         advanceUntilIdle()
         assertEquals(PairState.Done, t.pairing.value[p.id])
+    }
+
+    @Test
+    fun `the same code taken after a lost answer - it works once, so no Device is extra`() = runTest {
+        val p = repo.ensureDefaultProfile("main")
+        val t = tasks()
+        val works = pairAnswer
+        val lose = { ApiResult.Unreachable("SocketTimeoutException", maybeReceived = true) }
+        suspend fun pair(code: String, answer: () -> ApiResult<PairResponse>) {
+            pairAnswer = answer
+            t.pair(p.id, code, "Galaxy")
+            advanceUntilIdle()
+        }
+        pair("K7QM-2XP4", lose)
+        pair("K7QM-2XP4", lose)
+        assertEquals(mapOf(p.id to lost()), t.leftovers.value)
+        pair("K7QM-2XP4", works)
+        assertTrue(t.leftovers.value.isEmpty() && journal.all().isEmpty())
+
+        // Two codes were lost: one of them may have been used up.
+        pair("AAAA-BBBB", lose)
+        pair("AAAA-CCCC", lose)
+        pair("AAAA-CCCC", works)
+        assertEquals(1, t.leftovers.value.size)
+        t.leftoverChecked(p.id)
+
+        // Taken by the service, but not stored here: that Device is real, whatever the code does next.
+        pair("AAAA-DDDD", lose)
+        pair("AAAA-DDDD") { ApiResult.Error(201, ErrorCode.CREDENTIAL_NOT_STORED, "") }
+        pair("AAAA-DDDD", works)
+        assertEquals(1, t.leftovers.value.size)
+    }
+
+    @Test
+    fun `another Profile's Device at the same service is never the one to revoke (qa-91 N2)`() = runTest {
+        val a = repo.ensureDefaultProfile("main")
+        val b = repo.add("two", platform)
+        val t = tasks()
+        t.pair(a.id, "K7QM-2XP4", "Galaxy")
+        advanceUntilIdle()
+        val works = pairAnswer
+        pairAnswer = { ApiResult.Unreachable("SocketTimeoutException", maybeReceived = true) }
+        t.pair(b.id, "AAAA-BBBB", "Galaxy")
+        advanceUntilIdle()
+        fun advice(): Leftover.Advice = t.leftovers.value.getValue(b.id).let { note ->
+            note.advice(repo.profiles.value.first { it.id == b.id }, credentialLost = false, repo.profiles.value.worksAt(note.service, exceptId = b.id))
+        }
+        assertEquals(Leftover.Advice.SPARE_OTHERS, advice())
+        pairAnswer = works
+        t.pair(b.id, "AAAA-CCCC", "Galaxy")
+        advanceUntilIdle()
+        assertEquals(Leftover.Advice.SPARE_OTHERS, advice())
+        // The other one's Device doesn't work any more, or is somewhere else.
+        repo.update(a.id) { it.copy(connection = it.connection!!.copy(revokedAt = now)) }
+        assertEquals(Leftover.Advice.KEEP_NEWEST, advice())
+        assertFalse(repo.profiles.value.worksAt(custom.baseUrl))
+        assertFalse(repo.profiles.value.worksAt(platform.baseUrl, exceptId = b.id))
+        assertTrue(repo.profiles.value.worksAt(platform.baseUrl))
     }
 
     @Test
