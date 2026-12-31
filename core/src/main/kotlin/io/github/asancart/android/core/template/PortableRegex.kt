@@ -40,15 +40,42 @@ import java.util.regex.PatternSyntaxException
  *   holds (`[a-f]` to `[a-fA-F]`, `[^k]` to `[^kK]`). Nothing is compiled case-insensitive, so
  *   ICU's full case folding (ß and `ss`, the Kelvin sign and `k`) never applies.
  * The match is a full match, `Matcher.matches()`: the text matches `^(?:P)$` (T2.16).
+ *
+ * `java.util.regex` only says whether the pattern compiles. The match itself is [BoundedMatcher]'s, which no
+ * pattern can hold up; [matchWithPlatform] is there for the tests that compare the two.
  */
 class PortableRegex private constructor(
     val source: String,
     private val pattern: Pattern,
+    private val matcher: BoundedMatcher?,
     /** Named group → capture group number. */
     val groups: Map<String, Int>,
 ) {
-    /** Full match of [text]: it matches `^(?:P)$` (REQ-DEV-041), which is `Matcher.matches()`. */
+    /** The pattern's number of instructions, the measure of how long a match can take; null: over the limit, and it is never run. */
+    val size: Int? get() = matcher?.size
+
+    /**
+     * Full match of [text]: it matches `^(?:P)$` (REQ-DEV-041).
+     * @throws GaveUp when that takes too long, always for the same patterns and texts.
+     */
     fun matchWhole(text: String): Match? {
+        if (matcher == null) throw GaveUp()
+        val m = try {
+            matcher.match(text) ?: return null
+        } catch (_: BoundedMatcher.GaveUp) {
+            throw GaveUp()
+        }
+        return Match(groups.mapValues { (_, n) -> m[n] })
+    }
+
+    /** How many of [BoundedMatcher.MAX_STEPS] a match of [text] takes. */
+    internal fun steps(text: String): Int = matcher!!.steps(text)
+
+    /** The match didn't end within its steps. */
+    class GaveUp : Exception()
+
+    /** The same by `java.util.regex`, however long it takes. */
+    fun matchWithPlatform(text: String): Match? {
         val m: Matcher = pattern.matcher(text)
         if (!m.matches()) return null
         return Match(groups.mapValues { (_, n) -> m.group(n) })
@@ -77,7 +104,7 @@ class PortableRegex private constructor(
             } catch (e: PatternSyntaxException) {
                 throw InvalidPattern(e.description ?: e.message ?: "invalid pattern")
             }
-            return PortableRegex(source, compiled, t.groups)
+            return PortableRegex(source, compiled, BoundedMatcher.of(t.java, dotAll = 's' in flags), t.groups)
         }
 
         /** Tokens of [source] outside REQ-DEV-041's dialect, each once, in order; empty when inside. */

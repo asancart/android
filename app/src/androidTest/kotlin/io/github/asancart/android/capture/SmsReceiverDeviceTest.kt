@@ -49,7 +49,7 @@ class SmsReceiverDeviceTest {
     @Before
     fun bindMelli() {
         runBlocking {
-            container.capture.saveCustomTemplate(TemplateSchema.toJson(sample))
+            container.capture.saveCustomTemplate(TemplateSchema.toJson(sample), replacing = sample.name)
             container.capture.idle()
         }
         container.profiles.save(

@@ -56,13 +56,15 @@ data class TemplateResult(
     val detail: String? = null,
     /** NO_MATCH because the normalized text is over REQ-DEV-058's 1,000 UTF-16 units: the pattern did not run. */
     val textTooLong: Boolean = false,
+    /** NO_MATCH because the match didn't end within its steps ([PortableRegex.GaveUp]). */
+    val gaveUp: Boolean = false,
 ) {
     val deposit: Boolean get() = status == TemplateStatus.DEPOSIT
 
     override fun toString(): String =
         "TemplateResult(templateName=$templateName, status=$status, matched=$matched, direction=$direction, amount=$amount, " +
             "account=${if (account == null) "none" else "<redacted>"}, reference=${if (reference == null) "none" else "set"}, " +
-            "missingRequired=$missingRequired, textTooLong=$textTooLong)"
+            "missingRequired=$missingRequired, textTooLong=$textTooLong, gaveUp=$gaveUp)"
 }
 
 /** [results] are in the input order; [order] is the order they were tried in. */

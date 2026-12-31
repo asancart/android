@@ -14,7 +14,7 @@ import org.junit.runner.RunWith
 
 /**
  * T4.2 check 0: every `parser-templates` fixture, cross-bank negative and reference pair, on the
- * device's own `java.util.regex` (ICU on Android) and Android's text APIs.
+ * device, with its text APIs, and by its own `java.util.regex` (ICU on Android) with the same groups.
  */
 @RunWith(AndroidJUnit4::class)
 class DeviceTemplateFixturesTest {
@@ -27,7 +27,7 @@ class DeviceTemplateFixturesTest {
         val report = suite.run(DefaultTemplateEngine())
         Log.i("AsancartFixtures", "API ${Build.VERSION.SDK_INT}: $report")
         assertTrue(report.toString(), report.failures.isEmpty())
-        assertEquals(84, report.fixturesTotal)
+        assertEquals(suite.banks.sumOf { it.fixtures.size }, report.fixturesTotal)
         assertEquals(report.fixturesTotal, report.fixturesPassed)
         assertEquals(report.negativesTotal, report.negativesPassed)
         assertEquals(report.oraclePairsTotal, report.oraclePairsAgreeing)

@@ -145,11 +145,15 @@ class SendJobService : JobService() {
         active += params
         // Before the run gets its turn: the system may stop this job, or end the process, until then.
         container.sending.guard()
+        // The daily wake-up for new templates too (REQ-APP-003); most times there is nothing to do.
+        val templates = container.capture.refreshTemplatesIfDue()
         container.sending.kick().invokeOnCompletion {
-            // A stopped job isn't finished again: its id may belong to a new one by now.
-            if (active.remove(params)) {
-                container.sendJobs.finished(params.jobId)
-                jobFinished(params, false)
+            templates.invokeOnCompletion {
+                // A stopped job isn't finished again: its id may belong to a new one by now.
+                if (active.remove(params)) {
+                    container.sendJobs.finished(params.jobId)
+                    jobFinished(params, false)
+                }
             }
         }
         return true

@@ -67,6 +67,7 @@ import io.github.asancart.android.ui.profile.TargetRoute
 import io.github.asancart.android.ui.profile.Told
 import io.github.asancart.android.ui.profile.otherWorks
 import io.github.asancart.android.ui.settings.SettingsScreen
+import io.github.asancart.android.ui.templates.TemplateEditRoute
 import io.github.asancart.android.ui.templates.TemplatesScreen
 import io.github.asancart.android.ui.theme.AcTheme
 import io.github.asancart.android.ui.welcome.WelcomeScreen
@@ -104,6 +105,9 @@ private sealed interface Overlay {
 
     data class Unparsed(val id: String) : Overlay
 
+    /** The custom template [name], or a new one, made from the unparsed SMS [smsId] if given. */
+    data class Template(val name: String?, val smsId: String?) : Overlay
+
     /** The Profile screen. */
     data class OfProfile(val id: String) : Overlay
 
@@ -130,7 +134,7 @@ private sealed interface Overlay {
             is Connected -> id
             is Setup -> id
             is Listener -> id
-            Permissions, Logs, is Unparsed -> null
+            Permissions, Logs, is Unparsed, is Template -> null
         }
 
     companion object {
@@ -138,6 +142,7 @@ private sealed interface Overlay {
             Permissions -> "permissions"
             Logs -> "logs"
             is Unparsed -> "unparsed:" + o.id
+            is Template -> "template:${o.smsId.orEmpty()}:${o.name.orEmpty()}"
             is OfProfile -> "profile:" + o.id
             is Target -> "target:" + o.id.orEmpty()
             is Pair -> "pair:" + o.id
@@ -150,6 +155,7 @@ private sealed interface Overlay {
             s == "permissions" -> Permissions
             s == "logs" -> Logs
             s.startsWith("unparsed:") -> Unparsed(s.removePrefix("unparsed:"))
+            s.startsWith("template:") -> s.removePrefix("template:").split(':', limit = 2).takeIf { it.size == 2 }?.let { (sms, name) -> Template(name.ifEmpty { null }, sms.ifEmpty { null }) }
             s.startsWith("profile:") -> OfProfile(s.removePrefix("profile:"))
             s.startsWith("target:") -> Target(s.removePrefix("target:").ifEmpty { null })
             s.startsWith("pair:") -> Pair(s.removePrefix("pair:"))
@@ -242,9 +248,11 @@ fun MainShell(initialTab: Tab = Tab.HOME, initialActivityTab: ActivityTab = Acti
                                     onBack = ::back,
                                     onReread = { container.capture.reread(entry.id) },
                                     onDismiss = { container.capture.dismiss(entry) },
+                                    onMakeTemplate = { open(Overlay.Template(null, entry.id)) },
                                 )
                             }
                         }
+                        is Overlay.Template -> TemplateEditRoute(overlay.name, overlay.smsId, onClose = ::back, onOpenPermissions = { open(Overlay.Permissions) })
                         is Overlay.Target if overlay.id == null -> TargetRoute(
                             profile = null,
                             profileCount = profiles.size,
@@ -293,7 +301,16 @@ fun MainShell(initialTab: Tab = Tab.HOME, initialActivityTab: ActivityTab = Acti
                     sent = sentReports,
                     queued = queuedReports.map { it.second },
                 )
-                Tab.TEMPLATES -> TemplatesScreen()
+                Tab.TEMPLATES -> {
+                    val templates by container.capture.templates.collectAsStateWithLifecycle()
+                    val check by container.capture.templatesCheck.collectAsStateWithLifecycle()
+                    TemplatesScreen(
+                        templates, check, profiles,
+                        onRefresh = { container.capture.refreshTemplates() },
+                        onOpenCustom = { open(Overlay.Template(it, null)) },
+                        onNew = { open(Overlay.Template(null, null)) },
+                    )
+                }
                 Tab.SETTINGS -> {
                     val theme by container.settings.theme.collectAsStateWithLifecycle()
                     SettingsScreen(
@@ -384,7 +401,7 @@ private fun ProfileOverlay(overlay: Overlay, profile: Profile, count: Int, model
             }
         }
         is Overlay.Listener -> ListenerRoute(profile, overlay.place, overlay.cardId, onClose = back, onOpenPermissions = { open(Overlay.Permissions) })
-        Overlay.Permissions, Overlay.Logs, is Overlay.Unparsed -> Unit
+        Overlay.Permissions, Overlay.Logs, is Overlay.Unparsed, is Overlay.Template -> Unit
     }
 }
 

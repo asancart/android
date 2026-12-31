@@ -51,6 +51,10 @@ class RegexDialectCases(json: String = resource()) {
                 bad("refused: ${x.message}")
                 continue
             }
+            for (t in c.strings("match") + c.strings("noMatch") + (c["groups"] as? JsonArray).orEmpty().map { it.jsonObject.string("text")!! }) {
+                val text = Normalizer.alwaysOn(t)
+                if (r.matchWhole(text)?.named != r.matchWithPlatform(text)?.named) bad("${show(t)}: not as the platform's regex")
+            }
             for (t in c.strings("match")) if (r.matchWhole(Normalizer.alwaysOn(t)) == null) bad("${show(t)} should match")
             for (t in c.strings("noMatch")) if (r.matchWhole(Normalizer.alwaysOn(t)) != null) bad("${show(t)} should not match")
             for (g in (c["groups"] as? JsonArray).orEmpty()) {

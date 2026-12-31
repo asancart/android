@@ -2,6 +2,7 @@ package io.github.asancart.android.core.profile
 
 import io.github.asancart.android.core.sms.Normalizer
 import io.github.asancart.android.core.template.StoredTemplate
+import io.github.asancart.android.core.template.byRef
 
 /** Whether an official Parser Template reads SMS of a bank these Cards' SMS can come from (REQ-APP-007). */
 enum class BankFit {
@@ -72,7 +73,7 @@ object BindingRules {
     fun problem(profile: Profile, binding: CardBinding, replaced: CardBinding?, profiles: List<Profile>, templates: List<StoredTemplate>): BindingProblem? {
         if (Normalizer.normalizeSender(binding.sender).isEmpty()) return BindingProblem.NoSender
         val connection = profile.connection ?: return BindingProblem.Gone
-        val template = templates.firstOrNull { it.name == binding.templateName } ?: return BindingProblem.Gone
+        val template = templates.byRef(binding.templateName) ?: return BindingProblem.Gone
         val cards = binding.cardKeys.mapNotNull(connection::knownCard)
         if (cards.map { it.bankId }.toSet().size > 1) return BindingProblem.SeveralBanks
         profile.cardBindings.firstOrNull { it != replaced && it.sameSource(binding) }?.let { return BindingProblem.SameSource(it) }
@@ -100,7 +101,7 @@ object BindingRules {
         val current = connection.cards.map { it.cardKey }.toSet()
         return buildMap {
             for (b in profile.cardBindings) {
-                val template = templates?.firstOrNull { it.name == b.templateName }
+                val template = templates?.byRef(b.templateName)
                 if (b.cardKeys.any { it !in current }) put(b, BindingRepair.CARD_GONE)
                 else if (connection.bankFit(b.cardKeys, template?.bankId) == BankFit.WRONG) put(b, BindingRepair.OTHER_BANK)
                 else if (templates != null && template == null) put(b, BindingRepair.NO_TEMPLATE)

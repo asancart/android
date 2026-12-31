@@ -3,8 +3,12 @@ package io.github.asancart.android.core.template
 import io.github.asancart.android.core.sms.Normalizer
 import java.util.concurrent.ConcurrentHashMap
 
-/** The template engine of the app. Compiled patterns are cached by source and flags. */
-class DefaultTemplateEngine : TemplateEngine {
+/**
+ * The template engine of the app. Compiled patterns are cached by source and flags.
+ *
+ * [onGaveUp] gets the name of a template that took too long on an SMS ([TemplateResult.gaveUp]).
+ */
+class DefaultTemplateEngine(private val onGaveUp: (templateName: String) -> Unit = {}) : TemplateEngine {
     private val compiled = ConcurrentHashMap<String, Compiled>()
 
     private sealed interface Compiled {
@@ -62,7 +66,12 @@ class DefaultTemplateEngine : TemplateEngine {
         // running the pattern; checked after the compile step, as the admin engine does.
         if (normalized.length > MAX_TEXT_UNITS) return out(TemplateStatus.NO_MATCH, textTooLong = true)
 
-        val m = regex.matchWhole(normalized) ?: return out(TemplateStatus.NO_MATCH)
+        val m = try {
+            regex.matchWhole(normalized) ?: return out(TemplateStatus.NO_MATCH)
+        } catch (_: PortableRegex.GaveUp) {
+            onGaveUp(template.name)
+            return out(TemplateStatus.NO_MATCH).copy(gaveUp = true)
+        }
 
         // As the reference engine: an empty capture is no capture, except for amount.
         var fields = Fields(

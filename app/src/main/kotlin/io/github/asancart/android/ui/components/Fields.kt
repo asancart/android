@@ -41,8 +41,8 @@ import io.github.asancart.android.ui.theme.AcShapes
 import io.github.asancart.android.ui.theme.AcTheme
 
 /**
- * `.fld`: a label, a one-line field and a help or error line. [ltr]: codes and addresses, written left
- * to right in a Persian screen.
+ * `.fld`: a label, a one-line field ([lines] more than 1: one that grows) and a help or error line.
+ * [ltr]: codes and addresses, written left to right in a Persian screen.
  */
 @Composable
 fun AcField(
@@ -54,6 +54,7 @@ fun AcField(
     error: String? = null,
     placeholder: String? = null,
     ltr: Boolean = false,
+    lines: Int = 1,
     enabled: Boolean = true,
     keyboard: KeyboardOptions = KeyboardOptions.Default,
     actions: KeyboardActions = KeyboardActions.Default,
@@ -70,7 +71,8 @@ fun AcField(
             value = value,
             onValueChange = onValue,
             enabled = enabled,
-            singleLine = true,
+            singleLine = lines == 1,
+            minLines = lines,
             isError = error != null,
             textStyle = text,
             placeholder = placeholder?.let { { Text(it, style = text, color = c.muted, modifier = Modifier.fillMaxWidth()) } },

@@ -8,6 +8,7 @@ import io.github.asancart.android.core.capture.UnparsedReason
 @StringRes
 fun UnparsedReason.label(): Int = when (this) {
     UnparsedReason.NO_TEMPLATE_MATCHED -> R.string.reason_short_no_match
+    UnparsedReason.TEMPLATE_TOO_SLOW -> R.string.reason_short_too_slow
     UnparsedReason.BAD_AMOUNT -> R.string.reason_short_bad_amount
     UnparsedReason.DIRECTION_UNKNOWN -> R.string.reason_short_direction
     UnparsedReason.MISSING_REQUIRED_FIELD -> R.string.reason_short_missing_field
@@ -26,6 +27,7 @@ fun UnparsedReason.label(): Int = when (this) {
 @StringRes
 fun UnparsedReason.explanation(): Int = when (this) {
     UnparsedReason.NO_TEMPLATE_MATCHED -> R.string.reason_no_match
+    UnparsedReason.TEMPLATE_TOO_SLOW -> R.string.reason_too_slow
     UnparsedReason.BAD_AMOUNT -> R.string.reason_bad_amount
     UnparsedReason.DIRECTION_UNKNOWN -> R.string.reason_direction
     UnparsedReason.MISSING_REQUIRED_FIELD -> R.string.reason_missing_field

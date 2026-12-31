@@ -1,6 +1,5 @@
 package io.github.asancart.android.capture
 
-import io.github.asancart.android.R
 import io.github.asancart.android.core.capture.UnparsedReason
 import io.github.asancart.android.core.deviceapi.ApiResult
 import io.github.asancart.android.core.deviceapi.Bank
@@ -12,6 +11,7 @@ import io.github.asancart.android.core.deviceapi.ReportResult
 import io.github.asancart.android.core.deviceapi.ShopRef
 import io.github.asancart.android.core.deviceapi.StubDeviceApi
 import io.github.asancart.android.core.profile.ApiTarget
+import io.github.asancart.android.core.profile.BindingRules
 import io.github.asancart.android.core.profile.CardBinding
 import io.github.asancart.android.core.profile.Connection
 import io.github.asancart.android.core.profile.InMemoryProfileRepository
@@ -22,9 +22,9 @@ import io.github.asancart.android.core.queue.ReportSender
 import io.github.asancart.android.core.queue.TransferReport
 import io.github.asancart.android.core.sms.IncomingSms
 import io.github.asancart.android.core.template.Direction
+import io.github.asancart.android.core.template.StoredTemplate
 import io.github.asancart.android.core.template.TemplateSchema
 import io.github.asancart.android.log.AppLog
-import io.github.asancart.android.ui.templates.text
 import java.time.Duration
 import java.time.Instant
 import kotlinx.coroutines.runBlocking
@@ -571,15 +571,158 @@ class CaptureServiceTest {
     }
 
     @Test
-    fun aCustomTemplateOverTheLimitIsRefusedInPersian() = runBlocking<Unit> {
+    fun aCustomTemplateIsStoredOnlyWhenItIsRightAndItsNameIsFree() = runBlocking<Unit> {
         val store = CaptureStore(context, null)
         val s = service(store)
         fun body(units: Int) = """{"schema_version":1,"name":"mine","sender_patterns":["1000"],"pattern":"^${"x".repeat(units - 13)}(?<amount>.+)$","direction":{"mode":"fixed","value":"in"},"priority":10}"""
-        assertTrue(s.saveCustomTemplate(body(2_000 - 3)) is TemplateSchema.Result.Valid)
+        assertEquals(TemplateSaved.Ok, s.saveCustomTemplate(body(2_000 - 3)))
         assertEquals(listOf("mine"), store.templates().filter { it.custom }.map { it.name })
-        val refused = s.saveCustomTemplate(body(2_100).replace("mine", "long")) as TemplateSchema.Result.Invalid
-        assertEquals(context.getString(R.string.template_error_too_long), context.getString(refused.errors.single().text()))
+        val refused = s.saveCustomTemplate(body(2_100).replace("mine", "long")) as TemplateSaved.Invalid
+        assertEquals(TemplateSchema.Code.TOO_LONG, refused.errors.single().code)
         assertEquals(listOf("mine"), store.templates().filter { it.custom }.map { it.name })
+
+        // Two with one name can't be told apart.
+        s.sync { refreshTemplates() }
+        assertEquals(TemplateSaved.NameTaken, s.saveCustomTemplate(body(100)))
+        assertEquals(TemplateSaved.NameTaken, s.saveCustomTemplate(body(100).replace("mine", "sample-melli"), replacing = "sample-melli"))
+        assertEquals(TemplateSaved.Ok, s.saveCustomTemplate(body(100), replacing = "mine"))
+        assertEquals(listOf(null to 102), store.templates().filter { it.custom }.map { it.bankId to it.template.pattern.length })
+
+        profiles.update("p1") { it.copy(cardBindings = it.cardBindings + CardBinding("1000", "custom/mine", listOf("ck_melli"))) }
+        assertEquals(TemplateDeleted.InUse(listOf("p")), s.deleteCustomTemplate("mine"))
+        profiles.update("p1") { it.copy(cardBindings = it.cardBindings.dropLast(1)) }
+        assertEquals(TemplateDeleted.Ok, s.deleteCustomTemplate("mine"))
+        s.deleteCustomTemplate("sample-melli")
+        assertEquals(listOf("sample-melli"), store.templates().map { it.name })
+    }
+
+    /** Asancart can publish a template with a name that the user has taken. */
+    @Test
+    fun anOfficialTemplateWithACustomOnesNameLeavesItAsItIs() = runBlocking<Unit> {
+        val store = CaptureStore(context, null)
+        val s = service(store)
+        fun body(unit: String) = """{"schema_version":1,"name":"sample-melli","sender_patterns":["1000"],"pattern":"^paid (?<amount>\\d+)$","direction":{"mode":"fixed","value":"in"},"amount_unit":"$unit","priority":50}"""
+        assertEquals(TemplateSaved.Ok, s.saveCustomTemplate(body("rial")))
+        profiles.update("p1") { it.copy(cardBindings = it.cardBindings + CardBinding("1000", "custom/sample-melli", listOf("ck_melli"))) }
+        s.sync { refreshTemplates() }
+        assertEquals(listOf("sample/1", "custom/sample-melli"), store.templates().map { it.id })
+        assertEquals("its Card Binding is still right", emptyMap<CardBinding, Any>(), BindingRules.repairs(profiles.profiles.value.single(), store.templates()).filterKeys { it.sender == "1000" })
+
+        assertEquals(TemplateSaved.Ok, s.saveCustomTemplate(body("toman"), replacing = "sample-melli"))
+        s.sync { onReceived(listOf(IncomingSms("1000", "paid 500", t0), IncomingSms("700717", deposit, t0))) }
+        assertEquals(setOf(5_000L, 25_000_000L), store.pending("p1").map { it.amount }.toSet())
+        assertEquals(TemplateDeleted.InUse(listOf("p")), s.deleteCustomTemplate("sample-melli"))
+        profiles.update("p1") { it.copy(cardBindings = it.cardBindings.dropLast(1)) }
+        assertEquals(TemplateDeleted.Ok, s.deleteCustomTemplate("sample-melli"))
+        assertEquals(listOf("sample/1"), store.templates().map { it.id })
+    }
+
+    /** Each of these takes java.util.regex hours, and on Android nothing can stop it: no SMS after it would be read. */
+    @Test(timeout = 60_000)
+    fun noTemplateHoldsUpTheSmsAfterIt() = runBlocking<Unit> {
+        val file = "slow.db"
+        val sms = "\u0628\u0627\u0646\u06A9 \u0645\u0644\u06CC\n\u0627\u0646\u062A\u0642\u0627\u0644: 1,250,000 \u0631\u06CC\u0627\u0644 \u0628\u0647 \u062D\u0633\u0627\u0628 0302***9007\n\u0645\u0627\u0646\u062F\u0647: 48,730,250\n1405/10/10 12:31\n993218841726\n096444"
+        val any = "[\\\\s\\\\S]*"
+        val pattern = "^$any\\\\d+$any(?<amount>[\\\\d,]+)$any\\\\d+$any\\\\d+$any\\\\d+$any\\\\d+${any}X$"
+        fun body(pattern: String) = """{"schema_version":1,"name":"mine","sender_patterns":["700717"],"pattern":"$pattern","direction":{"mode":"fixed","value":"in"},"priority":5}"""
+        val store = CaptureStore(context, file)
+        val s = service(store)
+        s.sync { start() }
+        assertEquals(TemplateSaved.Ok, s.saveCustomTemplate(body(pattern)))
+        s.sync { onReceived(listOf(IncomingSms("700717", sms, t0.plusSeconds(10)))) }
+        s.sync { onReceived(listOf(IncomingSms("700717", deposit, t0.plusSeconds(15)))) }
+        assertEquals(1, store.pendingCount("p1"))
+        assertEquals(UnparsedReason.NO_TEMPLATE_MATCHED, store.unparsed().single().reason)
+        store.close()
+
+        // The next start reads the inbox again, and a template can go at any time.
+        inbox.rows += InboxSms(1, "700717", sms, t0.plusSeconds(10).toEpochMilli())
+        inbox.rows += InboxSms(2, "700717", deposit.replace("25,000,000", "26,000,000"), t0.plusSeconds(20).toEpochMilli())
+        val after = CaptureStore(context, file)
+        val again = service(after)
+        again.sync { start() }
+        assertEquals(2, after.pendingCount("p1"))
+        assertEquals(TemplateDeleted.Ok, again.deleteCustomTemplate("mine"))
+
+        // One that can't be read in a short time on any SMS isn't stored; from elsewhere it is left out.
+        val large = body("^(?<amount>\\\\d+)(?:(?:[ab]{100}){100})?$")
+        assertEquals(TemplateSaved.TooSlow, again.saveCustomTemplate(large))
+        val t = (TemplateSchema.parse(large) as TemplateSchema.Result.Valid).template
+        after.replaceTemplates(after.templates() + StoredTemplate("custom/mine", null, 1, true, t))
+        again.sync { onReceived(listOf(IncomingSms("700717", "x", t0.plusSeconds(25)), IncomingSms("700717", deposit.replace("25,000,000", "27,000,000"), t0.plusSeconds(26)))) }
+        assertEquals(3, after.pendingCount("p1"))
+        assertEquals(UnparsedReason.TEMPLATE_TOO_SLOW to "mine", after.unparsed().first { it.body == "x" }.let { it.reason to it.templateName })
+    }
+
+    /** The first start after a month, with a template that takes as long as one may on every SMS. */
+    @Test(timeout = 60_000)
+    fun aNewSmsGoesBeforeTheRestOfALongRescanOrReread() = runBlocking<Unit> {
+        val store = CaptureStore(context, null)
+        val s = service(store)
+        s.sync { start() }
+        val slow = """{"schema_version":1,"name":"slow","sender_patterns":["700717"],"pattern":"^[\\s\\S]*${"(?=[\\\\s\\\\S]*1)".repeat(20)}(?<amount>X)$","direction":{"mode":"fixed","value":"in"},"priority":5}"""
+        assertEquals("no SMS to try it on", TemplateSaved.Ok, s.saveCustomTemplate(slow))
+        repeat(40) { inbox.rows += InboxSms(it + 1L, "700717", "$it-" + "1".repeat(990), t0.plusSeconds(it + 1L).toEpochMilli()) }
+        val rescan = s.rescan()
+        s.onReceived(listOf(IncomingSms("700717", deposit, t0.plusSeconds(100)))).join()
+        assertEquals(1, store.pendingCount("p1"))
+        assertTrue("the re-scan goes on", rescan.isActive && store.unparsed().size < 40)
+        s.idle()
+        assertEquals(List(40) { UnparsedReason.TEMPLATE_TOO_SLOW }, store.unparsed().map { it.reason })
+
+        // Reading the list again: a new SMS, and a template or an SMS that the user deletes, don't wait either.
+        val reread = s.reread()
+        s.onReceived(listOf(IncomingSms("700717", deposit.replace("25,000,000", "26,000,000"), t0.plusSeconds(200)))).join()
+        assertEquals(2, store.pendingCount("p1"))
+        val last = store.unparsed().minBy { it.receivedAt }
+        s.dismiss(last).join()
+        assertEquals(TemplateDeleted.Ok, s.deleteCustomTemplate("slow"))
+        assertTrue(reread.isActive)
+        s.idle()
+        assertEquals("what was taken off the list doesn't come back", 39, store.unparsed().size)
+        assertEquals("without the template", UnparsedReason.NO_TEMPLATE_MATCHED, store.unparsed().minBy { it.receivedAt }.reason)
+    }
+
+    /** REQ-APP-003: a bank's new layout reaches the phone without anyone asking for it. */
+    @Test
+    fun officialTemplatesRefreshByThemselvesOnceADay() {
+        val store = CaptureStore(context, null)
+        var now = t0
+        var calls = 0
+        var up = true
+        val api = object : DeviceApi by StubDeviceApi() {
+            override suspend fun parserTemplates(since: Instant?): ApiResult<ParserTemplatesResponse> {
+                calls++
+                return if (up) Templates().parserTemplates(since) else ApiResult.Unreachable("x")
+            }
+        }
+        val s = service(store, api, AppLog.forBuild(false)) { now }
+        s.sync { start() }
+        assertEquals(1, calls)
+        assertEquals(TemplatesCheck(t0), s.templatesCheck.value)
+        now = t0.plusSeconds(23 * 3600)
+        s.sync { refreshTemplatesIfDue() }
+        assertEquals(1, calls)
+        now = t0.plusSeconds(24 * 3600)
+        up = false
+        s.sync { refreshTemplatesIfDue(); refreshTemplatesIfDue() }
+        assertEquals("tried once", 2, calls)
+        assertEquals(TemplatesCheck(t0, failed = true), s.templatesCheck.value)
+        assertEquals("what the phone had stays", 1, store.templates().size)
+        up = true
+        now = now.plusSeconds(3600)
+        s.sync { refreshTemplatesIfDue() }
+        assertEquals(3, calls)
+        assertEquals(TemplatesCheck(now), s.templatesCheck.value)
+
+        // Another start of the app: not again before the day is over, or when the clock was set back.
+        val again = service(store, api, AppLog.forBuild(false)) { now }
+        again.sync { start() }
+        assertEquals(3, calls)
+        assertEquals(TemplatesCheck(now), again.templatesCheck.value)
+        now = t0
+        again.sync { refreshTemplatesIfDue() }
+        assertEquals(4, calls)
     }
 
     @Test
