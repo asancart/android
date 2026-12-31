@@ -2,6 +2,7 @@ package io.github.asancart.android.ui.profile
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.util.Size
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.CompositionLocalProvider
@@ -165,6 +166,19 @@ class QrScanTest {
         await(R.string.scan_hint)
         tap(R.string.scan_close)
         rule.waitUntil(5_000) { !shown(R.string.scan_hint) }
+    }
+
+    @Test
+    fun theSizeIsOneThatEveryCameraOffersForPreviewAndPicturesTogether() {
+        fun sizes(vararg s: String) = s.map(Size::parseSize)
+        val all = sizes("4000x3000", "1920x1440", "1920x1080", "1440x1080", "1280x960", "1280x720", "800x600", "640x480", "320x240")
+        assertEquals(sizes("1920x1080", "1280x720", "640x480"), scanSizes(all, all, Size(1080, 2400)))
+        // A small screen: 1920x1080 for both isn't promised there.
+        assertEquals(sizes("1280x720", "640x480"), scanSizes(all, all, Size(720, 1280)))
+        assertEquals(sizes("640x480"), scanSizes(all, all, Size(480, 800)))
+        assertEquals("one that both streams have", sizes("1440x1080", "640x480"), scanSizes(all, sizes("1440x1080", "640x480", "1920x1088"), Size(1440, 3120)))
+        assertEquals("the smallest rather than none", sizes("1600x1200"), scanSizes(sizes("4000x3000", "1600x1200"), all + sizes("1600x1200"), Size(720, 1280)))
+        assertEquals(emptyList<Size>(), scanSizes(sizes("640x480"), sizes("320x240"), Size(720, 1280)))
     }
 
     @Test

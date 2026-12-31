@@ -31,7 +31,7 @@ import io.github.asancart.android.core.profile.QrDecoder
 
 /**
  * Shows the camera and reads QR codes from it: [onText] gets the text of every picture that has one, [onFailed] says
- * that no camera could be opened. Both are called on the main thread. A test puts its own in place of [PhoneCamera].
+ * that no camera could be opened, or not one that can be read from. Both are called on the main thread. A test puts its own in place of [PhoneCamera].
  */
 typealias QrCamera = @Composable (modifier: Modifier, onText: (String) -> Unit, onFailed: () -> Unit) -> Unit
 
@@ -72,6 +72,9 @@ private class QrScan(private val context: Context, private val view: TextureView
     private var shown: Surface? = null
     private var luma = ByteArray(0)
 
+    /** What is left to try when the camera refuses a size for the two streams together. */
+    private var smaller: List<Size> = emptyList()
+
     fun start() {
         val texture = view.surfaceTexture
         if (texture != null) open(texture)
@@ -98,6 +101,7 @@ private class QrScan(private val context: Context, private val view: TextureView
         }
     }
 
+    @Volatile
     private var size: Size? = null
     private var sensor = 90
 
@@ -109,14 +113,14 @@ private class QrScan(private val context: Context, private val view: TextureView
             // The back camera; a tablet may only have one in front.
             val (id, about) = all.firstOrNull { it.second[CameraCharacteristics.LENS_FACING] == CameraCharacteristics.LENS_FACING_BACK } ?: all.first()
             val map = checkNotNull(about[CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP])
-            val pictures = map.getOutputSizes(ImageFormat.YUV_420_888).toSet()
-            val best = best(map.getOutputSizes(SurfaceTexture::class.java).filter { it in pictures })
-            size = best
+            val screen = view.display.mode.let { Size(it.physicalWidth, it.physicalHeight) }
+            val sizes = scanSizes(map.getOutputSizes(SurfaceTexture::class.java).toList(), map.getOutputSizes(ImageFormat.YUV_420_888).toList(), screen)
+            size = sizes.first()
+            smaller = sizes.drop(1)
             sensor = about[CameraCharacteristics.SENSOR_ORIENTATION] ?: 90
-            texture.setDefaultBufferSize(best.width, best.height)
             fit()
             val focus = CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE.takeIf { it in (about[CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES] ?: IntArray(0)) }
-            open(manager, id, Surface(texture), best, focus)
+            open(manager, id, texture, focus)
         } catch (e: Exception) {
             asked = false
             // CameraAccessException, a camera in use, or one whose driver answers nonsense.
@@ -125,42 +129,14 @@ private class QrScan(private val context: Context, private val view: TextureView
     }
 
     @SuppressLint("MissingPermission") // The screen shows the camera only with the permission; without it this throws, and that is caught.
-    private fun open(manager: CameraManager, id: String, preview: Surface, size: Size, focus: Int?) {
+    private fun open(manager: CameraManager, id: String, texture: SurfaceTexture, focus: Int?) {
         asked = true
         manager.openCamera(id, object : CameraDevice.StateCallback() {
             override fun onOpened(camera: CameraDevice) {
-                if (closed) {
-                    preview.release()
-                    return end(camera)
-                }
+                if (closed) return end(camera)
                 device = camera
-                shown = preview
                 asked = false
-                try {
-                    val pictures = ImageReader.newInstance(size.width, size.height, ImageFormat.YUV_420_888, 2)
-                    reader = pictures
-                    pictures.setOnImageAvailableListener(::read, worker)
-                    val request = camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
-                        addTarget(preview)
-                        addTarget(pictures.surface)
-                        if (focus != null) set(CaptureRequest.CONTROL_AF_MODE, focus)
-                    }.build()
-                    @Suppress("DEPRECATION") // Its successor needs API 28.
-                    camera.createCaptureSession(listOf(preview, pictures.surface), object : CameraCaptureSession.StateCallback() {
-                        override fun onConfigured(session: CameraCaptureSession) {
-                            if (closed) return
-                            try {
-                                session.setRepeatingRequest(request, null, worker)
-                            } catch (e: Exception) {
-                                failed()
-                            }
-                        }
-
-                        override fun onConfigureFailed(session: CameraCaptureSession) = failed()
-                    }, worker)
-                } catch (e: Exception) {
-                    failed()
-                }
+                show(camera, texture, focus)
             }
 
             override fun onDisconnected(camera: CameraDevice) {
@@ -170,9 +146,61 @@ private class QrScan(private val context: Context, private val view: TextureView
 
             override fun onError(camera: CameraDevice, error: Int) {
                 end(camera)
-                failed()
+                // Some cameras break on a size they can't do, where others refuse it.
+                if (closed || error != ERROR_CAMERA_DEVICE || !shrink()) return failed()
+                try {
+                    open(manager, id, texture, focus)
+                } catch (e: Exception) {
+                    asked = false
+                    failed()
+                }
             }
         }, worker)
+    }
+
+    /** Asks for the preview and the pictures to read, both in [size]; in the next smaller one when that is refused. */
+    private fun show(camera: CameraDevice, texture: SurfaceTexture, focus: Int?) {
+        fun refused() {
+            if (closed) return
+            if (shrink()) show(camera, texture, focus) else failed()
+        }
+        try {
+            val now = size!!
+            reader?.close()
+            shown?.release()
+            texture.setDefaultBufferSize(now.width, now.height)
+            val preview = Surface(texture).also { shown = it }
+            val pictures = ImageReader.newInstance(now.width, now.height, ImageFormat.YUV_420_888, 2).also { reader = it }
+            pictures.setOnImageAvailableListener(::read, worker)
+            val request = camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
+                addTarget(preview)
+                addTarget(pictures.surface)
+                if (focus != null) set(CaptureRequest.CONTROL_AF_MODE, focus)
+            }.build()
+            @Suppress("DEPRECATION") // Its successor needs API 28.
+            camera.createCaptureSession(listOf(preview, pictures.surface), object : CameraCaptureSession.StateCallback() {
+                override fun onConfigured(session: CameraCaptureSession) {
+                    if (closed) return
+                    try {
+                        session.setRepeatingRequest(request, null, worker)
+                    } catch (e: Exception) {
+                        refused()
+                    }
+                }
+
+                override fun onConfigureFailed(session: CameraCaptureSession) = refused()
+            }, worker)
+        } catch (e: Exception) {
+            refused()
+        }
+    }
+
+    /** False: no smaller size is left. */
+    private fun shrink(): Boolean {
+        size = smaller.firstOrNull() ?: return false
+        smaller = smaller.drop(1)
+        main.post { if (!stopped) fit() }
+        return true
     }
 
     private fun end(camera: CameraDevice) {
@@ -215,12 +243,17 @@ private class QrScan(private val context: Context, private val view: TextureView
             postRotate(-90f * turns, w / 2, h / 2)
         })
     }
+}
 
-    private companion object {
-        /** Sharp enough for a code that holds many Cards, and still quick to read on a slow phone. */
-        const val PIXELS = 1920 * 1080
-
-        fun best(sizes: List<Size>): Size =
-            sizes.filter { it.width * it.height <= PIXELS }.maxByOrNull { it.width * it.height } ?: sizes.minBy { it.width * it.height }
-    }
+/**
+ * The sizes to ask for, one after the other, for the preview and the pictures together. Every camera has to offer
+ * the two at once up to the size of the screen, and 1920x1080 at most ("preview" in Android's table of guaranteed
+ * streams), which is sharp enough for a code and quick to read on a slow phone; a larger one is often refused.
+ */
+internal fun scanSizes(preview: List<Size>, pictures: List<Size>, screen: Size): List<Size> {
+    val both = preview.filter { it in pictures }.sortedByDescending { it.width * it.height }
+    val long = minOf(1920, maxOf(screen.width, screen.height))
+    val short = minOf(1080, minOf(screen.width, screen.height))
+    fun largest(w: Int, h: Int) = both.firstOrNull { it.width <= w && it.height <= h }
+    return listOfNotNull(largest(long, short), largest(minOf(long, 1280), minOf(short, 720)), largest(640, 480)).distinct().ifEmpty { both.takeLast(1) }
 }

@@ -223,8 +223,8 @@
     <string name="scan_denied">دسترسی دوربین داده نشد</string>
     <string name="scan_denied_body">بدون آن هم می‌شود وصل شد: کد اتصال را پایین‌تر بنویسید.</string>
     <string name="scan_locked_body">کد اتصال را پایین‌تر بنویسید، یا در صفحه اطلاعات برنامه، بخش «مجوزها»، دوربین را مجاز کنید.</string>
-    <string name="scan_failed">دوربین باز نشد</string>
-    <string name="scan_failed_body">شاید برنامه دیگری از دوربین استفاده می‌کند. دوباره امتحان کنید یا کد اتصال را پایین‌تر بنویسید.</string>
+    <string name="scan_failed">دوربین برای اسکن آماده نشد</string>
+    <string name="scan_failed_body">کد اتصال را پایین‌تر بنویسید. اگر برنامه دیگری از دوربین استفاده می‌کند، آن را ببندید و دوباره امتحان کنید.</string>
     <string name="pair_code">کد اتصال</string>
     <string name="pair_code_help">یک بار مصرف است و فقط چند دقیقه اعتبار دارد.</string>
     <string name="pair_code_blank">کد اتصال را بنویسید.</string>
