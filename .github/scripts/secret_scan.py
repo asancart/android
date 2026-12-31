@@ -22,6 +22,8 @@ import subprocess
 import sys
 
 ALLOWED = os.path.join(os.path.dirname(os.path.abspath(__file__)), "secret_scan_allowed.txt")
+OPTION = r"(?<!\S)--(?i:[a-z0-9-]*(?:password|passwd|passphrase|secret|token|credential|key))[ \t]+[\"'`]?"
+END = r"(?=[\s\"'`,;)\]}&|<\\]|$)"
 PATTERNS = {
     "platform secret": r"(?:ac_live_|ac_test_|ac_ent_|ac_cbs_|dvc_)[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])",
     # with a line of the key after the header, or its start: the header alone is a name in code and docs
@@ -32,10 +34,20 @@ PATTERNS = {
     "Google key": r"\bAIza[0-9A-Za-z_-]{35}\b",
     "Slack token": r"\bxox[baprs]-[0-9A-Za-z-]{20,}",
     "JWT": r"\beyJ[A-Za-z0-9_-]{15,}\.eyJ[A-Za-z0-9_-]{15,}\.[A-Za-z0-9_-]{20,}",
-    # NAME=value, name: "value": only a literal of 20 characters or more with a letter and a digit
-    "assigned secret": r"(?i:password|passwd|passphrase|secret|token|credential|api_?key|access_?key|private_?key)"
-                       r"(?i:[a-z0-9_-]{0,24})[\"']?\s*[:=]\s*[\"']?((?:[a-z0-9]{1,8}:)?(?=[A-Za-z+/_=-]*[0-9])(?=[0-9+/_=-]*[A-Za-z])"
-                       r"[A-Za-z0-9+/_=-]{20,})[\"']?[)\]},;]*\s*(?:(?:#|//).*)?$",
+    # its key is part of the address (T11.36)
+    "Kavenegar key": r"(?i:kavenegar\.com/v1/)([A-Za-z0-9+/_=%-]{20,}?)(?=/|[\s\"']|$)",
+    "password in a URL": r"\b[a-z][a-z0-9+.-]*://[^\s/:@\"'`]*:((?=[^\s/@]*[0-9])(?=[^\s/@]*[A-Za-z])[^\s/@\"'`${}<>]{8,})@",
+    # NAME=value, name: "value", --name=value, --name value: only a literal of 20 characters or more with a letter and a
+    # digit, that stands alone: what follows is not a ".", "(" or "$" of an expression
+    "assigned secret": r"(?:(?i:password|passwd|passphrase|secret|token|credential|api[_-]?key|access[_-]?key|private[_-]?key)"
+                       r"(?i:[a-z0-9_-]{0,24})[\"'`]?\s*[:=]\s*[\"'`]?|" + OPTION + r")"
+                       r"((?:[a-z0-9]{1,8}:)?(?=[A-Za-z+/_=-]*[0-9])(?=[0-9+/_=-]*[A-Za-z])[A-Za-z0-9+/_=-]{20,})" + END,
+    # A password somebody thought of, after a name for passwords or API keys, also "password `value`": 8 characters or more
+    # with a small letter, a digit and a capital or a sign; or 12 with a letter and a digit. Not config.value2,
+    # and no file name
+    "password": r"(?:(?i:password|passwd|passphrase|api[_-]?key)(?i:[a-z0-9_-]{0,24})(?:[\"'`]?\s*[:=]\s*[\"'`]?|[^`:=]{0,20}`)|" + OPTION + r")"
+                r"(?![A-Za-z_]\w*\.[A-Za-z]|[\w./-]+\.[a-z]{2,4}(?![\w!]))((?=[^\s\"'`]*[0-9])(?:(?=[^\s\"'`]*[a-z])(?=[^\s\"'`]*[A-Z!@#%^*?+~])|(?=[^\s\"'`]*[A-Za-z])(?=[^\s\"'`]{12}))"
+                r"[A-Za-z0-9!@#%^*?+~=_./-]{8,})" + END,
 }
 PATTERNS = {k: re.compile(v) for k, v in PATTERNS.items()}
 SECRET_FILES = re.compile(r"(?:^|/)(?:\.env|\.env\.local|id_(?:rsa|ecdsa|ed25519)|[^/]+\.(?:key|p12|pfx|jks|keystore)|[^/]*private[^/]*\.(?:asc|pem))$")
@@ -62,7 +74,7 @@ def scan_line(line, ok):
     for kind, pattern in PATTERNS.items():
         for m in pattern.finditer(line[:MAX_LINE]):
             digest = hashlib.sha256((m.group(1) if m.groups() else m.group(0)).encode()).hexdigest()
-            if digest not in ok:
+            if digest not in ok and digest not in [d for _, d in found]:
                 found.append((kind, digest))
     return found
 

@@ -18,6 +18,7 @@ FAKE = {
     "JWT": "Bearer ey" + "J" + "a1" * 10 + ".ey" + "J" + "b2" * 10 + "." + "c3" * 12,
 }
 VALUE = "f3" * 24
+THOUGHT_OF = ("Sommer" + "2026!", "S0mm" + "er!x", "pass" + "word20262027", "Tr0ub4" + "dor+3")
 
 
 class Lines(unittest.TestCase):
@@ -30,11 +31,39 @@ class Lines(unittest.TestCase):
                      f'String apiKey = "{VALUE}";', f"ASANCART_CALLBACK_SECRET_KEYS=k1:{VALUE}=", f'login(password="{VALUE}")'):
             self.assertEqual([k for k, _ in sc.scan_line(line, set())], ["assigned secret"], line)
 
+    def test_a_secret_in_the_middle_of_a_line(self):
+        for line in (f"  -e POSTGRES_PASSWORD={VALUE} \\", f"export X_PASSWORD={VALUE} FOO=1", f'{{"password":"{VALUE}","user":"x"}}',
+                     f"--spi-asancart-sms--kavenegar--api-key={VALUE} \\", f'password = "{VALUE}" + x', f"curl 'https://x.org/?token={VALUE}&a=1'"):
+            self.assertEqual([k for k, _ in sc.scan_line(line, set())], ["assigned secret"], line)
+        for kind, line in (("Kavenegar key", f"curl https://api.kavenegar.com/v1/{VALUE}/verify/lookup.json"), ("Kavenegar key", f"https://api.kavenegar.com/v1/{VALUE}"),
+                           ("password in a URL", f"jdbc:postgresql://u:{VALUE}@h/db"), ("password in a URL", f"https://:{VALUE}@h")):
+            self.assertEqual([k for k, _ in sc.scan_line(line, set())], [kind], line)
+
+    def test_a_value_in_backticks_after_an_option_or_in_a_header(self):
+        for line in (f"const apiKey = `{VALUE}`", f"`DB_PASSWORD`: `{VALUE}`", f"psql --password {VALUE} -h db", f"x --client-secret '{VALUE}' y",
+                     f"curl -H 'x-api-key: {VALUE}' https://x.org", f"X-API-Key: {VALUE} and more text"):
+            self.assertEqual([k for k, _ in sc.scan_line(line, set())], ["assigned secret"], line)
+
+    def test_a_password_somebody_thought_of(self):
+        for value in THOUGHT_OF:
+            for line in (f"password={value}", f"DB_PASSWORD: {value} # for now", f'{{"password": "{value}", "user": "x"}}', f"const password = `{value}`;",
+                         f"The password is `{value}` until Friday", f"psql --password {value} -h db", f"admin.py --db-password '{value}' add", f"x-api-key: {value} and more"):
+                self.assertEqual([k for k, _ in sc.scan_line(line, set())], ["password"], line)
+            for line in (f"postgres://app:{value}@db:5432/x", f"see `https://admin:{value}@ops.example.org/` for it"):
+                self.assertEqual([k for k, _ in sc.scan_line(line, set())], ["password in a URL"], line)
+
+    def test_what_is_no_password(self):
+        for line in ("password: config.dbPassword2", "The password: `infra/keycloak/tests/otp_e2e.py`", "--password-file /run/secrets/db2", "psql --password -h db2.Example",
+                     "--password $DB_PASSWORD_2", "password=${DB_PASSWORD_2:-}", "postgres://app:${DB_PASSWORD_2}@db/x", "postgres://user:password@host/db", "password: changeme",
+                     "apiKey: string | undefined; // T3.169", "passwordEncoder = new Argon2PasswordEncoder(16)", "https://x.org:8443/a@b", "--key 12345678901234"):
+            self.assertEqual(sc.scan_line(line, set()), [], line)
+
     def test_what_is_no_secret(self):
         for line in ("POSTGRES_PASSWORD=${POSTGRES_PASSWORD:?run ./setup.sh first}", "password=$(openssl rand -hex 24)",
                      "S3_SECRET_KEY=$(grep ^S3_SECRET_KEY= .env)", "secret: ENC[AES256_GCM,data:Zm9v,iv:YmFy]",
                      "String token = credentials.regenerateToken(account)", "private-key: /run/asancart-backup-key/walg",
-                     "BACKEND_DB_PASSWORD: ci-throwaway-owner", 'throw new Bad("-----BEGIN PRIVATE KEY----- is missing")'):
+                     "BACKEND_DB_PASSWORD: ci-throwaway-owner", "https://api.kavenegar.com/v1/{API-KEY}/verify/lookup.json",
+                     "postgresql://u:${POSTGRES_PASSWORD_2026_LOCAL}@h/db", "String token = tokenOfTheYear2026Session.value()", 'throw new Bad("-----BEGIN PRIVATE KEY----- is missing")'):
             self.assertEqual(sc.scan_line(line, set()), [], line)
 
     def test_a_value_on_the_list_is_let_through(self):
