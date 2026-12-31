@@ -25,6 +25,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
@@ -83,13 +84,15 @@ class PairCodeModel : ViewModel() {
 }
 
 /**
- * Design screen 4 (REQ-APP-023): pair by typed code, for a new Profile or again inside the same one
+ * Design screens 3 and 4 (REQ-APP-023): pair by QR code or typed code, for a new Profile or again inside the same one
  * (REQ-APP-030). The Pair runs in [io.github.asancart.android.core.profile.ProfileTasks], so leaving
  * the screen doesn't stop it. [onPaired]: this Profile is paired and can be used.
  */
 @Composable
-fun PairRoute(profile: Profile, onBack: () -> Unit, onPaired: () -> Unit) {
+fun PairRoute(profile: Profile, onBack: () -> Unit, onPaired: () -> Unit, camera: QrCamera = PhoneCamera) {
     val container = LocalAppContainer.current
+    val context = LocalContext.current
+    val hasCamera = remember(context) { context.hasCamera() }
     val tasks = container.profileTasks
     val states by tasks.pairing.collectAsStateWithLifecycle()
     val leftovers by tasks.leftovers.collectAsStateWithLifecycle()
@@ -120,9 +123,11 @@ fun PairRoute(profile: Profile, onBack: () -> Unit, onPaired: () -> Unit) {
         onLeftoverChecked = { tasks.leftoverChecked(profile.id) },
         onBack = onBack,
         otherWorks = otherWorks(profile, leftovers[profile.id]),
+        scan = if (hasCamera) { enabled, onCode -> QrScanRoute(profile.target, enabled, camera, onCode) } else null,
     )
 }
 
+/** [scan]: the QR code part, given whether it can be used now and what to do with a code; null on a phone without a camera. */
 @Composable
 fun PairScreen(
     profile: Profile,
@@ -135,6 +140,7 @@ fun PairScreen(
     onLeftoverChecked: () -> Unit,
     onBack: () -> Unit,
     otherWorks: Boolean = false,
+    scan: (@Composable (Boolean, (String) -> Unit) -> Unit)? = null,
 ) {
     SecureScreen()
     var deviceName by rememberSaveable { mutableStateOf(defaultDeviceName) }
@@ -165,7 +171,18 @@ fun PairScreen(
                 AcBanner(R.drawable.ic_info, title, modifier = Modifier.announced(), tone = Tone.BAD, body = body)
             }
             if (leftover != null && !busy) LeftoverNote(leftover, profile, otherWorks, onLeftoverChecked)
-            Text(stringResource(if (custom) R.string.pair_intro_custom else R.string.pair_intro_platform), style = AcTheme.type.small)
+            val intro = when {
+                custom -> if (scan == null) R.string.pair_intro_custom else R.string.pair_intro_custom_scan
+                else -> if (scan == null) R.string.pair_intro_platform else R.string.pair_intro_platform_scan
+            }
+            Text(stringResource(intro), style = AcTheme.type.small)
+            scan?.invoke(!busy) { scanned ->
+                onCode(scanned)
+                tried = true
+                focus.clearFocus()
+                // Without a usable name the code waits in its field, and the name says what is wrong.
+                if (!busy && name != null) onPair(scanned, name)
+            }
             AcField(
                 label = stringResource(R.string.pair_code),
                 value = code,

@@ -20,6 +20,7 @@ import io.github.asancart.android.core.profile.BindingProblem
 import io.github.asancart.android.core.heartbeat.HeartbeatSetting
 import io.github.asancart.android.core.capture.SmsProcessor
 import androidx.compose.foundation.layout.Column
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -45,6 +46,8 @@ import io.github.asancart.android.ui.home.ProfileCard
 import io.github.asancart.android.ui.profile.ConnectedScreen
 import io.github.asancart.android.ui.profile.ElsewhereDialog
 import io.github.asancart.android.ui.profile.PairScreen
+import io.github.asancart.android.ui.profile.QrScanCard
+import io.github.asancart.android.ui.profile.ScanState
 import io.github.asancart.android.ui.profile.ProfileActions
 import io.github.asancart.android.ui.profile.ProfileScreen
 import io.github.asancart.android.ui.profile.TargetScreen
@@ -199,6 +202,22 @@ class ScreenshotTest {
     @Test fun setupRename() = shoots("setup-rename") { Target(paired, fixed = true) }
 
     @Test fun setupCode() = shoots("setup-code") { Pair(unpaired, "K7QM-2XP4", null) }
+
+    // T4.21: the QR scan; no camera in a test, so its picture is empty.
+    @Composable
+    private fun Scan(state: ScanState, sees: String? = null) = PairScreen(unpaired, "", {}, "SM-A546E K7QM", null, null, { _, _ -> }, {}, {}, scan = { enabled, onCode ->
+        QrScanCard(state, unpaired.target, enabled, { m, onText, _ -> Box(m); LaunchedEffect(Unit) { if (sees != null) onText(sees) } }, {}, {}, {}, {}, onCode)
+    })
+
+    @Test fun setupScan() = shoots("setup-scan") { Scan(ScanState.CLOSED) }
+
+    @Test fun setupScanOpen() = shoots("setup-scan-open") { Scan(ScanState.OPEN) }
+
+    @Test fun setupScanOther() = shoots("setup-scan-other") { Scan(ScanState.OPEN, """{"v":1,"url":"https://pay.example.com","code":"K7QM-2XP4","cards":[]}""") }
+
+    @Test fun setupScanLocked() = shoots("setup-scan-locked") { Scan(ScanState.LOCKED) }
+
+    @Test fun setupScanFailed() = shoots("setup-scan-failed") { Scan(ScanState.FAILED) }
 
     @Test fun setupCodeBusy() = shoots("setup-code-busy") { Pair(unpaired, "K7QM-2XP4", PairState.Running) }
 
