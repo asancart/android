@@ -22,6 +22,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import io.github.asancart.android.R
+import io.github.asancart.android.core.capture.UnparsedReason
 import io.github.asancart.android.core.capture.UnparsedSms
 import io.github.asancart.android.ui.capture.explanation
 import io.github.asancart.android.ui.capture.label
@@ -82,8 +83,8 @@ fun UnparsedDetailScreen(u: UnparsedSms, onBack: () -> Unit, onReread: () -> Uni
             SectionTitle(stringResource(R.string.unparsed_what_now))
             ListGroup {
                 Action(R.drawable.ic_refresh, Tone.NEUTRAL, stringResource(R.string.unparsed_reread), stringResource(R.string.unparsed_reread_sub), divider = false, onClick = onReread)
-                // Read already, only by a bank's template that isn't the Card's: another template is no help.
-                if (u.reportId == null) Action(R.drawable.ic_doc, Tone.NEUTRAL, stringResource(R.string.unparsed_make_template), stringResource(R.string.unparsed_make_template_sub), divider = true, onClick = onMakeTemplate)
+                // Read already: another template is no help.
+                if (u.reportId == null && u.reason != UnparsedReason.OTHER_SENDER) Action(R.drawable.ic_doc, Tone.NEUTRAL, stringResource(R.string.unparsed_make_template), stringResource(R.string.unparsed_make_template_sub), divider = true, onClick = onMakeTemplate)
                 Action(R.drawable.ic_trash, Tone.BAD, stringResource(R.string.unparsed_dismiss), null, divider = true, onClick = onDismiss)
             }
         }

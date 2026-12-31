@@ -86,6 +86,16 @@ class CaptureService(
     /** When a refresh was last tried, whatever came of it. */
     private var templatesTriedAt: Instant? = null
 
+    private val loadedState = MutableStateFlow<List<StoredTemplate>?>(null)
+
+    /** As [templates], and null until they were read from the store after a start. */
+    val loadedTemplates: StateFlow<List<StoredTemplate>?> = loadedState.asStateFlow()
+
+    private val refusedState = MutableStateFlow<Set<String>>(emptySet())
+
+    /** The Profiles whose last answered report was refused. */
+    val refused: StateFlow<Set<String>> = refusedState.asStateFlow()
+
     /** Called after a Transfer Report was queued, so sending starts at once (T4.4, REQ-APP-013). */
     @Volatile
     var onQueued: () -> Unit = {}
@@ -161,14 +171,14 @@ class CaptureService(
                         store.inTransaction {
                             u.reportId?.let(store::withdraw)
                             store.enqueue(d.profileId, d.report, clock())
-                            if (d.doubt == null) store.deleteUnparsed(u.id) else store.insertUnparsed(u.reported(d))
+                            store.insertUnparsed(u.reported(d))
                         }
                     }
                     log.info("unparsed_reread", "result" to "report", "profile_id" to d.profileId, "template" to d.templateName)
                     queued = true
                 }
                 is CaptureDecision.Ignored -> {
-                    store.deleteUnparsed(u.id)
+                    drop(u)
                     log.info("unparsed_reread", "result" to "ignored", "template" to d.templateName)
                 }
                 is CaptureDecision.Unparsed -> {
@@ -244,9 +254,28 @@ class CaptureService(
     }
 
     /** «واریز نیست، حذفش کن»: the user says it isn't a deposit. */
-    fun dismiss(id: String): Job = scope.launch {
-        store.deleteUnparsed(id)
+    fun dismiss(u: UnparsedSms): Job = scope.launch {
+        drop(u)
         publish()
+    }
+
+    private val tooLateState = MutableStateFlow(false)
+
+    /** An SMS the user took off the list had a report that may have reached the target before (REQ-APP-015): to be told once. */
+    val tooLate: StateFlow<Boolean> = tooLateState.asStateFlow()
+
+    fun tooLateTold() {
+        tooLateState.value = false
+    }
+
+    /** No deposit after all: the SMS goes, and with it the report it still has in the queue (REQ-APP-007). */
+    private fun drop(u: UnparsedSms) {
+        val late = store.inTransaction {
+            store.deleteUnparsed(u.id)
+            u.reportId?.let(store::recall) ?: false
+        }
+        if (u.reportId != null) log.info("report_recalled", "profile_id" to u.profileId, "result" to if (late) "too_late" else "held_back")
+        if (late) tooLateState.value = true
     }
 
     /** A removed Profile: its queue and unparsed SMS go (REQ-APP-040). */
@@ -336,7 +365,7 @@ class CaptureService(
 
     /** This entry, kept beside the report [d] that went out for it. */
     private fun UnparsedSms.reported(d: CaptureDecision.Report) =
-        copy(reason = d.doubt!!, templateName = d.templateName, templatesTried = d.templatesTried, reportId = d.report.clientReportId)
+        copy(reason = d.doubt ?: UnparsedReason.REFUSED, templateName = d.templateName, templatesTried = d.templatesTried, reportId = d.report.clientReportId)
 
     private enum class Handled { SEEN, DONE, QUEUED }
 
@@ -356,7 +385,7 @@ class CaptureService(
                     when (d) {
                         is CaptureDecision.Report -> {
                             store.enqueue(d.profileId, d.report, clock())
-                            d.doubt?.let { store.insertUnparsed(kept(it, d.templateName, d.templatesTried).reported(d)) }
+                            store.insertUnparsed(kept(d.doubt ?: UnparsedReason.REFUSED, d.templateName, d.templatesTried).reported(d))
                         }
                         is CaptureDecision.Ignored -> Unit
                         is CaptureDecision.Unparsed -> store.insertUnparsed(kept(d.reason, d.templateName, d.templatesTried))
@@ -389,9 +418,13 @@ class CaptureService(
     }
 
     private fun publish() {
-        templatesState.value = store.templates()
+        store.templates().let {
+            templatesState.value = it
+            loadedState.value = it
+        }
         unparsedState.value = store.unparsed()
         queueState.value = store.pendingCounts()
+        refusedState.value = store.lastRefused()
     }
 
     companion object {

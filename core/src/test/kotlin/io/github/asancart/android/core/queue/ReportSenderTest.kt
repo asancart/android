@@ -30,6 +30,12 @@ class ReportSenderTest {
 
         override fun pendingCount(profileId: String) = items[profileId].orEmpty().size
 
+        val tries = mutableMapOf<String, Int>()
+
+        override fun trying(batch: List<TransferReport>) = batch.filter { r -> items.values.any { r in it } }.onEach { tries.merge(it.clientReportId, 1, Int::plus) }
+
+        override fun notTaken(batch: List<TransferReport>) = batch.forEach { tries.merge(it.clientReportId, -1, Int::plus) }
+
         override fun settle(profileId: String, results: List<Pair<TransferReport, ReportResult>>, at: Instant) {
             for (r in results) if (items[profileId]?.remove(r.first) == true) sent += r
         }
@@ -146,10 +152,31 @@ class ReportSenderTest {
     }
 
     @Test
+    fun `a report taken back right before the call isn't sent, and only a refusal unmarks a try`() = runTest {
+        val queue = MemoryQueue().apply { items["p"] = mutableListOf(report(1)) }
+        val q = object : QueueStore by queue {
+            var left = 2
+            override fun pending(profileId: String, limit: Int) = if (left-- > 0) listOf(report(1), report(2)) else emptyList()
+        }
+        val t = Target(accept, accept)
+        sender(q, SendAccess.Ready(t.api, "dev1", revoked = false)).flush("p")
+        assertEquals(listOf(listOf(report(1).clientReportId)), t.batches)
+
+        for ((status, tries) in listOf(429 to 0, 503 to 0, 401 to 0, 500 to 1, 502 to 1, 0 to 1)) {
+            val m = MemoryQueue().apply { items["p"] = mutableListOf(report(1)) }
+            val answer: ApiResult<List<ReportResult>> = if (status == 0) ApiResult.Unreachable("timeout") else ApiResult.Error(status, "X", "")
+            sender(m, SendAccess.Ready(Target({ answer }).api, "dev1", revoked = false)).flush("p")
+            assertEquals(tries, m.tries[report(1).clientReportId], "$status")
+        }
+    }
+
+    @Test
     fun `a store that keeps a settled item doesn't loop`() = runTest {
         val stuck = object : QueueStore {
             override fun pending(profileId: String, limit: Int) = listOf(report(1))
             override fun pendingCount(profileId: String) = 1
+            override fun trying(batch: List<TransferReport>) = batch
+            override fun notTaken(batch: List<TransferReport>) = Unit
             override fun settle(profileId: String, results: List<Pair<TransferReport, ReportResult>>, at: Instant) = Unit
         }
         val t = Target(accept, accept)
@@ -250,6 +277,8 @@ class ReportSenderTest {
         val full = object : QueueStore {
             override fun pending(profileId: String, limit: Int) = listOf(report(1))
             override fun pendingCount(profileId: String) = 1
+            override fun trying(batch: List<TransferReport>): List<TransferReport> = throw IllegalStateException("disk full")
+            override fun notTaken(batch: List<TransferReport>) = Unit
             override fun settle(profileId: String, results: List<Pair<TransferReport, ReportResult>>, at: Instant): Unit = throw IllegalStateException("disk full")
         }
         val t = Target(accept, accept)

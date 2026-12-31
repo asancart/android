@@ -84,6 +84,11 @@ class BindingRulesTest {
         val wrong = bind("saman1")
         val gone = bind("left", template = "mine")
         assertEquals(mapOf(wrong to BindingRepair.OTHER_BANK, gone to BindingRepair.CARD_GONE), BindingRules.repairs(profile("a", listOf(melli, saman), ok, wrong, gone), templates))
+        // A template withdrawn, or none on the phone; not said while they aren't read yet.
+        val withdrawn = bind("melli1", template = "was-here")
+        assertEquals(mapOf(withdrawn to BindingRepair.NO_TEMPLATE), BindingRules.repairs(profile("a", listOf(melli), ok, withdrawn), templates))
+        assertEquals(mapOf(ok to BindingRepair.NO_TEMPLATE), BindingRules.repairs(profile("a", listOf(melli), ok), emptyList()))
+        assertTrue(BindingRules.repairs(profile("a", listOf(melli), ok), null).isEmpty())
         assertTrue(BindingRules.repairs(Profile("x", "x", ApiTarget.platform("https://x.test")), templates).isEmpty())
     }
 

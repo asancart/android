@@ -1,5 +1,6 @@
 package io.github.asancart.android
 
+import io.github.asancart.android.ui.profile.Told
 import io.github.asancart.android.ui.profile.SignalCard
 import io.github.asancart.android.ui.listener.SetupScreen
 import io.github.asancart.android.ui.listener.ListenerView
@@ -316,6 +317,9 @@ class ScreenshotTest {
     @Test fun templateReread() = shoots("template-reread") { RereadOffer(3, {}, {}) }
 
     @Test fun unparsedOtherBank() = shoots("unparsed-other-bank") { UnparsedDetailScreen(samples[0].copy(reason = UnparsedReason.OTHER_BANK, reportId = "r"), {}, {}, {}) }
+    @Test fun unparsedRefused() = shoots("unparsed-refused") { UnparsedDetailScreen(samples[0].copy(reason = UnparsedReason.REFUSED, reportId = "r"), {}, {}, {}) }
+    @Test fun unparsedOtherSender() = shoots("unparsed-other-sender") { UnparsedDetailScreen(samples[0].copy(reason = UnparsedReason.OTHER_SENDER, reportId = "r"), {}, {}, {}) }
+    @Test fun unparsedTooLate() = shoots("unparsed-too-late") { Told(androidx.compose.ui.res.stringResource(R.string.unparsed_too_late_title), androidx.compose.ui.res.stringResource(R.string.unparsed_too_late_body)) {} }
 
     /** Light, dark, and light with 200 % text. */
     private fun shoots(name: String, content: @Composable () -> Unit) {
