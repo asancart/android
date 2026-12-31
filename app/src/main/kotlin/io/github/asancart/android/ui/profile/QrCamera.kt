@@ -69,6 +69,7 @@ private class QrScan(private val context: Context, private val view: TextureView
     private var closed = false
     private var device: CameraDevice? = null
     private var reader: ImageReader? = null
+    private var shown: Surface? = null
     private var luma = ByteArray(0)
 
     fun start() {
@@ -92,6 +93,7 @@ private class QrScan(private val context: Context, private val view: TextureView
             closed = true
             device?.close()
             reader?.close()
+            shown?.release()
             if (!asked) thread.quitSafely()
         }
     }
@@ -127,8 +129,12 @@ private class QrScan(private val context: Context, private val view: TextureView
         asked = true
         manager.openCamera(id, object : CameraDevice.StateCallback() {
             override fun onOpened(camera: CameraDevice) {
+                if (closed) {
+                    preview.release()
+                    return end(camera)
+                }
                 device = camera
-                if (closed) return end(camera)
+                shown = preview
                 asked = false
                 try {
                     val pictures = ImageReader.newInstance(size.width, size.height, ImageFormat.YUV_420_888, 2)

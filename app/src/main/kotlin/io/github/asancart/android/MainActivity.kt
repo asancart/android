@@ -2,7 +2,9 @@ package io.github.asancart.android
 
 import android.content.Context
 import android.graphics.Color
+import android.os.Build
 import android.os.Bundle
+import android.view.View
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -29,6 +31,14 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
+            // Before Android 9 a new window focuses its first field by itself: turning the phone while the QR code
+            // is scanned opened the keyboard over the camera. The window's own frame takes that focus.
+            findViewById<View>(android.R.id.content).run {
+                isFocusableInTouchMode = true
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            }
+        }
         val container = (application as AsancartApp).container
         setContent {
             val choice by container.settings.theme.collectAsStateWithLifecycle()
