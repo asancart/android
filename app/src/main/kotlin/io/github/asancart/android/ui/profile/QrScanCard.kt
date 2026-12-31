@@ -34,6 +34,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import io.github.asancart.android.R
 import io.github.asancart.android.core.profile.ApiTarget
 import io.github.asancart.android.core.profile.PairingQr
@@ -58,7 +60,7 @@ enum class ScanState {
     /** Refused for good: only the phone's settings help. */
     LOCKED,
 
-    /** The camera didn't open. */
+    /** The camera didn't open, or can't show and read at once. */
     FAILED,
 }
 
@@ -75,18 +77,26 @@ fun QrScanRoute(target: ApiTarget, enabled: Boolean, camera: QrCamera, onCode: (
             else -> ScanState.DENIED
         }
     }
-    // Taken back while the app was away, or the system made the screen again without it.
-    val open = state == ScanState.OPEN && granted()
+    // Given or taken back in the phone's settings, or an "only this time" that ran out: the scan starts over.
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        state = when (state) {
+            ScanState.OPEN -> if (granted()) state else ScanState.CLOSED
+            ScanState.DENIED, ScanState.LOCKED -> if (granted()) ScanState.CLOSED else state
+            else -> state
+        }
+    }
     LaunchedEffect(enabled) { if (!enabled) state = ScanState.CLOSED }
     QrScanCard(
-        state = if (state == ScanState.OPEN && !open) ScanState.CLOSED else state,
+        // The system may have made the screen again without the permission.
+        state = if (state == ScanState.OPEN && !granted()) ScanState.CLOSED else state,
         target = target,
         enabled = enabled,
         camera = camera,
         onScan = { if (granted()) state = ScanState.OPEN else launcher.launch(Manifest.permission.CAMERA) },
         onClose = { state = ScanState.CLOSED },
         onSettings = { context.openAppInfo() },
-        onFailed = { state = ScanState.FAILED },
+        // The camera may have found out about the permission first.
+        onFailed = { state = if (granted()) ScanState.FAILED else ScanState.CLOSED },
         onCode = {
             state = ScanState.CLOSED
             onCode(it)

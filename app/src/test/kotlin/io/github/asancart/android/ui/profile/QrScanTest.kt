@@ -16,6 +16,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
+import androidx.lifecycle.Lifecycle
 import io.github.asancart.android.AsancartApp
 import io.github.asancart.android.LocalAppContainer
 import io.github.asancart.android.R
@@ -179,6 +180,33 @@ class QrScanTest {
         assertEquals("one that both streams have", sizes("1440x1080", "640x480"), scanSizes(all, sizes("1440x1080", "640x480", "1920x1088"), Size(1440, 3120)))
         assertEquals("the smallest rather than none", sizes("1600x1200"), scanSizes(sizes("4000x3000", "1600x1200"), all + sizes("1600x1200"), Size(720, 1280)))
         assertEquals(emptyList<Size>(), scanSizes(sizes("640x480"), sizes("320x240"), Size(720, 1280)))
+    }
+
+    /** The user goes to the phone's settings and comes back. */
+    private fun away(change: () -> Unit) {
+        rule.activityRule.scenario.moveToState(Lifecycle.State.STARTED)
+        change()
+        rule.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+        rule.waitForIdle()
+    }
+
+    @Test
+    fun thePermissionIsLookedAtAgainWhenTheScreenComesBack() {
+        open(granted = true)
+        tap(R.string.scan_button)
+        await(R.string.scan_hint)
+        away {}
+        assertTrue(shown(R.string.scan_hint))
+        away { shadowOf(app).denyPermissions(Manifest.permission.CAMERA) }
+        assertFalse("no camera without the permission", shown(R.string.scan_hint))
+        assertFalse("it isn't the camera's fault", shown(R.string.scan_failed))
+        tap(R.string.scan_button)
+        answer(granted = false)
+        await(R.string.scan_denied)
+        away { shadowOf(app).grantPermissions(Manifest.permission.CAMERA) }
+        assertFalse(shown(R.string.scan_denied))
+        tap(R.string.scan_button)
+        await(R.string.scan_hint)
     }
 
     @Test
