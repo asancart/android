@@ -28,8 +28,13 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.job
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.yield
 import java.security.MessageDigest
 import java.time.Duration
 import java.time.Instant
@@ -39,7 +44,8 @@ import java.util.concurrent.Executors
 /**
  * SMS capture on the phone (REQ-APP-010..017). Every SMS, from the receiver or the inbox re-scan,
  * goes through the same [SmsProcessor] once: DEPOSIT → the Profile's outgoing queue, IGNORED →
- * dropped, anything else → the unparsed list. All work runs on one thread, in arrival order.
+ * dropped, anything else → the unparsed list. All work runs on one thread, in arrival order; a re-scan and a
+ * re-read of many SMS let what arrives meanwhile go first.
  *
  * Logs carry ids, template names, reasons and counts only: never SMS text, amounts or balances
  * (REQ-OPS-011).
@@ -62,6 +68,9 @@ class CaptureService(
      */
     private val onFailure = CoroutineExceptionHandler { _, e -> log.error("capture_failed", e) }
     private val scope = CoroutineScope(SupervisorJob() + dispatcher + onFailure)
+
+    /** One re-scan at a time. */
+    private val rescanning = Mutex()
 
     private val unparsedState = MutableStateFlow<List<UnparsedSms>>(emptyList())
     private val queueState = MutableStateFlow<Map<String, Int>>(emptyMap())
@@ -155,11 +164,14 @@ class CaptureService(
      */
     fun reread(id: String? = null): Job = scope.launch {
         refreshTemplatesNow()
-        val templates = store.templates()
-        val entries = store.unparsed().filter { id == null || it.id == id }
-        val all = capturing()
+        val ids = store.unparsed().map { it.id }.filter { id == null || it == id }
         var queued = false
-        for (u in entries) {
+        for (entry in ids) {
+            yield()
+            // As it is now: the user may have taken it off the list, changed a template or a Profile.
+            val u = store.unparsed().firstOrNull { it.id == entry } ?: continue
+            val templates = store.templates()
+            val all = capturing()
             if (all.none { it.id == u.profileId }) continue
             when (val d = processor.reread(u.sms, u.profileId, all, templates)) {
                 is CaptureDecision.Report -> {
@@ -296,8 +308,8 @@ class CaptureService(
     /** Pending counts again, after the queue sent some (T4.4). */
     fun refreshQueueSizes(): Job = scope.launch { publish() }
 
-    /** Waits until everything queued before this call is done. */
-    suspend fun idle() = withContext(dispatcher) {}
+    /** Waits until everything started before this call is done. */
+    suspend fun idle() = scope.coroutineContext.job.children.toList().joinAll()
 
     private suspend fun refreshIfDue(): Boolean {
         val now = clock()
@@ -341,14 +353,18 @@ class CaptureService(
         return false
     }
 
-    private fun rescanNow() {
+    /**
+     * An SMS that arrives meanwhile goes first, and so does what the user does: after each row the thread is free
+     * for what waits. A long inbox and slow templates hold up a new deposit by one SMS at most (T4.51).
+     */
+    private suspend fun rescanNow() = rescanning.withLock {
         val now = clock()
         val checkpoint = store.meta(CaptureStore.KEY_INBOX_CHECKPOINT)?.toLongOrNull()
         if (checkpoint == null) {
             // First start: SMS from before the app was installed are history, not deposits to report.
             inbox.lastId()?.let { store.setMeta(CaptureStore.KEY_INBOX_LAST_ID, it.toString()) }
             store.setMeta(CaptureStore.KEY_INBOX_CHECKPOINT, now.toEpochMilli().toString())
-            return
+            return@withLock
         }
         // Before the rows are read, so one that comes in between is read the next time.
         val lastId = inbox.lastId()
@@ -356,6 +372,7 @@ class CaptureService(
         var handled = 0
         var queued = false
         for (row in rows) {
+            yield()
             val h = handleOnce(IncomingSms(row.address, row.body, Instant.ofEpochMilli(row.dateMillis)))
             if (h != Handled.SEEN) handled++
             if (h == Handled.QUEUED) queued = true

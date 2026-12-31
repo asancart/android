@@ -36,9 +36,9 @@ class BindingRulesTest {
     fun `one bank's Cards, its template or a custom one`() {
         val p = profile("a", listOf(melli, melli2, saman))
         assertNull(problem(p, bind("melli1", "melli2")))
-        assertNull(problem(p, bind("melli1", template = "mine")))
+        assertNull(problem(p, bind("melli1", template = "custom/mine")))
         assertNull(problem(p, bind("saman1", template = "saman-account")))
-        assertEquals(BindingProblem.SeveralBanks, problem(p, bind("melli1", "saman1", template = "mine")))
+        assertEquals(BindingProblem.SeveralBanks, problem(p, bind("melli1", "saman1", template = "custom/mine")))
         assertEquals(BindingProblem.OtherBank("melli", setOf("saman")), problem(p, bind("saman1")))
         assertEquals(BindingProblem.Gone, problem(p, bind("melli1", template = "deleted")))
         assertEquals(BindingProblem.NoSender, problem(p, bind("melli1", sender = " \u200F")))
@@ -53,7 +53,7 @@ class BindingRulesTest {
         val first = bind("melli1")
         val p = profile("a", listOf(melli, melli2), first)
         assertEquals(BindingProblem.SameSource(first), problem(p, bind("melli2", sender = "\u06F7\u06F0\u06F0\u06F7\u06F1\u06F7")))
-        assertNull(problem(p, bind("melli2", template = "mine")))
+        assertNull(problem(p, bind("melli2", template = "custom/mine")))
         assertNull(problem(p, bind("melli2", sender = "700718")))
         // Editing it is not a second one.
         assertNull(problem(p, bind("melli1", "melli2"), replaced = first))
@@ -64,7 +64,7 @@ class BindingRulesTest {
         val a = profile("a", listOf(melli))
         val other = profile("b", listOf(melli2), bind("melli2"))
         assertEquals(BindingProblem.NoSharedCard("name-b"), problem(a, bind("melli1"), listOf(other)))
-        assertNull(problem(a, bind("melli1", template = "mine"), listOf(other)))
+        assertNull(problem(a, bind("melli1", template = "custom/mine"), listOf(other)))
         val shared = profile("c", listOf(melli.copy(cardKey = "elsewhere"), melli2), bind("elsewhere", "melli2"))
         assertNull(problem(a, bind("melli1"), listOf(shared)))
     }
@@ -82,7 +82,7 @@ class BindingRulesTest {
     fun `a Binding made wrong later is shown for repair`() {
         val ok = bind("melli1")
         val wrong = bind("saman1")
-        val gone = bind("left", template = "mine")
+        val gone = bind("left", template = "custom/mine")
         assertEquals(mapOf(wrong to BindingRepair.OTHER_BANK, gone to BindingRepair.CARD_GONE), BindingRules.repairs(profile("a", listOf(melli, saman), ok, wrong, gone), templates))
         // A template withdrawn, or none on the phone; not said while they aren't read yet.
         val withdrawn = bind("melli1", template = "was-here")
@@ -95,7 +95,7 @@ class BindingRulesTest {
     @Test
     fun `the editor saves in place, deletes, and turns a Profile without Bindings off`() {
         var fail = false
-        val repo = object : ListProfileRepository(ApiTarget.platform("https://x.test"), { "a" }, listOf(profile("a", listOf(melli, melli2), bind("melli1"), bind("melli2", template = "mine"), enabled = true))) {
+        val repo = object : ListProfileRepository(ApiTarget.platform("https://x.test"), { "a" }, listOf(profile("a", listOf(melli, melli2), bind("melli1"), bind("melli2", template = "custom/mine"), enabled = true))) {
             override fun persist(profiles: List<Profile>, removed: Set<String>) {
                 if (fail) throw IOException("full")
             }

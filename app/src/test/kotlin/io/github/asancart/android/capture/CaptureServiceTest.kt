@@ -654,6 +654,35 @@ class CaptureServiceTest {
         assertEquals(UnparsedReason.TEMPLATE_TOO_SLOW to "mine", after.unparsed().first { it.body == "x" }.let { it.reason to it.templateName })
     }
 
+    /** The first start after a month, with a template that takes as long as one may on every SMS. */
+    @Test(timeout = 60_000)
+    fun aNewSmsGoesBeforeTheRestOfALongRescanOrReread() = runBlocking<Unit> {
+        val store = CaptureStore(context, null)
+        val s = service(store)
+        s.sync { start() }
+        val slow = """{"schema_version":1,"name":"slow","sender_patterns":["700717"],"pattern":"^[\\s\\S]*${"(?=[\\\\s\\\\S]*1)".repeat(20)}(?<amount>X)$","direction":{"mode":"fixed","value":"in"},"priority":5}"""
+        assertEquals("no SMS to try it on", TemplateSaved.Ok, s.saveCustomTemplate(slow))
+        repeat(40) { inbox.rows += InboxSms(it + 1L, "700717", "$it-" + "1".repeat(990), t0.plusSeconds(it + 1L).toEpochMilli()) }
+        val rescan = s.rescan()
+        s.onReceived(listOf(IncomingSms("700717", deposit, t0.plusSeconds(100)))).join()
+        assertEquals(1, store.pendingCount("p1"))
+        assertTrue("the re-scan goes on", rescan.isActive && store.unparsed().size < 40)
+        s.idle()
+        assertEquals(List(40) { UnparsedReason.TEMPLATE_TOO_SLOW }, store.unparsed().map { it.reason })
+
+        // Reading the list again: a new SMS, and a template or an SMS that the user deletes, don't wait either.
+        val reread = s.reread()
+        s.onReceived(listOf(IncomingSms("700717", deposit.replace("25,000,000", "26,000,000"), t0.plusSeconds(200)))).join()
+        assertEquals(2, store.pendingCount("p1"))
+        val last = store.unparsed().minBy { it.receivedAt }
+        s.dismiss(last).join()
+        assertEquals(TemplateDeleted.Ok, s.deleteCustomTemplate("slow"))
+        assertTrue(reread.isActive)
+        s.idle()
+        assertEquals("what was taken off the list doesn't come back", 39, store.unparsed().size)
+        assertEquals("without the template", UnparsedReason.NO_TEMPLATE_MATCHED, store.unparsed().minBy { it.receivedAt }.reason)
+    }
+
     /** REQ-APP-003: a bank's new layout reaches the phone without anyone asking for it. */
     @Test
     fun officialTemplatesRefreshByThemselvesOnceADay() {

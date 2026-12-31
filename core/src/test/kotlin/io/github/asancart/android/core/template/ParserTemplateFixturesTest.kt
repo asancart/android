@@ -1,5 +1,6 @@
 package io.github.asancart.android.core.template
 
+import io.github.asancart.android.core.sms.Normalizer
 import io.github.asancart.android.core.template.fixtures.ParserTemplateFixtures
 import org.junit.Assume.assumeTrue
 import kotlin.test.Test
@@ -40,10 +41,13 @@ class ParserTemplateFixturesTest {
         val sizes = templates.associate { it.name to PortableRegex.compile(it.pattern, it.flags).size!! }
         println("largest: ${sizes.entries.sortedByDescending { it.value }.take(3)}")
         assertTrue(sizes.values.max() * 5 < BoundedMatcher.MAX_SIZE)
-        val gaveUp = mutableListOf<String>()
-        val engine = DefaultTemplateEngine { gaveUp += it }
         val texts = suite.banks.flatMap { it.fixtures }.map { it.smsText.trimEnd() }.flatMap { listOf((it + "\n").repeat(20).take(1000), it + "1".repeat((1000 - it.length).coerceAtLeast(0))) }
-        for (t in templates) for (text in texts) engine.run(t, text)
-        assertEquals(emptyList(), gaveUp)
+        assertTrue(texts.any { it.length == 1000 })
+        val steps = templates.associate { t ->
+            val regex = PortableRegex.compile(t.pattern, t.flags)
+            t.name to texts.maxOf { regex.steps(Normalizer.normalizeText(it, t.normalize)) }
+        }
+        println("most steps: ${steps.entries.sortedByDescending { it.value }.take(3)} of ${BoundedMatcher.MAX_STEPS}")
+        assertTrue(steps.values.max() * 20 < BoundedMatcher.MAX_STEPS)
     }
 }
