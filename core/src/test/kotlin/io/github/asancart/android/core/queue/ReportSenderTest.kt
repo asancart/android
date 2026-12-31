@@ -180,7 +180,37 @@ class ReportSenderTest {
         }
         assertEquals(24L, Backoff.delay(1, answer, low).seconds)
         assertEquals(40L, Backoff.delay(1, SendError.Answer(429, ErrorCode.RATE_LIMITED, "", retryAfterSec = 40), low).seconds)
-        assertEquals(24L, Backoff.delay(1, SendError.Answer(429, ErrorCode.RATE_LIMITED, "", retryAfterSec = 2), low).seconds)
+    }
+
+    @Test
+    fun `a busy target is tried again after its short Retry-After, spread out, then with the backoff (T10_40)`() {
+        fun at(share: Double) = object : Random() {
+            override fun nextBits(bitCount: Int) = 0
+            override fun nextDouble() = share
+        }
+        val busy = SendError.Answer(429, ErrorCode.RATE_LIMITED, "", retryAfterSec = 2)
+        fun waits(share: Double, e: SendError = busy) = (1..6).map { Backoff.delay(it, e, at(share)).toMillis() }
+        assertEquals(listOf(2_000L, 2_000, 2_000, 24_000, 48_000, 96_000), waits(0.0))
+        assertEquals(listOf(4_500L, 7_000, 12_000, 30_000, 60_000, 120_000), waits(0.5))
+        assertTrue(waits(0.999)[0] < 7_000, "within a few seconds")
+        // None of these is a busy moment: as before.
+        for (e in listOf(busy.copy(retryAfterSec = null), busy.copy(httpStatus = 503, retryAfterSec = 2), SendError.Answer(503, "", ""))) {
+            assertEquals(listOf(30_000L, 60_000, 120_000), waits(0.5, e).take(3), e.toString())
+        }
+        assertEquals(30_000L, waits(0.5, SendError.Unreachable("x"))[0])
+        assertEquals(40_000L, waits(0.5, busy.copy(retryAfterSec = 40))[0], "a longer one is no short wait")
+        assertTrue(waits(0.0, busy.copy(retryAfterSec = 30)).all { it >= 24_000 })
+    }
+
+    @Test
+    fun `200 phones refused in the same moment don't come back in the same second (T10_40)`() {
+        val busy = SendError.Answer(429, ErrorCode.RATE_LIMITED, "", retryAfterSec = 2)
+        val random = Random(1)
+        for ((n, seconds) in listOf(1 to 5, 2 to 10, 3 to 20)) {
+            val back = List(200) { Backoff.delay(n, busy, random).seconds }.groupingBy { it }.eachCount()
+            assertEquals(seconds, back.size, "try $n: spread over $seconds seconds")
+            assertTrue(back.values.max() <= 3 * 200 / seconds, "try $n: $back")
+        }
     }
 
     @Test

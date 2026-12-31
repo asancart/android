@@ -686,6 +686,22 @@ class SendingServiceTest {
         assertEquals(listOf("p1", "p1"), told)
     }
 
+    /** T10.40: the job scheduler can be late by more than such a wait. */
+    @Test
+    fun aShortWaitEndsInTheRunningProcess() = runBlocking<Unit> {
+        val store = CaptureStore(context, null).apply { queue(1) }
+        val s = service(store)
+        api.reportsAnswer = { ApiResult.Error(429, ErrorCode.RATE_LIMITED, "", retryAfterSec = 1) }
+        s.runDue()
+        assertEquals(1, api.batches.size)
+        assertEquals(Duration.ofMillis(3_500), jobs.wakes.last())
+        api.reportsAnswer = null
+        pass(4)
+        for (i in 0 until 300) if (store.pendingCount("p1") > 0) Thread.sleep(20)
+        assertEquals("nobody asked for this run", 2, api.batches.size)
+        assertEquals(0, store.pendingCount("p1"))
+    }
+
     @Test
     fun aNewHeartbeatIntervalReachesTheTargetAtOnce() = runBlocking<Unit> {
         val s = service(CaptureStore(context, null))
