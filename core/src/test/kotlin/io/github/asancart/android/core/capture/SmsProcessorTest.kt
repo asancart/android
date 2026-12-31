@@ -129,6 +129,25 @@ class SmsProcessorTest {
     }
 
     @Test
+    fun `a template that takes too long is left out, the others read on, and the SMS is never ignored`() {
+        // More instructions than a match may have: it gives up on every text.
+        val slow = custom(deposit.copy(name = "slow", pattern = "^(?<amount>\\d+)(?:(?:[ab]{100}){100})?$", direction = Direction.Fixed(deposit = true), priority = 1))
+        val left = mutableListOf<String>()
+        val processor = SmsProcessor(DefaultTemplateEngine { left += it }, newReportId = { "r1" })
+        fun read(body: String, vararg more: StoredTemplate) = processor.process(sms(body), listOf(profile()), templates + more).single()
+
+        assertEquals("mellat-account", assertIs<CaptureDecision.Report>(read(depositText, slow)).templateName)
+        assertEquals(listOf("slow"), left)
+        assertIs<CaptureDecision.Ignored>(read("\u0631\u0645\u0632 1234"))
+        for (body in listOf("\u0631\u0645\u0632 1234", "something else")) {
+            val u = assertIs<CaptureDecision.Unparsed>(read(body, slow))
+            assertEquals(UnparsedReason.TEMPLATE_TOO_SLOW to "slow", u.reason to u.templateName)
+        }
+        // One that would come after the template that ignores has nothing to say.
+        assertIs<CaptureDecision.Ignored>(read("\u0631\u0645\u0632 1234", slow.copy(template = slow.template.copy(priority = 1000))))
+    }
+
+    @Test
     fun `a text over 1,000 units goes to the unparsed list with that reason, 1,000 is read (REQ-DEV-058)`() {
         // The deposit text padded on its last line: the whitespace step leaves single spaces, the pattern's [\d,]+ ends it.
         val padded = sms(depositText + "0".repeat(1000 - depositText.length))

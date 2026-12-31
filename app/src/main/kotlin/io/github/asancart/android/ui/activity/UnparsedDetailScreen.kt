@@ -78,6 +78,7 @@ fun UnparsedDetailScreen(u: UnparsedSms, onBack: () -> Unit, onReread: () -> Uni
                 Text(stringResource(u.reason.explanation()), style = AcTheme.type.small)
                 KeyValue(stringResource(R.string.unparsed_templates_tried), u.templatesTried.joinToString("، ").ifEmpty { stringResource(R.string.unparsed_none_tried) })
                 KeyValue(stringResource(R.string.unparsed_result), stringResource(u.reason.label()))
+                if (u.reason == UnparsedReason.TEMPLATE_TOO_SLOW) u.templateName?.let { KeyValue(stringResource(R.string.unparsed_slow_template), it) }
             }
 
             SectionTitle(stringResource(R.string.unparsed_what_now))

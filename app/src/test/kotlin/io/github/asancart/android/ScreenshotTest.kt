@@ -295,8 +295,8 @@ class ScreenshotTest {
     private val mine = StoredTemplate("custom/my-melli-transfer", null, 1, true, ParserTemplate(name = "my-melli-transfer", senderPatterns = listOf("700717", "+98700717"), pattern = "^بانک ملی ایران\\nانتقال:(?<amount>[\\d,]+)\\+\\nحساب:\\d+\\nمانده:[\\d,]+\\n\\d+-\\d+:\\d+$", direction = Direction.Fixed(true), priority = 50))
 
     @Composable
-    private fun Edit(form: CustomTemplateForm, tries: Int = 0, closed: Boolean = false, refused: TemplateSaved? = null) =
-        TemplateEditScreen(isNew = tries > 0, form, TemplateTrial.of(form, if (closed) emptyList() else listOf(bankSms, samples[0].sms), null), tries, closed, refused, false, TemplateEditActions())
+    private fun Edit(form: CustomTemplateForm, tries: Int = 0, closed: Boolean = false, refused: TemplateSaved? = null, canSave: Boolean = true) =
+        TemplateEditScreen(isNew = tries > 0, form, TemplateTrial.of(form, if (closed) emptyList() else listOf(bankSms, samples[0].sms), null)!!, tries, closed, refused, false, canSave, TemplateEditActions())
 
     @Test @Config(qualifiers = "fa-rIR-ldrtl-w360dp-h1100dp-port-xhdpi")
     fun templatesOwnBank() = shoots("templates-own") {
@@ -312,12 +312,16 @@ class ScreenshotTest {
     @Test @Config(qualifiers = "fa-rIR-ldrtl-w360dp-h2300dp-port-xhdpi")
     fun templateErrors() = shoots("template-errors") { Edit(CustomTemplateForm.from("700717", bankSms.body).copy(mode = CustomTemplateForm.Mode.KEYWORD, priority = "x"), tries = 1) }
 
+    @Test @Config(qualifiers = "fa-rIR-ldrtl-w360dp-h1100dp-port-xhdpi")
+    fun templateSlow() = shoots("template-slow") { Edit(CustomTemplateForm.of(mine.template).copy(pattern = "^(?<amount>\\d+)(?:(?:[ab]{100}){100})?$"), canSave = false) }
+
     @Test fun templateTop() = shoots("template-top") { Edit(CustomTemplateForm.from("700717", bankSms.body).copy(name = "melli-account"), tries = 1, closed = true, refused = TemplateSaved.NameTaken) }
 
     @Test fun templateReread() = shoots("template-reread") { RereadOffer(3, {}, {}) }
 
     @Test fun unparsedOtherBank() = shoots("unparsed-other-bank") { UnparsedDetailScreen(samples[0].copy(reason = UnparsedReason.OTHER_BANK, reportId = "r"), {}, {}, {}) }
     @Test fun unparsedRefused() = shoots("unparsed-refused") { UnparsedDetailScreen(samples[0].copy(reason = UnparsedReason.REFUSED, reportId = "r"), {}, {}, {}) }
+    @Test fun unparsedTooSlow() = shoots("unparsed-too-slow") { UnparsedDetailScreen(samples[0].copy(reason = UnparsedReason.TEMPLATE_TOO_SLOW, templateName = "my-melli-transfer"), {}, {}, {}) }
     @Test fun unparsedOtherSender() = shoots("unparsed-other-sender") { UnparsedDetailScreen(samples[0].copy(reason = UnparsedReason.OTHER_SENDER, reportId = "r"), {}, {}, {}) }
     @Test fun unparsedTooLate() = shoots("unparsed-too-late") { Told(androidx.compose.ui.res.stringResource(R.string.unparsed_too_late_title), androidx.compose.ui.res.stringResource(R.string.unparsed_too_late_body)) {} }
 

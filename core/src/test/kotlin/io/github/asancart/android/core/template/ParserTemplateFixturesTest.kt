@@ -32,4 +32,18 @@ class ParserTemplateFixturesTest {
         assertTrue(report.oraclePairsTotal >= report.templates * report.fixturesTotal)
         assertEquals(report.oraclePairsTotal, report.oraclePairsAgreeing)
     }
+
+    @Test
+    fun `no official template comes near the limits, on the longest SMS either`() {
+        assumeTrue("fixtures not synced (scripts/sync-parser-templates.sh)", javaClass.classLoader.getResource("parser-templates/oracle.json") != null)
+        val templates = suite.banks.flatMap { it.templates }
+        val sizes = templates.associate { it.name to PortableRegex.compile(it.pattern, it.flags).size!! }
+        println("largest: ${sizes.entries.sortedByDescending { it.value }.take(3)}")
+        assertTrue(sizes.values.max() * 5 < BoundedMatcher.MAX_SIZE)
+        val gaveUp = mutableListOf<String>()
+        val engine = DefaultTemplateEngine { gaveUp += it }
+        val texts = suite.banks.flatMap { it.fixtures }.map { it.smsText.trimEnd() }.flatMap { listOf((it + "\n").repeat(20).take(1000), it + "1".repeat((1000 - it.length).coerceAtLeast(0))) }
+        for (t in templates) for (text in texts) engine.run(t, text)
+        assertEquals(emptyList(), gaveUp)
+    }
 }

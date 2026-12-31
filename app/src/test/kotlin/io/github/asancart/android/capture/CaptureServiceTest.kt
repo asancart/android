@@ -20,6 +20,7 @@ import io.github.asancart.android.core.queue.ReportSender
 import io.github.asancart.android.core.queue.TransferReport
 import io.github.asancart.android.core.sms.IncomingSms
 import io.github.asancart.android.core.template.Direction
+import io.github.asancart.android.core.template.StoredTemplate
 import io.github.asancart.android.core.template.TemplateSchema
 import io.github.asancart.android.log.AppLog
 import java.time.Duration
@@ -589,6 +590,43 @@ class CaptureServiceTest {
         assertEquals(TemplateDeleted.Ok, s.deleteCustomTemplate("mine"))
         s.deleteCustomTemplate("sample-melli")
         assertEquals(listOf("sample-melli"), store.templates().map { it.name })
+    }
+
+    /** Each of these takes java.util.regex hours, and on Android nothing can stop it: no SMS after it would be read. */
+    @Test(timeout = 60_000)
+    fun noTemplateHoldsUpTheSmsAfterIt() = runBlocking<Unit> {
+        val file = "slow.db"
+        val sms = "\u0628\u0627\u0646\u06A9 \u0645\u0644\u06CC\n\u0627\u0646\u062A\u0642\u0627\u0644: 1,250,000 \u0631\u06CC\u0627\u0644 \u0628\u0647 \u062D\u0633\u0627\u0628 0302***9007\n\u0645\u0627\u0646\u062F\u0647: 48,730,250\n1405/10/10 12:31\n993218841726\n096444"
+        val any = "[\\\\s\\\\S]*"
+        val pattern = "^$any\\\\d+$any(?<amount>[\\\\d,]+)$any\\\\d+$any\\\\d+$any\\\\d+$any\\\\d+${any}X$"
+        fun body(pattern: String) = """{"schema_version":1,"name":"mine","sender_patterns":["700717"],"pattern":"$pattern","direction":{"mode":"fixed","value":"in"},"priority":5}"""
+        val store = CaptureStore(context, file)
+        val s = service(store)
+        s.sync { start() }
+        assertEquals(TemplateSaved.Ok, s.saveCustomTemplate(body(pattern)))
+        s.sync { onReceived(listOf(IncomingSms("700717", sms, t0.plusSeconds(10)))) }
+        s.sync { onReceived(listOf(IncomingSms("700717", deposit, t0.plusSeconds(15)))) }
+        assertEquals(1, store.pendingCount("p1"))
+        assertEquals(UnparsedReason.NO_TEMPLATE_MATCHED, store.unparsed().single().reason)
+        store.close()
+
+        // The next start reads the inbox again, and a template can go at any time.
+        inbox.rows += InboxSms(1, "700717", sms, t0.plusSeconds(10).toEpochMilli())
+        inbox.rows += InboxSms(2, "700717", deposit.replace("25,000,000", "26,000,000"), t0.plusSeconds(20).toEpochMilli())
+        val after = CaptureStore(context, file)
+        val again = service(after)
+        again.sync { start() }
+        assertEquals(2, after.pendingCount("p1"))
+        assertEquals(TemplateDeleted.Ok, again.deleteCustomTemplate("mine"))
+
+        // One that can't be read in a short time on any SMS isn't stored; from elsewhere it is left out.
+        val large = body("^(?<amount>\\\\d+)(?:(?:[ab]{100}){100})?$")
+        assertEquals(TemplateSaved.TooSlow, again.saveCustomTemplate(large))
+        val t = (TemplateSchema.parse(large) as TemplateSchema.Result.Valid).template
+        after.replaceTemplates(after.templates() + StoredTemplate("custom/mine", null, 1, true, t))
+        again.sync { onReceived(listOf(IncomingSms("700717", "x", t0.plusSeconds(25)), IncomingSms("700717", deposit.replace("25,000,000", "27,000,000"), t0.plusSeconds(26)))) }
+        assertEquals(3, after.pendingCount("p1"))
+        assertEquals(UnparsedReason.TEMPLATE_TOO_SLOW to "mine", after.unparsed().first { it.body == "x" }.let { it.reason to it.templateName })
     }
 
     /** REQ-APP-003: a bank's new layout reaches the phone without anyone asking for it. */

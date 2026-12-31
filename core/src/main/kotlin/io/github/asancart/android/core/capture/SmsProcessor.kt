@@ -64,8 +64,8 @@ class SmsProcessor(
         }
     }
 
-    /** One Card Binding's reading of the SMS. */
-    private class Reading(val binding: CardBinding, val outcome: TemplateResult?, val bankId: String?, val tried: List<String>, val tooLong: Boolean, val noTemplates: Boolean)
+    /** One Card Binding's reading of the SMS. [tooSlow]: a template that gave up before one matched. */
+    private class Reading(val binding: CardBinding, val outcome: TemplateResult?, val bankId: String?, val tried: List<String>, val tooLong: Boolean, val noTemplates: Boolean, val tooSlow: String?)
 
     private fun decide(sms: IncomingSms, profile: Profile, templates: List<StoredTemplate>): CaptureDecision? {
         val bindings = profile.cardBindings.filter { Normalizer.senderMatches(listOf(it.sender), sms.sender) }
@@ -84,6 +84,8 @@ class SmsProcessor(
                 tried,
                 unclear.templateName,
             )
+            // Before "ignored": the one that gave up may have read a deposit.
+            readings.any { it.tooSlow != null } -> CaptureDecision.Unparsed(profile.id, UnparsedReason.TEMPLATE_TOO_SLOW, tried, readings.firstNotNullOf { it.tooSlow })
             ignored != null -> CaptureDecision.Ignored(profile.id, ignored.templateName)
             // REQ-DEV-058: no template ran on a text over the cap, so that is the reason, not a new layout.
             readings.any { it.tooLong } -> CaptureDecision.Unparsed(profile.id, UnparsedReason.TEXT_TOO_LONG, tried)
@@ -143,6 +145,7 @@ class SmsProcessor(
         val required = requiredFields(profile, binding)
         val tried = mutableListOf<String>()
         var tooLong = false
+        var tooSlow: String? = null
         for (part in listOf(own, others)) {
             if (part.isEmpty()) continue
             // Without the sender: [templatesFor] has chosen by it, and the Binding's own template runs for a
@@ -150,9 +153,10 @@ class SmsProcessor(
             val r = engine.runSet(part.map { it.template }, sms.body, requiredFields = required)
             tried += r.order.map { part[it].name }
             tooLong = tooLong || r.results.any { it.textTooLong }
-            r.winner?.let { return Reading(binding, r.results[it], part[it].bankId, tried, tooLong, noTemplates = false) }
+            if (tooSlow == null) tooSlow = r.order.takeWhile { it != r.winner }.firstOrNull { r.results[it].gaveUp }?.let { part[it].name }
+            r.winner?.let { return Reading(binding, r.results[it], part[it].bankId, tried, tooLong, noTemplates = false, tooSlow) }
         }
-        return Reading(binding, null, null, tried, tooLong, noTemplates = set.isEmpty())
+        return Reading(binding, null, null, tried, tooLong, noTemplates = set.isEmpty(), tooSlow)
     }
 
     /**
@@ -229,6 +233,9 @@ sealed interface CaptureDecision {
 enum class UnparsedReason {
     /** No template matched the whole text: a new or changed bank layout. */
     NO_TEMPLATE_MATCHED,
+
+    /** A template took too long on it and was left out ([TemplateResult.gaveUp]); no other one read a deposit. */
+    TEMPLATE_TOO_SLOW,
 
     /** Matched, but the amount is not a positive integer (REQ-DEV-054). */
     BAD_AMOUNT,

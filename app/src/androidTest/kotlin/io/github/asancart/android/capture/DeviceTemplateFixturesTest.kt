@@ -14,7 +14,7 @@ import org.junit.runner.RunWith
 
 /**
  * T4.2 check 0: every `parser-templates` fixture, cross-bank negative and reference pair, on the
- * device's own `java.util.regex` (ICU on Android) and Android's text APIs.
+ * device, with its text APIs, and by its own `java.util.regex` (ICU on Android) with the same groups.
  */
 @RunWith(AndroidJUnit4::class)
 class DeviceTemplateFixturesTest {

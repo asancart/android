@@ -4,11 +4,14 @@ import android.view.WindowManager
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextClearance
@@ -26,12 +29,15 @@ import io.github.asancart.android.core.deviceapi.DeviceApi
 import io.github.asancart.android.core.deviceapi.ShopRef
 import io.github.asancart.android.core.profile.CardBinding
 import io.github.asancart.android.core.profile.Connection
+import io.github.asancart.android.core.sms.IncomingSms
+import io.github.asancart.android.core.template.CustomTemplateForm
 import io.github.asancart.android.core.template.Direction
 import io.github.asancart.android.core.template.ParserTemplate
 import io.github.asancart.android.core.template.StoredTemplate
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -88,6 +94,8 @@ class TemplateFlowTest {
         await(t)
         val n = rule.onAllNodesWithText(t).onFirst()
         runCatching { n.performScrollTo() }
+        // "Save" opens when the trial has ended.
+        rule.waitUntil(10_000) { runCatching { n.assertIsEnabled() }.isSuccess }
         n.performClick()
     }
 
@@ -172,6 +180,35 @@ class TemplateFlowTest {
         rule.waitUntil(10_000) { container.captureStore.unparsed().isEmpty() }
         rule.waitUntil(10_000) { container.captureStore.sent().isNotEmpty() || container.captureStore.pendingCount(profile.id) > 0 }
         rule.waitUntil(10_000) { !secure }
+    }
+
+    @Test
+    fun aPatternThatTakesTooLongCantBeSaved() {
+        tap(R.string.nav_templates)
+        tap(R.string.templates_new)
+        type(R.string.template_name, "slow")
+        type(R.string.template_senders, "700717")
+        type(R.string.template_pattern, "^(?<amount>\\d+)(?:(?:[ab]{100}){100})?$")
+        await(R.string.template_error_too_slow)
+        rule.onNodeWithText(text(R.string.template_save)).assertIsNotEnabled().performClick()
+        // The answer to the pattern before says nothing about this one.
+        type(R.string.template_pattern, "^code (?<amount>\\d+)$")
+        tap(R.string.template_save)
+        await(R.string.template_saved_title)
+        assertEquals(listOf("^code (?<amount>\\d+)$"), custom.map { it.template.pattern })
+    }
+
+    @Test
+    fun aTrialAllowsOnlyTheFormAndTheInboxItWasMadeOn() {
+        val inbox = listOf(IncomingSms("700717", "code 1", Instant.EPOCH), IncomingSms("700717", "code 2", Instant.EPOCH))
+        val form = CustomTemplateForm(name = "a", senders = "700717", pattern = "^code (?<amount>\\d+)$")
+        val trial = TemplateTrial.of(form, inbox, null)!!
+        assertEquals(2, trial.deposits)
+        assertTrue(trial.allows(form, inbox))
+        assertFalse(trial.allows(form.copy(pattern = "^code \\d?(?<amount>\\d+)$"), inbox))
+        assertFalse("another SMS came", trial.allows(form, inbox.toList()))
+        assertFalse("the inbox wasn't read yet", TemplateTrial.of(form, null, null)!!.allows(form, null))
+        assertNull(TemplateTrial.of(form, inbox, null) { false })
     }
 
     @Test

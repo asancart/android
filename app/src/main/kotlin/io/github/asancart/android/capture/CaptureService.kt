@@ -13,6 +13,7 @@ import io.github.asancart.android.core.queue.TransferReport
 import io.github.asancart.android.core.sms.IncomingSms
 import io.github.asancart.android.core.sms.Normalizer
 import io.github.asancart.android.core.template.DefaultTemplateEngine
+import io.github.asancart.android.core.template.PortableRegex
 import io.github.asancart.android.core.template.StoredTemplate
 import io.github.asancart.android.core.template.TemplateSchema
 import io.github.asancart.android.core.template.TemplateSync
@@ -49,7 +50,7 @@ class CaptureService(
     private val inbox: InboxSource,
     private val deviceApi: DeviceApi,
     private val log: AppLog,
-    private val processor: SmsProcessor = SmsProcessor(DefaultTemplateEngine()),
+    private val processor: SmsProcessor = SmsProcessor(DefaultTemplateEngine { log.warn("template_too_slow", "template" to it) }),
     private val clock: () -> Instant = Instant::now,
     /** A Profile id that is missing only because the Profile file couldn't be read. */
     private val inBadFile: (profileId: String) -> Boolean = { false },
@@ -202,6 +203,8 @@ class CaptureService(
             is TemplateSchema.Result.Valid -> r.template
             is TemplateSchema.Result.Invalid -> return@withContext TemplateSaved.Invalid(r.errors)
         }
+        // Never run on any SMS: the editor's trial had none to find it out on.
+        if (PortableRegex.compile(template.pattern, template.flags).size == null) return@withContext TemplateSaved.TooSlow
         val all = store.templates()
         if (all.any { it.name == template.name && !(it.custom && it.name == replacing) }) return@withContext TemplateSaved.NameTaken
         val new = StoredTemplate("custom/" + template.name, bankId = null, version = 1, custom = true, template = template)
@@ -455,6 +458,9 @@ sealed interface TemplateSaved {
     data class Invalid(val errors: List<TemplateSchema.Error>) : TemplateSaved
 
     data object NameTaken : TemplateSaved
+
+    /** Its pattern can't be read in a short time ([PortableRegex.size]). */
+    data object TooSlow : TemplateSaved
 
     data object NotStored : TemplateSaved
 }
