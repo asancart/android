@@ -444,8 +444,8 @@ class CaptureServiceTest {
             val s = service(store, api)
             s.sync { start() }
             s.sync { onReceived(listOf(IncomingSms("700717", deposit, t0.plusSeconds(5)))) }
-            // Refused for now: it didn't get there, so it can still be held back.
-            store.send { ApiResult.Error(503, "HTTP_ERROR", "") }
+            // The whole request refused: nothing was taken, so it can still be held back.
+            store.send { ApiResult.Error(422, "VALIDATION_FAILED", "") }
             assertEquals(1, store.pending("p1").size)
             if (byHand) {
                 s.sync { dismiss(unparsed.value.single()) }
@@ -482,10 +482,17 @@ class CaptureServiceTest {
         // No answer came: nobody knows.
         s.sync { onReceived(listOf(IncomingSms("700717", deposit, t0.plusSeconds(2000)))) }
         store.send { ApiResult.Unreachable("timeout") }
-        store.send { ApiResult.Error(503, "HTTP_ERROR", "") }
+        store.send { ApiResult.Error(422, "VALIDATION_FAILED", "") }
         s.sync { dismiss(unparsed.value.single()) }
         assertTrue(s.tooLate.value)
         assertTrue(store.pending("p1").isEmpty())
+        s.tooLateTold()
+
+        // A 429 can be a batch that was cut after this report was stored (REQ-DEV-036).
+        s.sync { onReceived(listOf(IncomingSms("700717", deposit, t0.plusSeconds(8000)))) }
+        store.send { ApiResult.Error(429, "RATE_LIMITED", "", retryAfterSec = 2) }
+        s.sync { dismiss(unparsed.value.single()) }
+        assertTrue(s.tooLate.value)
         s.tooLateTold()
 
         // Accepted while the detail was open.
