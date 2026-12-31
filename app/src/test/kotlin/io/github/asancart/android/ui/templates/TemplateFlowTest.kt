@@ -206,6 +206,8 @@ class TemplateFlowTest {
         container.profiles.update(profile.id) { it.copy(cardBindings = listOf(CardBinding("700717", "mine", listOf("k")))) }
         fun delete() {
             tap("\u2066mine\u2069")
+            // The trial comes a moment later and moves the button down.
+            await("۵۵۵٬۵۵۰ ریال")
             tap(R.string.template_delete)
             await(R.string.template_delete_ask)
             tap(R.string.remove_yes)
