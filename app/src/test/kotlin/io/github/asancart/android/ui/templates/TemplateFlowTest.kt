@@ -148,7 +148,7 @@ class TemplateFlowTest {
         }
         tap(R.string.nav_activity)
         tap(text(R.string.activity_tab_unparsed) + " ۱")
-        tap("\u2066700717\u2069")
+        tap("balance 99,999,111")
         tap(R.string.unparsed_make_template)
         await(R.string.template_result_errors)
         assertTrue("SMS with balances stay out of the app switcher", secure)
