@@ -211,6 +211,54 @@ class TemplateFlowTest {
         assertNull(TemplateTrial.of(form, inbox, null) { false })
     }
 
+    private fun repeats(vararg sms: Pair<Long, String>, pattern: String = "^\\+(?<amount>\\d+) (?:card|ref) (?<reference>\\d+)(?: [a-z])?$", madeFrom: IncomingSms? = null): Boolean {
+        val inbox = sms.map { (minute, body) -> IncomingSms("700717", body, Instant.EPOCH.plusSeconds(minute * 60)) }
+        val form = CustomTemplateForm(name = "a", senders = "700717", pattern = pattern)
+        val trial = TemplateTrial.of(form, inbox, madeFrom)!!
+        assertEquals(emptyList<Any>(), trial.errors)
+        assertEquals("save is closed for it alone", !trial.referenceRepeats, trial.allows(form, inbox))
+        return trial.referenceRepeats
+    }
+
+    @Test
+    fun twoDepositsWithOneReferenceKeepATemplateFromBeingSaved() {
+        assertTrue("a card number", repeats(9L to "+500 card 6219", 0L to "+700 card 6219"))
+        assertTrue("not beside each other in the inbox", repeats(9L to "+500 card 6219", 5L to "+600 card 1111", 0L to "+700 card 6219"))
+        assertTrue("one amount, another text", repeats(1L to "+500 card 6219 b", 0L to "+500 card 6219 a"))
+        assertTrue("the same text again on another day", repeats(1_440L to "+500 card 6219", 0L to "+500 card 6219"))
+        assertTrue("just over the time in which one text is one SMS", repeats(16L to "+500 card 6219", 0L to "+500 card 6219"))
+        val from = IncomingSms("700717", "+500 card 6219", Instant.EPOCH.plusSeconds(86_400))
+        assertTrue("the SMS it is made from counts too", repeats(0L to "+700 card 6219", madeFrom = from))
+        assertTrue("and the same text of the day before", repeats(0L to "+500 card 6219", madeFrom = from))
+    }
+
+    @Test
+    fun aReferenceThatIsNewForEachDepositOrOneSmsTwiceIsFine() {
+        assertFalse(repeats(9L to "+500 ref 1", 0L to "+500 ref 2"))
+        assertFalse("one SMS that came twice", repeats(0L to "+500 ref 1", 0L to "+500 ref 1"))
+        assertFalse("the bank sent it again", repeats(20L to "+500 ref 1", 10L to "+500 ref 1", 0L to "+500 ref 1"))
+        assertFalse("the receiver's copy and the inbox's", repeats(0L to "+500 ref 1", madeFrom = IncomingSms("700717", "+500 ref 1", Instant.EPOCH.plusSeconds(3))))
+        assertFalse("no reference", repeats(9L to "+500 card 6219", 0L to "+700 card 6219", pattern = "^\\+(?<amount>\\d+) card \\d+$"))
+        assertFalse("what isn't a deposit isn't reported", repeats(9L to "+500 ref 1", 0L to "-500 ref 1"))
+    }
+
+    @Test
+    fun aRepeatingReferenceIsSaidInTheEditorAndLeavingItOutOpensSave() {
+        app.inbox = listOf(InboxSms(1, "700717", "paid 500 card 6219", now - 5_000), InboxSms(2, "700717", "paid 700 card 6219", now - 3_000))
+        tap(R.string.nav_templates)
+        tap(R.string.templates_new)
+        type(R.string.template_name, "card")
+        type(R.string.template_senders, "700717")
+        type(R.string.template_pattern, "^paid (?<amount>\\d+) card (?<reference>\\d+)$")
+        await(R.string.template_error_reference_repeats)
+        rule.onNodeWithText(text(R.string.template_save)).assertIsNotEnabled().performClick()
+        assertEquals(emptyList<StoredTemplate>(), custom)
+        type(R.string.template_pattern, "^paid (?<amount>\\d+) card \\d+$")
+        tap(R.string.template_save)
+        await(R.string.template_saved_title)
+        assertEquals(1, custom.size)
+    }
+
     @Test
     fun aCustomTemplateIsChangedAndDeletedButNotWhileACardBindingUsesIt() {
         runBlocking { container.captureStore.deleteUnparsed("u1") }

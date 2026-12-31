@@ -154,7 +154,7 @@ fun TemplateEditScreen(
     inboxClosed: Boolean,
     refused: TemplateSaved?,
     busy: Boolean,
-    /** The trial of the form as it stands has ended, and the pattern didn't take too long. */
+    /** The trial of the form as it stands has ended, and found nothing against it ([TemplateTrial.allows]). */
     canSave: Boolean,
     actions: TemplateEditActions,
 ) {
@@ -206,7 +206,11 @@ fun TemplateEditScreen(
                 onValue = { actions.onChange(form.copy(pattern = it)) },
                 help = stringResource(R.string.template_pattern_help),
                 // At once: save is closed meanwhile, and this says why.
-                error = if (refused == TemplateSaved.TooSlow || (trial.tooSlow && trial.form.pattern == form.pattern)) stringResource(R.string.template_error_too_slow) else wrong("pattern"),
+                error = when {
+                    refused == TemplateSaved.TooSlow || (trial.tooSlow && trial.form.pattern == form.pattern) -> stringResource(R.string.template_error_too_slow)
+                    trial.referenceRepeats && trial.form.pattern == form.pattern && trial.form.senders == form.senders -> stringResource(R.string.template_error_reference_repeats)
+                    else -> wrong("pattern")
+                },
                 ltr = true,
                 lines = 4,
                 enabled = !busy,
