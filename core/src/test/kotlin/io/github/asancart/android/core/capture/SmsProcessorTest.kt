@@ -101,7 +101,7 @@ class SmsProcessorTest {
     fun `off, turned on later, or not bound means nothing is kept`() {
         assertTrue(processor.process(sms(depositText), listOf(profile(enabled = false, enabledAt = null)), templates).isEmpty())
         assertTrue(processor.process(sms(depositText), listOf(profile(enabledAt = t0.plusSeconds(1))), templates).isEmpty())
-        assertTrue(processor.process(sms(depositText, sender = "700717"), listOf(profile()), templates).isEmpty())
+        assertTrue(processor.process(sms(depositText), listOf(profile(bindings = emptyList())), templates).isEmpty())
     }
 
     @Test
@@ -261,6 +261,20 @@ class SmsProcessorTest {
         // Bound now, a re-read reports it.
         val bound = profile(bindings = listOf(bind("ck_mellat"), bind("ck_mellat", sender = "9870")))
         report(processor.reread(sms(depositText, "9870"), "p1", listOf(bound), t))
+    }
+
+    @Test
+    fun `a deposit in the bank's layout is kept from a sender no template lists too`() {
+        val kept = one(profile(), templates, sender = "+985000123") as CaptureDecision.Unparsed
+        assertEquals(UnparsedReason.OTHER_SENDER, kept.reason)
+        assertEquals("mellat-account", kept.templateName)
+        // Can't tell the amount: a possible deposit.
+        assertEquals(UnparsedReason.OTHER_SENDER, reason(one(profile(), templates, text = depositText.replace(Regex("(\u0648\u0627\u0631\u06CC\u0632)[\\d,]+"), "$1,,"), sender = "+985000123")))
+        // Nothing is kept of a withdrawal, a code, a private text, or another bank's deposit (DEC-003).
+        for (text in listOf(depositText.replace("\u0648\u0627\u0631\u06CC\u0632", "\u0628\u0631\u062F\u0627\u0634\u062A"), "\u0631\u0645\u0632 1", "\u0633\u0644\u0627\u0645")) {
+            assertTrue(processor.process(sms(text, "+985000123"), listOf(profile()), templates).isEmpty())
+        }
+        assertTrue(processor.process(sms(depositText, "+985000123"), listOf(profile(cards = listOf(saman), bindings = listOf(bind("ck_saman", sender = "x")))), templates).isEmpty())
     }
 
     @Test

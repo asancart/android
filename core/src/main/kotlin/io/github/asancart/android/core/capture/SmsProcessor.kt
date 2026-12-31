@@ -156,18 +156,23 @@ class SmsProcessor(
     }
 
     /**
-     * An SMS on no bound sender: a bank can send from more than one (REQ-DEV-041 `sender_patterns`), and
-     * a deposit from the other one must not vanish. When an official template of a bound Card's bank reads
-     * it as a deposit, or can't tell, it is kept for the user to bind; anything else is not looked at.
+     * An SMS on no bound sender: a bank can send from more than one, also from one its templates don't list
+     * yet (REQ-DEV-041 `sender_patterns`), and a deposit from there must not vanish. When an official
+     * template of a bound Card's bank reads it as a deposit, or can't tell, it is kept for the user to bind;
+     * of anything else nothing is kept. The templates that list the sender go first.
      */
     private fun unbound(sms: IncomingSms, profile: Profile, templates: List<StoredTemplate>): CaptureDecision? {
         val banks = profile.cardBindings.flatMap { it.cardKeys }.mapNotNull { profile.connection?.knownCard(it) }.flatMap { it.smsBanks }.toSet()
-        val set = templates.filter { it.bankId in banks && Normalizer.senderMatches(it.template.senderPatterns, sms.sender) }
-        if (set.isEmpty()) return null
-        val r = engine.runSet(set.map { it.template }, sms.body, sms.sender)
-        val won = r.outcome ?: return null
-        if (won.status == TemplateStatus.IGNORED) return null
-        return CaptureDecision.Unparsed(profile.id, UnparsedReason.OTHER_SENDER, r.order.map { set[it].name }, won.templateName)
+        val (listed, others) = templates.filter { it.bankId in banks }.partition { Normalizer.senderMatches(it.template.senderPatterns, sms.sender) }
+        val tried = mutableListOf<String>()
+        for (part in listOf(listed, others)) {
+            val r = engine.runSet(part.map { it.template }, sms.body)
+            tried += r.order.map { part[it].name }
+            val won = r.outcome ?: continue
+            if (won.status == TemplateStatus.IGNORED) return null
+            return CaptureDecision.Unparsed(profile.id, UnparsedReason.OTHER_SENDER, tried, won.templateName)
+        }
+        return null
     }
 
     /**
