@@ -19,6 +19,7 @@ import io.github.asancart.android.core.heartbeat.Beat
 import io.github.asancart.android.core.heartbeat.HeartbeatStatus
 import io.github.asancart.android.core.queue.QueueStatus
 import io.github.asancart.android.core.queue.SendError
+import io.github.asancart.android.core.template.StoredTemplate
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import java.time.Instant
@@ -101,7 +102,9 @@ class HomeViewModelTest {
         val sends = MutableStateFlow(emptyMap<String, ProfileSendState>())
         val queue = MutableStateFlow(mapOf("p1" to 1))
         var granted = true
-        val vm = HomeViewModel(repo, { granted }, queue, sends)
+        val refused = MutableStateFlow(emptySet<String>())
+        val templates = MutableStateFlow<List<StoredTemplate>?>(null)
+        val vm = HomeViewModel(repo, { granted }, queue, sends, templates = templates, refused = refused)
         vm.viewModelScope.launch { vm.state.collect { } }
         assertTrue(vm.state.value.showAllOk)
         val err = SendError.Answer(503, ErrorCode.HTTP_ERROR, "")
@@ -118,6 +121,16 @@ class HomeViewModelTest {
         assertFalse(vm.state.value.showAllOk)
         granted = true
         vm.refresh()
+        assertTrue(vm.state.value.showAllOk)
+        // The last report was refused: the next deposit may go the same way.
+        refused.value = setOf("p1")
+        assertFalse(vm.state.value.showAllOk)
+        refused.value = setOf("other")
+        assertTrue(vm.state.value.showAllOk)
+        // The Binding's template isn't on the phone.
+        templates.value = emptyList()
+        assertFalse(vm.state.value.showAllOk)
+        templates.value = null
         assertTrue(vm.state.value.showAllOk)
         // A Card left the Shop: its Binding needs repair.
         repo.update("p1") { it.copy(connection = it.connection!!.copy(cards = emptyList())) }

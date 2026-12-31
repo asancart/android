@@ -359,6 +359,35 @@ class CaptureServiceTest {
         }
     }
 
+    /** The phone had no doubt and the target refuses: the SMS is there to read again once the cause is corrected (REQ-APP-007). */
+    @Test
+    fun aRefusedReportBringsItsSmsIntoTheList() {
+        val store = CaptureStore(context, null)
+        val s = service(store)
+        s.sync { start() }
+        s.sync { onReceived(listOf(IncomingSms("700717", deposit, t0.plusSeconds(5)))) }
+        assertTrue(s.unparsed.value.isEmpty())
+        val first = store.pending("p1").single().clientReportId
+        s.sync { reread() }
+        assertEquals("not read again while it waits", first, store.pending("p1").single().clientReportId)
+        store.answer(ReportResult.Outcome.REJECTED)
+        s.sync { refreshQueueSizes() }
+        assertEquals(UnparsedReason.REFUSED, s.unparsed.value.single().reason)
+        assertEquals(setOf("p1"), s.refused.value)
+
+        s.sync { reread() }
+        assertTrue(s.unparsed.value.isEmpty())
+        val again = store.pending("p1").single()
+        assertEquals(t0.plusSeconds(5), again.smsTime)
+        assertTrue(again.clientReportId != first)
+        store.settle("p1", listOf(again to ReportResult(again.clientReportId, ReportResult.Outcome.ACCEPTED, null)), t0.plusSeconds(60))
+        s.sync { refreshQueueSizes() }
+        assertTrue(s.unparsed.value.isEmpty())
+        assertTrue(s.refused.value.isEmpty())
+        // Accepted: nothing of the SMS stays on the phone.
+        assertEquals(0, store.readableDatabase.rawQuery("SELECT COUNT(*) FROM unparsed", null).use { it.moveToFirst(); it.getInt(0) })
+    }
+
     @Test
     fun aRereadSendsItAgainOnlyOnceTheBindingIsRight() {
         bindToSaman()

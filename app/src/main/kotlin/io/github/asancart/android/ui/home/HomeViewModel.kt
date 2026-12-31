@@ -40,9 +40,11 @@ class HomeViewModel(
     /** One test heartbeat (REQ-APP-028); «دوباره امتحان کن» on a revoked Profile. */
     private val sendTest: suspend (String) -> Beat = { Beat.NotSent(Beat.Why.GONE) },
     /** The Parser Templates on the phone: a refresh can make a Card Binding wrong (REQ-APP-007). */
-    private val templates: StateFlow<List<StoredTemplate>> = MutableStateFlow(emptyList()),
+    private val templates: StateFlow<List<StoredTemplate>?> = MutableStateFlow(null),
     /** The target is told of a new heartbeat interval. */
     private val heartbeatChanged: suspend (String) -> Unit = {},
+    /** The Profiles whose last answered report the target refused: the next one may go the same way. */
+    private val refused: StateFlow<Set<String>> = MutableStateFlow(emptySet()),
 ) : ViewModel() {
     /** By Profile id, with the Device it was for: pairing again makes a new one, and the old result says nothing about it. */
     private val tests = MutableStateFlow<Map<String, Pair<String?, TestState>>>(emptyMap())
@@ -50,7 +52,7 @@ class HomeViewModel(
     /** Counts [refresh] calls. */
     private val looks = MutableStateFlow(0)
 
-    val state: StateFlow<HomeUiState> = combine(profiles.profiles, queueSizes, sendStates, tests, combine(looks, templates, ::Pair)) { p, q, s, t, _ -> toUiState(p, q, s, t) }
+    val state: StateFlow<HomeUiState> = combine(profiles.profiles, queueSizes, sendStates, tests, combine(looks, templates, refused, ::Triple)) { p, q, s, t, _ -> toUiState(p, q, s, t) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), toUiState(profiles.profiles.value, queueSizes.value, sendStates.value, tests.value))
 
     /** Reads what no flow tells again: the SMS permissions and the credentials. For a screen that is back. */
@@ -102,7 +104,7 @@ class HomeViewModel(
         return HomeUiState(
             list.map { p ->
                 val test = testStates[p.id]?.takeIf { (device, _) -> device == p.connection?.deviceId }?.second
-                p.toCard(granted, list, templates.value, queue[p.id] ?: 0, sends[p.id] ?: ProfileSendState(), test, credentialLost(p.id))
+                p.toCard(granted, list, templates.value, queue[p.id] ?: 0, sends[p.id] ?: ProfileSendState(), test, credentialLost(p.id), p.id in refused.value)
             },
         )
     }
@@ -151,14 +153,16 @@ data class ProfileCard(
     val repairs: Map<CardBinding, BindingRepair> = emptyMap(),
     /** The Profile that is on and shares no card number (REQ-APP-006), with [ActivationBlocker.NO_SHARED_CARD]. */
     val conflictWith: String? = null,
+    /** The target refused the last report it answered. */
+    val lastRefused: Boolean = false,
 ) {
     val canTurnOn: Boolean get() = blockers.isEmpty()
 
-    /** It can't capture or send as it should: a failed queue or heartbeat, a revoked or lost credential, a missing permission, a Binding to repair. */
-    val inTrouble: Boolean get() = revoked || credentialLost || queueError != null || signalError != null || blockers.isNotEmpty() || repairs.isNotEmpty()
+    /** It can't capture or send as it should: a failed queue or heartbeat, a revoked or lost credential, a missing permission, a Binding to repair, a refused report. */
+    val inTrouble: Boolean get() = revoked || credentialLost || queueError != null || signalError != null || blockers.isNotEmpty() || repairs.isNotEmpty() || lastRefused
 }
 
-private fun Profile.toCard(smsPermissionsGranted: Boolean, all: List<Profile>, templates: List<StoredTemplate>, queueLength: Int, send: ProfileSendState, test: TestState?, lost: Boolean): ProfileCard {
+private fun Profile.toCard(smsPermissionsGranted: Boolean, all: List<Profile>, templates: List<StoredTemplate>?, queueLength: Int, send: ProfileSendState, test: TestState?, lost: Boolean, refused: Boolean): ProfileCard {
     val connection = connection
     val boundKeys = cardBindings.flatMap { it.cardKeys }.toSet()
     val cards = connection?.cards.orEmpty()
@@ -185,5 +189,6 @@ private fun Profile.toCard(smsPermissionsGranted: Boolean, all: List<Profile>, t
         signalError = send.heartbeat.error?.takeIf { heartbeat.enabled },
         repairs = BindingRules.repairs(this, templates),
         conflictWith = BindingRules.conflict(this, all.filter { it.enabled })?.name,
+        lastRefused = refused,
     )
 }

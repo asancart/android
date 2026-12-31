@@ -84,8 +84,8 @@ fun ListenerRoute(profile: Profile, place: Int?, cardId: String?, onClose: () ->
     val model = viewModel(key = "listener:${profile.id}:$place:$cardId") {
         val binding = place?.let(profile.cardBindings::getOrNull)
         val key = profile.connection?.cards?.firstOrNull { it.cardId == cardId }?.cardKey
-        // One whose template became another bank's opens with the right one suggested (REQ-APP-007).
-        val wrong = binding != null && BindingRules.repairs(profile, capture.templates.value)[binding] == BindingRepair.OTHER_BANK
+        // One whose template became another bank's, or is gone, opens with the right one suggested (REQ-APP-007).
+        val wrong = binding != null && BindingRules.repairs(profile, capture.loadedTemplates.value)[binding] in setOf(BindingRepair.OTHER_BANK, BindingRepair.NO_TEMPLATE)
         ListenerModel(
             replaced = binding,
             initial = if (binding != null) ListenerInput(binding.cardKeys, binding.sender, binding.templateName.takeUnless { wrong }) else ListenerInput(listOfNotNull(key)),

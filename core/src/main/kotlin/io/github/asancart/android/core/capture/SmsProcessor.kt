@@ -265,4 +265,7 @@ enum class UnparsedReason {
 
     /** Reported, but a Card isn't in the Shop's last Cards answer; the target may refuse it. */
     CARD_GONE,
+
+    /** Reported with nothing in doubt, and the target refused it. Until its answer the entry isn't shown. */
+    REFUSED,
 }

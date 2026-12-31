@@ -25,7 +25,8 @@ import java.util.concurrent.ConcurrentHashMap
  * Capture data on the phone, in app-private storage (backups are off): the unparsed list
  * (REQ-APP-015), the outgoing queue (REQ-APP-013) with the reports it sent and each Profile's send
  * and heartbeat state (T4.4), fingerprints of handled SMS, the Parser Templates and the inbox
- * checkpoint (REQ-APP-011). SMS text is kept only for unparsed SMS and never leaves the Device
+ * checkpoint (REQ-APP-011). SMS text is kept only for unparsed SMS and for reported ones until
+ * their answer, and never leaves the Device
  * (DEC-003).
  *
  * [name] null keeps the database in memory (tests).
@@ -109,8 +110,8 @@ class CaptureStore(context: Context, name: String? = "capture.db") : SQLiteOpenH
         writableDatabase.delete("unparsed", "id = ?", arrayOf(id))
     }
 
-    /** Newest first. */
-    fun unparsed(): List<UnparsedSms> = readableDatabase.query("unparsed", null, null, null, null, null, "received_at DESC").use { c ->
+    /** Newest first; without the SMS of reports still to be answered, kept in case the target refuses them ([UnparsedReason.REFUSED]). */
+    fun unparsed(): List<UnparsedSms> = readableDatabase.query("unparsed", null, NOT_WAITING, null, null, null, "received_at DESC").use { c ->
         buildList {
             while (c.moveToNext()) {
                 add(
@@ -243,6 +244,12 @@ class CaptureStore(context: Context, name: String? = "capture.db") : SQLiteOpenH
             )
         }
     }
+
+    /** The Profiles whose last answer refused a report. */
+    fun lastRefused(): Set<String> =
+        readableDatabase.rawQuery("SELECT DISTINCT profile_id FROM sent s WHERE result = ? AND sent_at = (SELECT MAX(sent_at) FROM sent WHERE profile_id = s.profile_id)", arrayOf(ReportResult.Outcome.REJECTED.name)).use { c ->
+            buildSet { while (c.moveToNext()) add(c.getString(0)) }
+        }
 
     /** Sent reports of every Profile, newest first (Activity). */
     fun sent(limit: Int = SENT_KEEP): List<SentReport> =
@@ -451,6 +458,8 @@ class CaptureStore(context: Context, name: String? = "capture.db") : SQLiteOpenH
          * reached the target.
          */
         private const val VERSION = 5
+
+        private val NOT_WAITING = "NOT (reason = '${UnparsedReason.REFUSED}' AND report_id IN (SELECT client_report_id FROM outgoing))"
 
         private const val PROFILE_STATE =
             "CREATE TABLE profile_state (profile_id TEXT PRIMARY KEY, failures INTEGER NOT NULL DEFAULT 0, retry TEXT, " +
