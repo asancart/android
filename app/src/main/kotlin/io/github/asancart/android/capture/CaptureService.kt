@@ -50,6 +50,8 @@ class CaptureService(
     private val log: AppLog,
     private val processor: SmsProcessor = SmsProcessor(DefaultTemplateEngine()),
     private val clock: () -> Instant = Instant::now,
+    /** A Profile id that is missing only because the Profile file couldn't be read. */
+    private val inBadFile: (profileId: String) -> Boolean = { false },
 ) {
     private val dispatcher = Executors.newSingleThreadExecutor { Thread(it, "asancart-capture") }.asCoroutineDispatcher()
 
@@ -88,9 +90,26 @@ class CaptureService(
 
     /** App start: templates if there are none yet, then the inbox re-scan (REQ-APP-011). */
     fun start(): Job = scope.launch {
+        dropOrphans()
         publish()
         if (store.templates().isEmpty()) refreshTemplatesNow()
         rescanNow()
+    }
+
+    /** The process can end after a removal is stored and before [forgetProfile] ran (REQ-APP-040, T4.55). */
+    private fun dropOrphans() = try {
+        // The ids first: a Profile added meanwhile is in the list that is read after them.
+        val ids = store.profileIds()
+        val known = profiles.profiles.value.map { it.id }.toSet()
+        for (id in ids - known) if (!inBadFile(id)) delete(id)
+    } catch (e: RuntimeException) {
+        // A full disk refuses the delete. The re-scan goes on; the next start tries again.
+        log.error("orphans_not_deleted", e)
+    }
+
+    private fun delete(profileId: String) {
+        store.deleteProfileData(profileId)
+        log.info("profile_data_deleted", "profile_id" to profileId)
     }
 
     /** From [SmsReceiver] (REQ-APP-010). */
@@ -187,8 +206,7 @@ class CaptureService(
 
     /** A removed Profile: its queue and unparsed SMS go (REQ-APP-040). */
     fun forgetProfile(profileId: String): Job = scope.launch {
-        store.deleteProfileData(profileId)
-        log.info("profile_data_deleted", "profile_id" to profileId)
+        delete(profileId)
         publish()
     }
 

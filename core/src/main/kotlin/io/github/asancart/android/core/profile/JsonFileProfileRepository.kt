@@ -54,13 +54,25 @@ class JsonFileProfileRepository(
         if (!tmp.renameTo(file)) throw IOException("could not replace ${file.name}")
     }
 
+    /**
+     * Whether [profileId] is in a file set aside because it couldn't be read, or that can't be told. Its
+     * data on the phone then isn't a removed Profile's.
+     */
+    fun inBadFile(profileId: String): Boolean = try {
+        bad(file).let { it.exists() && profileId in it.readText(Charsets.UTF_8) }
+    } catch (e: IOException) {
+        true
+    }
+
     private companion object {
+        fun bad(file: File) = File(file.path + ".bad")
+
         fun load(file: File, platform: ApiTarget, onUnreadable: (Exception) -> Unit): List<Profile> {
             if (!file.exists()) return emptyList()
             return try {
                 ProfileJson.decode(file.readText(Charsets.UTF_8), platform)
             } catch (e: Exception) {
-                file.renameTo(File(file.path + ".bad"))
+                file.renameTo(bad(file))
                 onUnreadable(e)
                 emptyList()
             }

@@ -1,9 +1,5 @@
 package io.github.asancart.android.capture
 
-import java.time.Duration
-import io.github.asancart.android.ui.templates.text
-import io.github.asancart.android.core.template.TemplateSchema
-import io.github.asancart.android.core.deviceapi.ReportResult
 import io.github.asancart.android.R
 import io.github.asancart.android.core.capture.UnparsedReason
 import io.github.asancart.android.core.deviceapi.ApiResult
@@ -12,6 +8,7 @@ import io.github.asancart.android.core.deviceapi.Card
 import io.github.asancart.android.core.deviceapi.DeviceApi
 import io.github.asancart.android.core.deviceapi.ParserTemplateItem
 import io.github.asancart.android.core.deviceapi.ParserTemplatesResponse
+import io.github.asancart.android.core.deviceapi.ReportResult
 import io.github.asancart.android.core.deviceapi.ShopRef
 import io.github.asancart.android.core.deviceapi.StubDeviceApi
 import io.github.asancart.android.core.profile.ApiTarget
@@ -20,9 +17,12 @@ import io.github.asancart.android.core.profile.Connection
 import io.github.asancart.android.core.profile.InMemoryProfileRepository
 import io.github.asancart.android.core.profile.Profile
 import io.github.asancart.android.core.sms.IncomingSms
+import io.github.asancart.android.core.template.TemplateSchema
 import io.github.asancart.android.log.AppLog
-import kotlinx.coroutines.runBlocking
+import io.github.asancart.android.ui.templates.text
+import java.time.Duration
 import java.time.Instant
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -158,6 +158,35 @@ class CaptureServiceTest {
         s.sync { onReceived(listOf(IncomingSms("700717", deposit, t0.plusSeconds(7200)))) }
         assertEquals(listOf(0, 1), before)
         assertEquals(2, store.pendingCounts()["p1"])
+    }
+
+    /** T4.55: the process ended after the removal was stored and before its data was deleted. */
+    @Test
+    fun theDataOfARemovedProfileGoesAtTheNextStart() {
+        val store = CaptureStore(context, null)
+        val p1 = profiles.profiles.value.single()
+        profiles.save(p1.copy(id = "p2"))
+        profiles.save(p1.copy(id = "p3"))
+        service(store).sync { start(); onReceived(listOf(IncomingSms("700717", deposit, t0), IncomingSms("700717", unknown, t0))) }
+        fun has(id: String) = listOf(store.pendingCount(id), store.unparsed().count { it.profileId == id }, store.sent().count { it.profileId == id }, if (id in store.profileStates()) 1 else 0)
+        for (id in listOf("p1", "p2", "p3")) {
+            val sent = store.pending(id).single()
+            store.enqueue(id, sent.copy(clientReportId = "x-$id"), t0)
+            store.settle(id, listOf(sent to ReportResult(sent.clientReportId, ReportResult.Outcome.ACCEPTED)), t0)
+            store.setMeta(CaptureStore.KEY_REVOKED_TOLD + id, "t")
+            assertEquals(id, listOf(1, 1, 1, 1), has(id))
+        }
+        profiles.remove("p2")
+        // p3 isn't removed: its Profile is in the file that couldn't be read.
+        profiles.remove("p3")
+        val s = CaptureService(store, profiles, inbox, Templates(), AppLog.forBuild(false), clock = { t0 }, inBadFile = { it == "p3" })
+        s.sync { start() }
+        assertEquals(listOf(0, 0, 0, 0), has("p2"))
+        assertEquals(null, store.meta(CaptureStore.KEY_REVOKED_TOLD + "p2"))
+        assertEquals(setOf("p1", "p3"), store.profileIds())
+        for (id in listOf("p1", "p3")) assertEquals(id, listOf(1, 1, 1, 1), has(id))
+        assertEquals("not counted any more", setOf("p1", "p3"), s.unparsed.value.map { it.profileId }.toSet())
+        assertEquals(setOf("p1", "p3"), s.queueSizes.value.keys)
     }
 
     @Test

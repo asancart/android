@@ -56,11 +56,12 @@ class AppContainer(
     val platform = ApiTarget.platform(BuildConfig.PLATFORM_API_BASE_URL)
 
     /** Profiles on disk (REQ-APP-020); the Platform target always takes this build's address. */
-    val profiles: ProfileRepository = JsonFileProfileRepository(
+    private val profileFile = JsonFileProfileRepository(
         File(app.filesDir, "profiles.json"),
         platform,
         onUnreadable = { e -> log.error("profiles_unreadable", e) },
     )
+    val profiles: ProfileRepository = profileFile
 
     /** Device credentials, encrypted with a Keystore key (T4.3). */
     val credentials: CredentialStore = credentials ?: KeystoreCredentialStore.of(app)
@@ -78,7 +79,7 @@ class AppContainer(
      */
     val captureStore = CaptureStore(app)
 
-    val capture = CaptureService(captureStore, profiles, inbox ?: AndroidInbox(app, smsPermissions), this.deviceApiFor(platform, null), log)
+    val capture = CaptureService(captureStore, profiles, inbox ?: AndroidInbox(app, smsPermissions), this.deviceApiFor(platform, null), log, inBadFile = profileFile::inBadFile)
 
     /** Saves and deletes Card Bindings by their rules (T4.23). */
     val bindings = BindingEditor(profiles, captureStore::templates) { name, fields -> log.info(name, *fields) }
