@@ -36,7 +36,7 @@
     <string name="activity_tab_unparsed">شناخته‌نشده</string>
     <string name="activity_sent_empty">هنوز واریزی ارسال نشده است.</string>
     <string name="activity_queue_empty">صف خالی است.</string>
-    <string name="activity_unparsed_intro">این پیامک‌ها از فرستنده یکی از کارت‌ها آمده‌اند ولی هیچ قالبی آن‌ها را نخواند. فقط روی همین گوشی‌اند.</string>
+    <string name="activity_unparsed_intro">این پیامک‌ها را ببینید: واریزشان ثبت نشده یا جای تردید دارد. دلیل هر کدام در خودش آمده است. متن پیامک‌ها فقط روی همین گوشی است.</string>
     <string name="activity_unparsed_empty">همه پیامک‌ها خوانده شدند.</string>
 
     <string name="templates_title">قالب‌ها</string>
@@ -64,7 +64,7 @@
     <string name="source_url" translatable="false">github.com/asancart/android</string>
 
     <string name="back">بازگشت</string>
-    <string name="home_unparsed_title">%1$s پیامک شناخته نشد</string>
+    <string name="home_unparsed_title">%1$s پیامک را باید ببینید</string>
     <string name="home_unparsed_body">بررسی کنید تا واریزی از قلم نیفتد.</string>
     <string name="activity_reread_all">قالب‌ها را به‌روز کن و همه را دوباره بخوان</string>
     <string name="unparsed_title">پیامک شناخته‌نشده</string>
