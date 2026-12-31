@@ -27,7 +27,7 @@ class DeviceTemplateFixturesTest {
         val report = suite.run(DefaultTemplateEngine())
         Log.i("AsancartFixtures", "API ${Build.VERSION.SDK_INT}: $report")
         assertTrue(report.toString(), report.failures.isEmpty())
-        assertEquals(84, report.fixturesTotal)
+        assertEquals(suite.banks.sumOf { it.fixtures.size }, report.fixturesTotal)
         assertEquals(report.fixturesTotal, report.fixturesPassed)
         assertEquals(report.negativesTotal, report.negativesPassed)
         assertEquals(report.oraclePairsTotal, report.oraclePairsAgreeing)
