@@ -578,7 +578,7 @@ class SendingServiceTest {
         service(store).runDue()
         assertEquals(listOf(listOf(report(1).clientReportId, report(2).clientReportId)), api.batches)
         assertEquals(setOf(report(1).clientReportId, report(2).clientReportId), store.sent().map { it.clientReportId }.toSet())
-        assertEquals(4, store.readableDatabase.version)
+        assertEquals(5, store.readableDatabase.version)
         store.close()
         context.deleteDatabase("t44-v2a.db")
     }
@@ -596,7 +596,7 @@ class SendingServiceTest {
 
         api.reportsAnswer = null
         val again = CaptureStore(context, "t44-v2b.db")
-        assertEquals(4, again.readableDatabase.version)
+        assertEquals(5, again.readableDatabase.version)
         assertEquals(waiting, again.profileStates()["p1"])
         val s = service(again)
         pass(29)

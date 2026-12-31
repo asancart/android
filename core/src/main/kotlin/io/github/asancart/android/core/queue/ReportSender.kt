@@ -23,6 +23,15 @@ interface QueueStore {
     fun pendingCount(profileId: String): Int
 
     /**
+     * Right before [batch] goes out: returns those of it still in the queue, the only ones to send, and
+     * marks them as tried. From here on a report may have reached the target.
+     */
+    fun trying(batch: List<TransferReport>): List<TransferReport>
+
+    /** The target answered the last try of [batch] without taking it: that try's mark goes. */
+    fun notTaken(batch: List<TransferReport>)
+
+    /**
      * REQ-DEV-011: every item with a result leaves the queue, in one transaction, and is recorded as
      * sent with its result (REJECTED ones show in Activity, REQ-APP-030). Items already gone are skipped.
      */
@@ -54,10 +63,10 @@ class ReportSender(
         var sent = 0
         val settledIds = HashSet<String>()
         while (true) {
-            val batch = store.pending(profileId, BATCH)
+            val next = store.pending(profileId, BATCH)
             // A store that kept a settled item would make this loop forever; stop and try later instead.
-            if (batch.any { it.clientReportId in settledIds }) return retry(profileId, SendError.Answer(0, QUEUE_NOT_SETTLED, ""), sent)
-            if (batch.isEmpty()) {
+            if (next.any { it.clientReportId in settledIds }) return retry(profileId, SendError.Answer(0, QUEUE_NOT_SETTLED, ""), sent)
+            if (next.isEmpty()) {
                 if (sent > 0) events.event("queue_flushed", "profile_id" to profileId, "sent" to sent)
                 return Flush.Done(sent)
             }
@@ -69,6 +78,10 @@ class ReportSender(
                 SendAccess.Gone -> return stopped(profileId, Flush.Stop.GONE, sent)
                 SendAccess.StoreUnavailable -> return retry(profileId, SendError.Unreachable(STORE_UNAVAILABLE), sent)
             }
+            // A phone that can't write the mark down still sends: a deposit must not wait for free space.
+            val batch = attempt { store.trying(next) } ?: next
+            // The user took them back meanwhile.
+            if (batch.isEmpty()) continue
             when (val r = a.api.submitReports(batch)) {
                 is ApiResult.Ok -> {
                     val byId = r.value.associateBy { it.clientReportId }
@@ -101,6 +114,8 @@ class ReportSender(
                     }
                 }
                 is ApiResult.Error -> {
+                    // A 5xx other than 503 can come after the target took them.
+                    if (r.httpStatus in 400..499 || r.httpStatus == 503) attempt { store.notTaken(batch) }
                     if (r.unauthorized) {
                         onUnauthorized(profileId, a.deviceId)
                         return stopped(profileId, Flush.Stop.REVOKED, sent)
@@ -111,6 +126,14 @@ class ReportSender(
                 ApiResult.NoCredential -> return stopped(profileId, Flush.Stop.CREDENTIAL_LOST, sent)
             }
         }
+    }
+
+    private fun <T> attempt(write: () -> T): T? = try {
+        write()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        null
     }
 
     private fun stopped(profileId: String, why: Flush.Stop, sent: Int): Flush {

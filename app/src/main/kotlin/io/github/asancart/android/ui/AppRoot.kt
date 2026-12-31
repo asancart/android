@@ -64,6 +64,7 @@ import io.github.asancart.android.ui.profile.ElsewhereDialog
 import io.github.asancart.android.ui.profile.PairRoute
 import io.github.asancart.android.ui.profile.ProfileRoute
 import io.github.asancart.android.ui.profile.TargetRoute
+import io.github.asancart.android.ui.profile.Told
 import io.github.asancart.android.ui.profile.otherWorks
 import io.github.asancart.android.ui.settings.SettingsScreen
 import io.github.asancart.android.ui.templates.TemplatesScreen
@@ -195,6 +196,8 @@ fun MainShell(initialTab: Tab = Tab.HOME, initialActivityTab: ActivityTab = Acti
     }
     val overlays = keys.mapNotNull(Overlay::restore)
     val overlay = overlays.lastOrNull()
+    val tooLate by container.capture.tooLate.collectAsStateWithLifecycle()
+    if (tooLate) Told(stringResource(R.string.unparsed_too_late_title), stringResource(R.string.unparsed_too_late_body), onRead = container.capture::tooLateTold)
     val stores = viewModel { OverlayStores() }
     LaunchedEffect(keys) { stores.keepOnly(keys) }
     fun show(vararg stack: Overlay) {
@@ -238,7 +241,7 @@ fun MainShell(initialTab: Tab = Tab.HOME, initialActivityTab: ActivityTab = Acti
                                     u = entry,
                                     onBack = ::back,
                                     onReread = { container.capture.reread(entry.id) },
-                                    onDismiss = { container.capture.dismiss(entry.id) },
+                                    onDismiss = { container.capture.dismiss(entry) },
                                 )
                             }
                         }

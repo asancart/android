@@ -135,7 +135,7 @@ class CaptureService(
                     queued = true
                 }
                 is CaptureDecision.Ignored -> {
-                    store.deleteUnparsed(u.id)
+                    drop(u)
                     log.info("unparsed_reread", "result" to "ignored", "template" to d.templateName)
                 }
                 is CaptureDecision.Unparsed -> {
@@ -180,9 +180,28 @@ class CaptureService(
     }
 
     /** «واریز نیست، حذفش کن»: the user says it isn't a deposit. */
-    fun dismiss(id: String): Job = scope.launch {
-        store.deleteUnparsed(id)
+    fun dismiss(u: UnparsedSms): Job = scope.launch {
+        drop(u)
         publish()
+    }
+
+    private val tooLateState = MutableStateFlow(false)
+
+    /** An SMS the user took off the list had a report that may have reached the target before (REQ-APP-015): to be told once. */
+    val tooLate: StateFlow<Boolean> = tooLateState.asStateFlow()
+
+    fun tooLateTold() {
+        tooLateState.value = false
+    }
+
+    /** No deposit after all: the SMS goes, and with it the report it still has in the queue (REQ-APP-007). */
+    private fun drop(u: UnparsedSms) {
+        val late = store.inTransaction {
+            store.deleteUnparsed(u.id)
+            u.reportId?.let(store::recall) ?: false
+        }
+        if (u.reportId != null) log.info("report_recalled", "profile_id" to u.profileId, "result" to if (late) "too_late" else "held_back")
+        if (late) tooLateState.value = true
     }
 
     /** A removed Profile: its queue and unparsed SMS go (REQ-APP-040). */

@@ -76,6 +76,8 @@
     <string name="unparsed_what_now">چه کار کنم؟</string>
     <string name="unparsed_reread">قالب‌ها را به‌روز کن و دوباره بخوان</string>
     <string name="unparsed_reread_sub">اگر قالب تازه‌ای منتشر شده باشد، واریز ارسال می‌شود.</string>
+    <string name="unparsed_too_late_title">شاید گزارش آن رسیده باشد</string>
+    <string name="unparsed_too_late_body">این پیامک از فهرست حذف شد، ولی گزارشش پیش از آن فرستاده شده بود و شاید به فروشگاه رسیده باشد. در داشبورد فروشگاه ببینید پرداختی با آن تأیید نشده باشد.</string>
     <string name="unparsed_dismiss">واریز نیست، حذفش کن</string>
     <string name="reason_short_no_match">با هیچ قالبی جور نشد</string>
     <string name="reason_short_bad_amount">مبلغ خوانده نشد</string>
