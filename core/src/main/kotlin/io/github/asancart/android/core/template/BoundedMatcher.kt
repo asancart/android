@@ -9,6 +9,17 @@ package io.github.asancart.android.core.template
  * depends on the way there. This matcher tries the same ways in the same order as the others, so it finds the same
  * match with the same groups, but never tries one instruction twice at one place.
  *
+ * That is right only while an instruction and a place say everything about what can follow:
+ * - A counted repetition has no counter. It is written out, `a{2,4}` as `a a (a (a)?)?`, so each round is an
+ *   instruction of its own; [MAX_SIZE] bounds that.
+ * - The groups' texts aren't part of it, as nothing in the dialect reads one. Ways are tried in the order of the
+ *   pattern, so the first that gets through has the groups that the other engines give; one that was tried before
+ *   at this place failed, and would fail again with any other texts.
+ * - What a lookahead tries is marked too. When it fails, all of that failed. When it matches, its marks are taken
+ *   back, as some of them were on the way to the match and the next look from elsewhere may come by there.
+ * - A match of a lookahead also drops the ways it had left, as a lookahead isn't gone back into, and with them the
+ *   old texts of the groups inside it. No named group can be inside one (T2.23), and no other is ever read.
+ *
  * Only a lookahead that keeps looking far ahead can take more. [MAX_STEPS] ends that, and [MAX_KEPT] a match that
  * would take too much memory, always at the same step for the same pattern and text, so the result doesn't depend
  * on the phone.
@@ -47,6 +58,9 @@ internal class BoundedMatcher private constructor(private val code: List<Op>, pr
         return Array(slots / 2) { g -> if (at[2 * g] < 0 || at[2 * g + 1] < 0) null else text.substring(at[2 * g], at[2 * g + 1]) }
     }
 
+    /** What of [MAX_STEPS] a match of [text] takes. */
+    fun steps(text: String): Int = Run(text, IntArray(slots)).apply { from(0, 0, inLook = false) }.steps
+
     private inner class Run(private val text: String, private val at: IntArray) {
         private val places = text.length + 1
 
@@ -60,7 +74,8 @@ internal class BoundedMatcher private constructor(private val code: List<Op>, pr
         /** Ways to try later: an instruction and a place, or `-1 - slot` and the value to put back. */
         private var ways = IntArray(256)
         private var waysSize = 0
-        private var steps = 0
+        var steps = 0
+            private set
 
         private fun IntArray.larger(): IntArray = if (size >= MAX_KEPT) throw GaveUp() else copyOf(size * 2)
 
@@ -335,10 +350,10 @@ internal class BoundedMatcher private constructor(private val code: List<Op>, pr
     }
 
     companion object {
-        /** The longest text any engine matches (REQ-DEV-058) takes less than half of [MAX_STEPS] with it. */
-        const val MAX_SIZE = 5_000
+        /** Without a lookahead, the longest text any engine matches (REQ-DEV-058) takes less than [MAX_STEPS] with it. */
+        const val MAX_SIZE = 3_000
 
-        const val MAX_STEPS = 12_000_000
+        const val MAX_STEPS = 4_000_000
 
         /** Numbers kept for the ways still to try: 4 MB. */
         private const val MAX_KEPT = 1 shl 20

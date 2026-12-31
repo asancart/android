@@ -197,7 +197,7 @@ class SmsProcessorTest {
     fun `Bindings that read it differently, or for Cards of two banks, send nothing and say so`() {
         // The second one's own template takes the balance for the amount.
         val wrong = custom(deposit.copy(name = "wrong", priority = 1, senderPatterns = listOf("98999"), pattern = deposit.pattern.replace("(?<amount>", "(?:").replace("[\\d,]+$", "(?<amount>[\\d,]+)$")))
-        val differ = profile(cards = listOf(mellat, second), bindings = listOf(bind("ck_mellat"), bind("ck_mellat2", template = "wrong")))
+        val differ = profile(cards = listOf(mellat, second), bindings = listOf(bind("ck_mellat"), bind("ck_mellat2", template = "custom/wrong")))
         assertEquals(UnparsedReason.AMBIGUOUS_BINDING, reason(one(differ, templates + wrong)))
 
         // Two banks behind one sender and one layout: each Binding is right by its own bank's template.

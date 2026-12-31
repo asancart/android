@@ -68,6 +68,9 @@ class PortableRegex private constructor(
         return Match(groups.mapValues { (_, n) -> m[n] })
     }
 
+    /** How many of [BoundedMatcher.MAX_STEPS] a match of [text] takes. */
+    internal fun steps(text: String): Int = matcher!!.steps(text)
+
     /** The match didn't end within its steps. */
     class GaveUp : Exception()
 

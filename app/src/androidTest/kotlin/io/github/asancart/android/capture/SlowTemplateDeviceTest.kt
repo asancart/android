@@ -23,7 +23,7 @@ class SlowTemplateDeviceTest {
         val patterns = mapOf(
             "^$any\\d+$any(?<amount>[\\d,]+)$any\\d+$any\\d+$any\\d+$any\\d+${any}X$" to false,
             "^${any.repeat(240)}(?<amount>\\d)X$" to false,
-            "^${"[\\s\\S]{0,60}".repeat(35)}(?<amount>\\d)X$" to false,
+            "^${"[\\s\\S]{0,60}".repeat(24)}(?<amount>\\d)X$" to false,
             "^$any${"(?=${any}1)".repeat(20)}(?<amount>X)$" to true,
         )
         for ((pattern, givesUp) in patterns) {
