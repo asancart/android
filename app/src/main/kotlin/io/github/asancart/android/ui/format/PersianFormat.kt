@@ -20,4 +20,13 @@ object PersianFormat {
 
     /** 0.1.0 -> ۰٫۱٫۰ */
     fun version(name: String): String = digits(name).replace('.', DECIMAL)
+
+    /**
+     * A `masked_number` for display, left to right inside a Persian line: `6037********5678` is
+     * `6037 •••• •••• 5678`. One in another form stays as the target sent it.
+     */
+    fun card(masked: String): String {
+        val text = if (masked.length == 16 && masked.none { it.isWhitespace() }) masked.chunked(4).joinToString(" ") else masked
+        return "\u2066" + text.replace('*', '\u2022') + "\u2069"
+    }
 }

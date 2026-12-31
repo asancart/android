@@ -11,13 +11,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.SpanStyle
@@ -27,6 +28,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.asancart.android.LocalAppContainer
@@ -35,7 +38,8 @@ import io.github.asancart.android.core.heartbeat.Beat
 import io.github.asancart.android.core.queue.ReportSender
 import io.github.asancart.android.core.queue.SendError
 import io.github.asancart.android.ui.components.AcBanner
-import io.github.asancart.android.ui.components.AcIcon
+import io.github.asancart.android.ui.components.AcButton
+import io.github.asancart.android.ui.components.ButtonKind
 import io.github.asancart.android.ui.components.AcCard
 import io.github.asancart.android.ui.components.AcPill
 import io.github.asancart.android.ui.components.AcSwitch
@@ -46,15 +50,17 @@ import io.github.asancart.android.ui.components.SectionTitle
 import io.github.asancart.android.ui.components.StatRow
 import io.github.asancart.android.ui.format.PersianFormat
 import io.github.asancart.android.ui.format.TimeFormat
+import io.github.asancart.android.ui.theme.AcShapes
 import io.github.asancart.android.ui.theme.AcTheme
 import io.github.asancart.android.ui.theme.AsancartMark
 import io.github.asancart.android.ui.theme.Tone
 import java.time.Instant
 
+/** Home and the Profile screen show the same state, so they share one model. */
 @Composable
-fun HomeRoute(onOpenUnparsed: () -> Unit) {
+fun homeViewModel(): HomeViewModel {
     val container = LocalAppContainer.current
-    val vm = viewModel {
+    return viewModel {
         HomeViewModel(
             container.profiles,
             container.smsPermissions::granted,
@@ -64,22 +70,39 @@ fun HomeRoute(onOpenUnparsed: () -> Unit) {
             container.sending::test,
         )
     }
+}
+
+/** Where a tap on Home leads. */
+class HomeActions(
+    val onOpenUnparsed: () -> Unit = {},
+    val onOpenProfile: (String) -> Unit = {},
+    /** «ادامه راه‌اندازی» of a Profile whose setup isn't finished (design C1). */
+    val onContinueSetup: (String) -> Unit = {},
+    /** Pair again inside the Profile (REQ-APP-030). */
+    val onReconnect: (String) -> Unit = {},
+    val onNewProfile: () -> Unit = {},
+)
+
+@Composable
+fun HomeRoute(vm: HomeViewModel, actions: HomeActions) {
+    val container = LocalAppContainer.current
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.refresh() }
     val state by vm.state.collectAsStateWithLifecycle()
     val unparsed by container.capture.unparsed.collectAsStateWithLifecycle()
-    HomeScreen(state, unparsedCount = unparsed.size, onToggle = vm::setEnabled, onOpenUnparsed = onOpenUnparsed, onTest = vm::test)
+    HomeScreen(state, unparsedCount = unparsed.size, actions = actions, onToggle = vm::setEnabled, onTest = vm::test)
 }
 
 /**
  * Home (design screen 10, REQ-APP-029), with the unparsed-SMS banner (REQ-APP-015), each Profile's
- * send state and test heartbeat (T4.4, REQ-APP-028) and the revoked or credential-lost banner
- * (REQ-APP-030, REQ-APP-030a). Not yet here: the new-Profile button and "continue setup" (T4.22).
+ * send state and the revoked or credential-lost banner with its ways back (REQ-APP-030,
+ * REQ-APP-030a). A tap on a card opens the Profile screen, which has the test heartbeat (REQ-APP-028).
  */
 @Composable
 fun HomeScreen(
     state: HomeUiState,
     unparsedCount: Int,
+    actions: HomeActions,
     onToggle: (String, Boolean) -> Unit,
-    onOpenUnparsed: () -> Unit,
     onTest: (String) -> Unit = {},
     now: Instant = Instant.now(),
 ) {
@@ -92,11 +115,12 @@ fun HomeScreen(
                     icon = R.drawable.ic_sms,
                     title = stringResource(R.string.home_unparsed_title, PersianFormat.number(unparsedCount.toLong())),
                     body = stringResource(R.string.home_unparsed_body),
-                    modifier = Modifier.clickable(role = Role.Button, onClick = onOpenUnparsed),
+                    modifier = Modifier.clickable(role = Role.Button, onClick = actions.onOpenUnparsed),
                 )
             }
             SectionTitle(stringResource(R.string.home_section_profiles))
-            for (profile in state.profiles) ProfileCardView(profile, onToggle, onTest, now)
+            for (profile in state.profiles) ProfileCardView(profile, actions, onToggle, onTest, now)
+            AcButton(stringResource(R.string.profile_new), actions.onNewProfile, Modifier.fillMaxWidth(), icon = R.drawable.ic_plus)
         }
     }
 }
@@ -116,12 +140,10 @@ private fun HomeHeader() {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ProfileCardView(profile: ProfileCard, onToggle: (String, Boolean) -> Unit, onTest: (String) -> Unit, now: Instant) {
+private fun ProfileCardView(profile: ProfileCard, actions: HomeActions, onToggle: (String, Boolean) -> Unit, onTest: (String) -> Unit, now: Instant) {
     val c = AcTheme.colors
-    val context = LocalContext.current
-    val none = "—"
     val notConnected = stringResource(R.string.profile_not_connected)
-    AcCard {
+    AcCard(Modifier.clip(AcShapes.lg).clickable(onClickLabel = stringResource(R.string.profile_open, profile.name), role = Role.Button) { actions.onOpenProfile(profile.id) }) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             if (profile.isPlatform) {
                 Lead(Tone.PRIMARY) { AsancartMark(small = true, modifier = Modifier.width(28.dp)) }
@@ -139,7 +161,7 @@ private fun ProfileCardView(profile: ProfileCard, onToggle: (String, Boolean) ->
                     },
                     style = AcTheme.type.caption,
                     color = c.muted,
-                    maxLines = 1,
+                    maxLines = if (LocalDensity.current.fontScale > 1.3f) 3 else 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
@@ -150,11 +172,7 @@ private fun ProfileCardView(profile: ProfileCard, onToggle: (String, Boolean) ->
                 description = stringResource(R.string.profile_switch_label, profile.name),
             )
         }
-        StatRow(
-            PersianFormat.number(profile.queueLength.toLong()) to stringResource(R.string.profile_stat_queue),
-            (profile.lastSmsAt?.let { TimeFormat.since(context, it, now) } ?: none) to stringResource(R.string.profile_stat_last_sms),
-            (profile.lastSignalAt?.let { TimeFormat.since(context, it, now) } ?: none) to stringResource(R.string.profile_stat_last_signal),
-        )
+        ProfileStats(profile, now)
         when {
             profile.revoked -> AcBanner(R.drawable.ic_lock, stringResource(R.string.profile_revoked_title), tone = Tone.BAD, body = stringResource(R.string.profile_revoked_body))
             profile.credentialLost -> AcBanner(R.drawable.ic_lock, stringResource(R.string.profile_credential_lost_title), tone = Tone.BAD, body = stringResource(R.string.profile_credential_lost_body))
@@ -171,15 +189,33 @@ private fun ProfileCardView(profile: ProfileCard, onToggle: (String, Boolean) ->
                 if (!profile.enabled) AcPill(stringResource(R.string.profile_off))
             }
         }
-        if (!profile.setupFinished) AcPill(stringResource(R.string.profile_setup_unfinished), Tone.WARN)
-        if (profile.paired && !profile.credentialLost) TestSignal(profile, onTest)
+        if (profile.revoked || profile.credentialLost) {
+            AcButton(stringResource(R.string.profile_reconnect), { actions.onReconnect(profile.id) }, Modifier.fillMaxWidth(), kind = ButtonKind.TONAL)
+            if (profile.revoked) TestSignal(profile, onTest)
+        } else if (!profile.setupFinished) {
+            AcPill(stringResource(R.string.profile_setup_unfinished), Tone.WARN)
+            AcButton(stringResource(R.string.profile_continue_setup), { actions.onContinueSetup(profile.id) }, Modifier.fillMaxWidth(), kind = ButtonKind.TONAL)
+        }
     }
+}
+
+/** Queue length, and time since the last SMS and signal (REQ-APP-029). */
+@Composable
+internal fun ProfileStats(profile: ProfileCard, now: Instant) {
+    val context = LocalContext.current
+    val none = "—"
+    StatRow(
+        PersianFormat.number(profile.queueLength.toLong()) to stringResource(R.string.profile_stat_queue),
+        (profile.lastSmsAt?.let { TimeFormat.since(context, it, now) } ?: none) to stringResource(R.string.profile_stat_last_sms),
+        (profile.lastSignalAt?.let { TimeFormat.since(context, it, now) } ?: none) to stringResource(R.string.profile_stat_last_signal),
+    )
 }
 
 /** REQ-APP-028: «ارسال سیگنال آزمایشی» and its result; on a revoked Profile «دوباره امتحان کن» (REQ-APP-030). */
 @Composable
-private fun TestSignal(profile: ProfileCard, onTest: (String) -> Unit) {
-    when (val t = profile.test) {
+internal fun TestSignal(profile: ProfileCard, onTest: (String) -> Unit) {
+    // A signal that arrived before the credential was refused would say the opposite of the banner above.
+    when (val t = profile.test.takeUnless { profile.revoked && it is TestState.Ok }) {
         TestState.Busy -> AcBanner(R.drawable.ic_send, stringResource(R.string.profile_test_busy), tone = Tone.INFO)
         is TestState.Ok -> AcBanner(
             R.drawable.ic_check,
@@ -191,19 +227,13 @@ private fun TestSignal(profile: ProfileCard, onTest: (String) -> Unit) {
         is TestState.NotSent -> AcBanner(R.drawable.ic_info, stringResource(R.string.profile_test_bad_title), tone = Tone.BAD, body = stringResource(notSent(t.why)))
         null -> Unit
     }
-    OutlinedButton(
+    AcButton(
+        stringResource(if (profile.revoked) R.string.profile_try_again else R.string.profile_test_signal),
         onClick = { onTest(profile.id) },
-        enabled = profile.test != TestState.Busy,
         modifier = Modifier.fillMaxWidth(),
-    ) {
-        AcIcon(R.drawable.ic_send, tint = AcTheme.colors.primaryText)
-        Text(
-            stringResource(if (profile.revoked) R.string.profile_try_again else R.string.profile_test_signal),
-            style = AcTheme.type.button,
-            color = AcTheme.colors.primaryText,
-            modifier = Modifier.padding(start = 8.dp),
-        )
-    }
+        icon = R.drawable.ic_send,
+        enabled = profile.test != TestState.Busy,
+    )
 }
 
 private fun notSent(why: Beat.Why): Int = when (why) {

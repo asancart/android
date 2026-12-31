@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -35,15 +34,28 @@ import io.github.asancart.android.BuildConfig
 import io.github.asancart.android.LocalAppContainer
 import io.github.asancart.android.R
 import io.github.asancart.android.core.profile.ApiTarget
+import io.github.asancart.android.core.profile.Profile
+import io.github.asancart.android.core.profile.RemoveState
+import io.github.asancart.android.core.profile.worksAt
 import io.github.asancart.android.ui.activity.ActivityScreen
 import io.github.asancart.android.ui.activity.ActivityTab
 import io.github.asancart.android.ui.activity.UnparsedDetailScreen
 import io.github.asancart.android.ui.components.BottomNav
 import io.github.asancart.android.ui.components.NavItem
+import io.github.asancart.android.ui.home.HomeActions
 import io.github.asancart.android.ui.home.HomeRoute
+import io.github.asancart.android.ui.home.HomeViewModel
+import io.github.asancart.android.ui.home.homeViewModel
 import io.github.asancart.android.ui.logs.LogsRoute
 import io.github.asancart.android.ui.permissions.PermissionStatus
 import io.github.asancart.android.ui.permissions.PermissionsRoute
+import io.github.asancart.android.ui.profile.ConnectedScreen
+import io.github.asancart.android.ui.profile.DialogText
+import io.github.asancart.android.ui.profile.ElsewhereDialog
+import io.github.asancart.android.ui.profile.PairRoute
+import io.github.asancart.android.ui.profile.ProfileRoute
+import io.github.asancart.android.ui.profile.TargetRoute
+import io.github.asancart.android.ui.profile.otherWorks
 import io.github.asancart.android.ui.settings.SettingsScreen
 import io.github.asancart.android.ui.templates.TemplatesScreen
 import io.github.asancart.android.ui.theme.AcTheme
@@ -58,7 +70,19 @@ fun AppRoot() {
     val container = LocalAppContainer.current
     val firstRunDone by container.settings.firstRunDone.collectAsStateWithLifecycle()
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-        if (firstRunDone) MainShell() else WelcomeScreen(versionName = BuildConfig.VERSION_NAME, onStart = container.settings::completeFirstRun)
+        // «شروع» goes straight into the default Profile's setup (REQ-APP-021, REQ-APP-022).
+        var start by rememberSaveable { mutableStateOf(false) }
+        if (firstRunDone) {
+            MainShell(startSetup = start)
+        } else {
+            WelcomeScreen(
+                versionName = BuildConfig.VERSION_NAME,
+                onStart = {
+                    start = true
+                    container.settings.completeFirstRun()
+                },
+            )
+        }
     }
 }
 
@@ -70,61 +94,119 @@ private sealed interface Overlay {
 
     data class Unparsed(val id: String) : Overlay
 
+    /** The Profile screen. */
+    data class OfProfile(val id: String) : Overlay
+
+    /** Setup step 1, the service; [id] null: a new Profile. */
+    data class Target(val id: String?) : Overlay
+
+    /** Setup step 2, the pairing code; also pairing again. */
+    data class Pair(val id: String) : Overlay
+
+    data class Connected(val id: String) : Overlay
+
+    /** The Profile this screen can't be shown without. */
+    val profileId: String?
+        get() = when (this) {
+            is OfProfile -> id
+            is Target -> id
+            is Pair -> id
+            is Connected -> id
+            Permissions, Logs, is Unparsed -> null
+        }
+
     companion object {
-        fun save(o: Overlay?): String? = when (o) {
-            null -> null
+        fun save(o: Overlay): String = when (o) {
             Permissions -> "permissions"
             Logs -> "logs"
             is Unparsed -> "unparsed:" + o.id
+            is OfProfile -> "profile:" + o.id
+            is Target -> "target:" + o.id.orEmpty()
+            is Pair -> "pair:" + o.id
+            is Connected -> "connected:" + o.id
         }
 
-        fun restore(s: String?): Overlay? = when {
-            s == null -> null
+        fun restore(s: String): Overlay? = when {
             s == "permissions" -> Permissions
             s == "logs" -> Logs
             s.startsWith("unparsed:") -> Unparsed(s.removePrefix("unparsed:"))
+            s.startsWith("profile:") -> OfProfile(s.removePrefix("profile:"))
+            s.startsWith("target:") -> Target(s.removePrefix("target:").ifEmpty { null })
+            s.startsWith("pair:") -> Pair(s.removePrefix("pair:"))
+            s.startsWith("connected:") -> Connected(s.removePrefix("connected:"))
             else -> null
         }
     }
 }
 
 @Composable
-fun MainShell(initialTab: Tab = Tab.HOME, initialActivityTab: ActivityTab = ActivityTab.SENT) {
+fun MainShell(initialTab: Tab = Tab.HOME, initialActivityTab: ActivityTab = ActivityTab.SENT, startSetup: Boolean = false) {
     val container = LocalAppContainer.current
     val context = LocalContext.current
     var tab by rememberSaveable { mutableStateOf(initialTab) }
     var activityTab by rememberSaveable { mutableStateOf(initialActivityTab) }
-    var overlayKey by rememberSaveable { mutableStateOf<String?>(null) }
-    val overlay = Overlay.restore(overlayKey)
+    val profiles by container.profiles.profiles.collectAsStateWithLifecycle()
+    // The screens over the tabs, the last on top. Only ids are kept: never a code or an SMS.
+    var keys by rememberSaveable {
+        val first = container.profiles.profiles.value.firstOrNull()
+        mutableStateOf(if (startSetup && first?.paired == false) arrayListOf(Overlay.save(Overlay.Target(first.id))) else arrayListOf())
+    }
+    val overlays = keys.mapNotNull(Overlay::restore)
+    val overlay = overlays.lastOrNull()
+    fun show(vararg stack: Overlay) {
+        keys = stack.mapTo(ArrayList(), Overlay::save)
+    }
+    fun open(o: Overlay) = show(*(overlays + o).toTypedArray())
+    fun back() = show(*overlays.dropLast(1).toTypedArray())
+    val homeModel = homeViewModel()
     val unparsed by container.capture.unparsed.collectAsStateWithLifecycle()
     val sentReports by container.sending.sent.collectAsStateWithLifecycle()
     val queuedReports by container.sending.queued.collectAsStateWithLifecycle()
     var missingPermissions by remember { mutableStateOf(PermissionStatus.read(context, container.settings).requiredMissing) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { missingPermissions = PermissionStatus.read(context, container.settings).requiredMissing }
 
-    BackHandler(enabled = overlay != null) { overlayKey = null }
+    BackHandler(enabled = overlay != null) { back() }
     BackHandler(enabled = overlay == null && tab != Tab.HOME) { tab = Tab.HOME }
 
-    CrashReportsQuestion()
+    // Asked on the tabs, not in the middle of a Profile's setup.
+    if (overlay == null) {
+        CrashReportsQuestion()
+        ElsewhereNote()
+    }
+    RemovalsDone()
 
     val insets = Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
     if (overlay != null) {
-        Box(Modifier.fillMaxSize().background(AcTheme.colors.bg).then(insets).windowInsetsPadding(WindowInsets.navigationBars)) {
+        // Also above the keyboard: edge to edge, the window doesn't shrink for it.
+        Box(Modifier.fillMaxSize().background(AcTheme.colors.bg).windowInsetsPadding(WindowInsets.safeDrawing)) {
             when (overlay) {
-                Overlay.Permissions -> PermissionsRoute(onBack = { overlayKey = null })
-                Overlay.Logs -> LogsRoute(onBack = { overlayKey = null })
+                Overlay.Permissions -> PermissionsRoute(onBack = ::back)
+                Overlay.Logs -> LogsRoute(onBack = ::back)
                 is Overlay.Unparsed -> {
                     val entry = unparsed.firstOrNull { it.id == overlay.id }
                     // Re-read or dismiss removed it: back to the list.
-                    LaunchedEffect(entry == null) { if (entry == null) overlayKey = null }
+                    LaunchedEffect(entry == null) { if (entry == null) back() }
                     if (entry != null) {
                         UnparsedDetailScreen(
                             u = entry,
-                            onBack = { overlayKey = null },
+                            onBack = ::back,
                             onReread = { container.capture.reread(entry.id) },
                             onDismiss = { container.capture.dismiss(entry.id) },
                         )
                     }
+                }
+                is Overlay.Target if overlay.id == null -> TargetRoute(
+                    profile = null,
+                    profileCount = profiles.size,
+                    onBack = ::back,
+                    // Back from the code leads to the Profile that was just made, not to one more new one.
+                    onSaved = { show(Overlay.Target(it), Overlay.Pair(it)) },
+                )
+                is Overlay.OfProfile, is Overlay.Target, is Overlay.Pair, is Overlay.Connected -> {
+                    val profile = profiles.firstOrNull { it.id == overlay.profileId }
+                    // Removed: nothing left to show here.
+                    LaunchedEffect(profile == null) { if (profile == null) show() }
+                    if (profile != null) ProfileOverlay(overlay, profile, profiles.size, homeModel, ::back, ::open) { show(*it) }
                 }
             }
         }
@@ -134,15 +216,27 @@ fun MainShell(initialTab: Tab = Tab.HOME, initialActivityTab: ActivityTab = Acti
     Column(Modifier.fillMaxSize().background(AcTheme.colors.bg)) {
         Box(Modifier.weight(1f).fillMaxWidth().then(insets)) {
             when (tab) {
-                Tab.HOME -> HomeRoute(onOpenUnparsed = {
-                    activityTab = ActivityTab.UNPARSED
-                    tab = Tab.ACTIVITY
-                })
+                Tab.HOME -> HomeRoute(
+                    homeModel,
+                    HomeActions(
+                        onOpenUnparsed = {
+                            activityTab = ActivityTab.UNPARSED
+                            tab = Tab.ACTIVITY
+                        },
+                        onOpenProfile = { open(Overlay.OfProfile(it)) },
+                        onContinueSetup = { id ->
+                            val paired = profiles.firstOrNull { it.id == id }?.paired == true
+                            open(if (paired) Overlay.OfProfile(id) else Overlay.Target(id))
+                        },
+                        onReconnect = { open(Overlay.Pair(it)) },
+                        onNewProfile = { open(Overlay.Target(null)) },
+                    ),
+                )
                 Tab.ACTIVITY -> ActivityScreen(
                     tab = activityTab,
                     onTab = { activityTab = it },
                     unparsed = unparsed,
-                    onOpenUnparsed = { overlayKey = Overlay.save(Overlay.Unparsed(it)) },
+                    onOpenUnparsed = { open(Overlay.Unparsed(it)) },
                     onRereadAll = { container.capture.reread() },
                     sent = sentReports,
                     queued = queuedReports.map { it.second },
@@ -155,8 +249,8 @@ fun MainShell(initialTab: Tab = Tab.HOME, initialActivityTab: ActivityTab = Acti
                         onTheme = container.settings::setTheme,
                         versionName = BuildConfig.VERSION_NAME,
                         missingPermissions = missingPermissions,
-                        onOpenPermissions = { overlayKey = Overlay.save(Overlay.Permissions) },
-                        onOpenLogs = { overlayKey = Overlay.save(Overlay.Logs) },
+                        onOpenPermissions = { open(Overlay.Permissions) },
+                        onOpenLogs = { open(Overlay.Logs) },
                     )
                 }
             }
@@ -172,6 +266,71 @@ fun MainShell(initialTab: Tab = Tab.HOME, initialActivityTab: ActivityTab = Acti
             onSelect = { tab = it },
         )
     }
+}
+
+/** The screens of one Profile. */
+@Composable
+private fun ProfileOverlay(overlay: Overlay, profile: Profile, count: Int, model: HomeViewModel, back: () -> Unit, open: (Overlay) -> Unit, show: (Array<Overlay>) -> Unit) {
+    val container = LocalAppContainer.current
+    val tasks = container.profileTasks
+    when (overlay) {
+        is Overlay.OfProfile -> ProfileRoute(
+            profile = profile,
+            vm = model,
+            onBack = back,
+            onConnect = { open(Overlay.Target(profile.id)) },
+            onReconnect = { open(Overlay.Pair(profile.id)) },
+            onEdit = { open(Overlay.Target(profile.id)) },
+            onOpenPermissions = { open(Overlay.Permissions) },
+        )
+        is Overlay.Target -> TargetRoute(
+            profile = profile,
+            profileCount = count,
+            onBack = back,
+            onSaved = {
+                if (profile.paired) {
+                    back()
+                } else {
+                    // What an earlier try said was about the address as it was then.
+                    tasks.clearPair(profile.id)
+                    open(Overlay.Pair(profile.id))
+                }
+            },
+        )
+        is Overlay.Pair -> PairRoute(profile, onBack = back, onPaired = { show(arrayOf(Overlay.OfProfile(profile.id), Overlay.Connected(profile.id))) })
+        is Overlay.Connected -> {
+            val leftovers by tasks.leftovers.collectAsStateWithLifecycle()
+            val connection = profile.connection
+            LaunchedEffect(connection == null) { if (connection == null) back() }
+            if (connection != null) {
+                ConnectedScreen(profile, connection, leftovers[profile.id], onLeftoverChecked = { tasks.leftoverChecked(profile.id) }, onContinue = back, otherWorks = otherWorks(profile, leftovers[profile.id]))
+            }
+        }
+        Overlay.Permissions, Overlay.Logs, is Overlay.Unparsed -> Unit
+    }
+}
+
+/** A removed Profile takes its screen along; what the user must still do is in [ElsewhereNote]. */
+@Composable
+private fun RemovalsDone() {
+    val tasks = LocalAppContainer.current.profileTasks
+    val removals by tasks.removing.collectAsStateWithLifecycle()
+    val done = removals.filterValues { it is RemoveState.Removed }.keys
+    LaunchedEffect(done) { done.forEach(tasks::clearRemoval) }
+}
+
+/**
+ * A service that may still list this phone although no Profile uses that Device any more (REQ-APP-040,
+ * qa-91 S1). Said until the user confirms it, also after a restart.
+ */
+@Composable
+private fun ElsewhereNote() {
+    val container = LocalAppContainer.current
+    val services by container.profileTasks.elsewhere.collectAsStateWithLifecycle()
+    val profiles by container.profiles.profiles.collectAsStateWithLifecycle()
+    val service = services.firstOrNull() ?: return
+    // Its Device has the same name there: that one must stay.
+    ElsewhereDialog(service, keepOne = profiles.worksAt(service)) { container.profileTasks.elsewhereRead(service) }
 }
 
 /**
@@ -194,7 +353,7 @@ private fun CrashReportsQuestion() {
     AlertDialog(
         onDismissRequest = {},
         title = { Text(stringResource(R.string.crash_prompt_title), style = AcTheme.type.title) },
-        text = { Text(stringResource(R.string.crash_prompt_body), style = AcTheme.type.small) },
+        text = { DialogText(stringResource(R.string.crash_prompt_body)) },
         confirmButton = { TextButton(onClick = { answer(true) }) { Text(stringResource(R.string.crash_prompt_yes), color = AcTheme.colors.primaryText) } },
         dismissButton = { TextButton(onClick = { answer(false) }) { Text(stringResource(R.string.crash_prompt_no), color = AcTheme.colors.muted) } },
         containerColor = AcTheme.colors.surface,

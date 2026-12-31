@@ -32,10 +32,10 @@ class KeystoreCredentialStoreDeviceTest {
     @Test
     fun aCredentialRoundTripsAndIsNeverStoredInTheClear() {
         val store = KeystoreCredentialStore(prefs, AndroidKeystoreCipher(alias))
-        store.put("p1", "dvc_device_test_credential_123")
-        assertEquals("dvc_device_test_credential_123", store.get("p1"))
+        store.put("p1", URL, "dev-1", "dvc_device_test_credential_123")
+        assertEquals("dvc_device_test_credential_123", store.get("p1", URL))
         // Another instance, as after a restart or in ACRA's process, reads it with the same key.
-        assertEquals("dvc_device_test_credential_123", KeystoreCredentialStore(prefs, AndroidKeystoreCipher(alias)).get("p1"))
+        assertEquals("dvc_device_test_credential_123", KeystoreCredentialStore(prefs, AndroidKeystoreCipher(alias)).get("p1", URL))
         for (v in prefs.all.values) assertFalse(v.toString(), v.toString().contains("dvc_device"))
     }
 
@@ -57,8 +57,12 @@ class KeystoreCredentialStoreDeviceTest {
     @Test
     fun withoutItsKeyACredentialReadsAsNone() {
         val store = KeystoreCredentialStore(prefs, AndroidKeystoreCipher(alias))
-        store.put("p1", "dvc_x")
+        store.put("p1", URL, "dev-1", "dvc_x")
         KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.deleteEntry(alias)
-        assertNull(store.get("p1"))
+        assertNull(store.get("p1", URL))
+    }
+
+    private companion object {
+        const val URL = "https://api.example.test"
     }
 }

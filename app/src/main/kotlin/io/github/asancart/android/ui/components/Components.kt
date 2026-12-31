@@ -1,6 +1,7 @@
 package io.github.asancart.android.ui.components
 
 import androidx.annotation.DrawableRes
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -16,6 +17,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -28,11 +31,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -137,10 +142,21 @@ fun SectionTitle(text: String) {
     )
 }
 
-/** `.stat`: equal tiles with a value over a label. */
+/** `.stat`: equal tiles with a value over a label; with large text, one line each, so nothing is cut off. */
 @Composable
 fun StatRow(vararg stats: Pair<String, String>) {
     val c = AcTheme.colors
+    if (LocalDensity.current.fontScale > 1.3f) {
+        Column(Modifier.fillMaxWidth().clip(AcShapes.tile).background(c.surface2).padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            for ((value, label) in stats) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(label, style = AcTheme.type.statLabel, color = c.muted, modifier = Modifier.weight(1f))
+                    Text(value, style = AcTheme.type.stat)
+                }
+            }
+        }
+        return
+    }
     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
         for ((value, label) in stats) {
             Column(
@@ -182,16 +198,60 @@ fun AcSwitch(checked: Boolean, onCheckedChange: (Boolean) -> Unit, enabled: Bool
 
 /** `.btn.block`: the main action of a screen. */
 @Composable
-fun PrimaryButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+fun PrimaryButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, busy: Boolean = false) {
     val c = AcTheme.colors
     Button(
         onClick = onClick,
+        enabled = enabled && !busy,
         modifier = modifier.fillMaxWidth().heightIn(min = 46.dp),
         shape = AcShapes.pill,
-        colors = ButtonDefaults.buttonColors(containerColor = c.primary, contentColor = c.onPrimary),
-        contentPadding = PaddingValues(horizontal = 22.dp),
+        colors = ButtonDefaults.buttonColors(
+            containerColor = c.primary,
+            contentColor = c.onPrimary,
+            // At work it keeps its colours, so its text stays readable; it is grey only when it can't be used.
+            disabledContainerColor = if (busy) c.primary else c.surface2,
+            disabledContentColor = if (busy) c.onPrimary else c.muted,
+        ),
+        contentPadding = PaddingValues(horizontal = 22.dp, vertical = 8.dp),
     ) {
-        Text(text, style = AcTheme.type.button)
+        if (busy) {
+            CircularProgressIndicator(Modifier.padding(end = 10.dp).size(18.dp), color = c.onPrimary, strokeWidth = 2.5.dp)
+        }
+        Text(text, style = AcTheme.type.button, textAlign = TextAlign.Center)
+    }
+}
+
+enum class ButtonKind { OUTLINE, TONAL, TEXT, DANGER }
+
+/** `.btn.outline`, `.btn.tonal`, `.btn.text` and `.btn.danger`: every action that isn't the screen's main one. */
+@Composable
+fun AcButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, kind: ButtonKind = ButtonKind.OUTLINE, @DrawableRes icon: Int? = null, enabled: Boolean = true) {
+    val c = AcTheme.colors
+    val fg = when (kind) {
+        ButtonKind.OUTLINE, ButtonKind.TEXT -> c.primaryText
+        ButtonKind.TONAL -> c.ink
+        ButtonKind.DANGER -> c.bad
+    }
+    val border = when (kind) {
+        ButtonKind.OUTLINE -> BorderStroke(1.5.dp, c.line)
+        ButtonKind.DANGER -> BorderStroke(1.5.dp, c.bad.copy(alpha = 0.4f))
+        ButtonKind.TONAL, ButtonKind.TEXT -> null
+    }
+    OutlinedButton(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = modifier.heightIn(min = 46.dp),
+        shape = AcShapes.pill,
+        border = border,
+        colors = ButtonDefaults.outlinedButtonColors(
+            containerColor = if (kind == ButtonKind.TONAL) c.surface2 else Color.Transparent,
+            contentColor = fg,
+            disabledContentColor = c.muted,
+        ),
+        contentPadding = PaddingValues(horizontal = if (kind == ButtonKind.TEXT) 12.dp else 18.dp, vertical = 8.dp),
+    ) {
+        if (icon != null) AcIcon(icon, tint = if (enabled) fg else c.muted, modifier = Modifier.padding(end = 8.dp), size = 18.dp)
+        Text(text, style = AcTheme.type.button, textAlign = TextAlign.Center)
     }
 }
 
@@ -234,14 +294,17 @@ fun ListGroup(content: @Composable ColumnScope.() -> Unit) {
 
 /** `.li`: one row in a [ListGroup]; [divider] draws the hairline above it. */
 @Composable
-fun ListRow(title: String, divider: Boolean, trailing: @Composable () -> Unit = {}) {
+fun ListRow(title: String, divider: Boolean, sub: String? = null, trailing: @Composable () -> Unit = {}) {
     if (divider) HorizontalDivider(thickness = 1.dp, color = AcTheme.colors.line)
     Row(
         modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text(title, style = AcTheme.type.bodyMedium, modifier = Modifier.weight(1f))
+        Column(Modifier.weight(1f)) {
+            Text(title, style = AcTheme.type.bodyMedium)
+            if (sub != null) Text(sub, style = AcTheme.type.mono, color = AcTheme.colors.muted)
+        }
         trailing()
     }
 }

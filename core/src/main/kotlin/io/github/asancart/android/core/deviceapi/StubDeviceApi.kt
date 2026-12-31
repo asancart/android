@@ -125,8 +125,8 @@ class StubDeviceApi(
         )
 
         val SAMPLE_CARDS = listOf(
-            Card(cardId = "card_1", cardKey = "ck_melli_4821", maskedNumber = "6037 99•• •••• 4821", bankId = "melli"),
-            Card(cardId = "card_2", cardKey = "ck_mellat_1907", maskedNumber = "6104 33•• •••• 1907", bankId = "mellat"),
+            Card(cardId = "card_1", cardKey = "ck_melli_4821", maskedNumber = "6037********4821", bankId = "melli"),
+            Card(cardId = "card_2", cardKey = "ck_mellat_1907", maskedNumber = "6104********1907", bankId = "mellat"),
         )
     }
 }

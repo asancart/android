@@ -47,6 +47,11 @@ class ProfileConnections(
     private val defaultProfileName: () -> String,
     /** The rest of a removed Profile on the phone: its queue, unparsed SMS and settings (REQ-APP-030). */
     private val onRemoved: (profileId: String) -> Unit = {},
+    /**
+     * An unpaired Profile is about to get another target: whatever was allowed for the old address only
+     * (the crash report opt-in, REQ-OPS-013) must not go on for a credential of the new one.
+     */
+    private val onTargetChanging: (profileId: String) -> Unit = {},
     private val events: EventSink = EventSink { _, _ -> },
     private val clock: () -> Instant = Instant::now,
     private val io: CoroutineDispatcher = Dispatchers.IO,
@@ -54,7 +59,33 @@ class ProfileConnections(
     private val mutex = Mutex()
 
     /** The Device API of [profile] with its credential; null credential before pairing or while it can't be read. */
-    fun api(profile: Profile): DeviceApi = apiFor(profile.target, read(profile.id).let { (it as? CredentialRead.Present)?.value })
+    fun api(profile: Profile): DeviceApi = apiFor(profile.target, read(profile).let { (it as? CredentialRead.Present)?.value })
+
+    /**
+     * Profile setup's first step (REQ-APP-022): the [name] and [target] of a new Profile ([profileId]
+     * null) or of one not paired yet. A paired Profile keeps its target, since its credential belongs to
+     * it; only its name changes. The Profile, or null when it is gone. A new target takes a turn, so it
+     * never changes under a running Pair; a new name waits for nothing (qa-91 S6). Throws when the phone
+     * can't store it.
+     */
+    suspend fun setUp(profileId: String?, name: String, target: ApiTarget): Profile? {
+        val before = profileId?.let(::findOrNull)
+        if (before != null && (before.paired || before.target == target)) {
+            return withContext(io) { profiles.update(profileId) { it.copy(name = name) } }
+        }
+        return locked {
+            if (profileId == null) {
+                return@locked profiles.add(name, target).also { events.event("profile_added", "profile_id" to it.id, "target" to target.kind.name) }
+            }
+            val now = findOrNull(profileId) ?: return@locked null
+            if (!now.paired && now.target != target) {
+                onTargetChanging(profileId)
+                // Of a Pair cut short by the end of the process (qa-91 S4).
+                delete(profileId)
+            }
+            profiles.update(profileId) { if (it.paired) it.copy(name = name) else it.copy(name = name, target = target) }
+        }
+    }
 
     /**
      * Pairs [profileId] with its target using the one-time [pairingCode] (REQ-DEV-001). On success the
@@ -65,7 +96,8 @@ class ProfileConnections(
      * No Pair is sent while the credential store can't save ([ErrorCode.CREDENTIAL_STORE_UNAVAILABLE],
      * status [ApiResult.Error.NO_REQUEST]). When storing still fails after the target paired, the new
      * credential unpairs that Device at once: [ErrorCode.CREDENTIAL_STORE_UNAVAILABLE] when that worked,
-     * [ErrorCode.CREDENTIAL_NOT_STORED] when the Device may stay listed (both status `201`; T4.34).
+     * [ErrorCode.CREDENTIAL_NOT_STORED] when the Device may stay listed (both status `201`; T4.34). The
+     * same when the phone can't write the paired Profile down (its storage full, T4.22).
      */
     suspend fun pair(profileId: String, pairingCode: String, deviceName: String): ApiResult<Profile> = locked {
         val profile = findOrNull(profileId) ?: return@locked notFound<Profile>("pair_failed", profileId)
@@ -81,10 +113,16 @@ class ProfileConnections(
                     events.event("pair_failed", "profile_id" to profileId, "target" to profile.target.kind.name, "code" to ErrorCode.INVALID_RESPONSE)
                     return@locked ApiResult.Error(PAIR_CREATED, ErrorCode.INVALID_RESPONSE, "")
                 }
-                if (!put(profileId, paired.deviceCredential)) return@locked undoPair(profile, paired.deviceCredential)
+                if (!put(profile, paired.deviceId, paired.deviceCredential)) return@locked undoPair(profile, paired.deviceCredential)
                 val connection = Connection(paired.deviceId, deviceName, paired.shop, paired.cards, paired.banks)
-                val updated = profiles.update(profileId) { it.copy(connection = connection) }
-                    ?: return@locked notFound<Profile>("pair_failed", profileId).also { delete(profileId) }
+                val updated = try {
+                    profiles.update(profileId) { it.copy(connection = connection) }
+                } catch (e: Exception) {
+                    // Storage full (T4.22). A Pair needs a Profile without a working credential, so none is lost here.
+                    events.event("profile_not_stored", "profile_id" to profileId, "reason" to e.javaClass.simpleName)
+                    delete(profileId)
+                    return@locked undoPair(profile, paired.deviceCredential)
+                } ?: return@locked notFound<Profile>("pair_failed", profileId).also { delete(profileId) }
                 events.event("pair_ok", "profile_id" to profileId, "target" to profile.target.kind.name, "device_id" to paired.deviceId, "cards" to paired.cards.size)
                 ApiResult.Ok(updated)
             }
@@ -123,7 +161,7 @@ class ProfileConnections(
     fun credentialLost(profileId: String): Boolean {
         val p = findOrNull(profileId) ?: return false
         if (!p.paired || p.revoked) return false
-        return when (val c = read(p.id)) {
+        return when (val c = read(p)) {
             is CredentialRead.Present -> !DeviceCredential.isValid(c.value)
             CredentialRead.None -> true
             CredentialRead.Unavailable -> false
@@ -145,7 +183,7 @@ class ProfileConnections(
     suspend fun refreshCards(profileId: String): ApiResult<Profile> = withContext(io) {
         val profile = findOrNull(profileId) ?: return@withContext notFound<Profile>("cards_refresh_failed", profileId)
         if (!profile.paired || profile.revoked) return@withContext ApiResult.Ok(profile)
-        val credential = when (val c = read(profileId)) {
+        val credential = when (val c = read(profile)) {
             is CredentialRead.Present -> c.value.takeIf(DeviceCredential::isValid)
             CredentialRead.None -> null
             CredentialRead.Unavailable -> {
@@ -187,7 +225,7 @@ class ProfileConnections(
 
     /** [now] is still the pairing [before] was when its call went out with [credential]. */
     private fun samePairing(now: Profile, before: Profile, credential: String): Boolean =
-        now.connection?.deviceId == before.connection?.deviceId && !now.revoked && read(now.id) == CredentialRead.Present(credential)
+        now.connection?.deviceId == before.connection?.deviceId && !now.revoked && read(now) == CredentialRead.Present(credential)
 
     /**
      * App start (REQ-APP-040): every paired Profile that isn't revoked. One Profile's failure, even an
@@ -230,7 +268,7 @@ class ProfileConnections(
     fun sendAccess(profileId: String): SendAccess {
         val p = findOrNull(profileId) ?: return SendAccess.Gone
         val c = p.connection ?: return SendAccess.NotPaired
-        return when (val r = read(p.id)) {
+        return when (val r = read(p)) {
             is CredentialRead.Present ->
                 if (DeviceCredential.isValid(r.value)) SendAccess.Ready(apiFor(p.target, r.value), c.deviceId, c.revokedAt != null)
                 else if (c.revokedAt != null) SendAccess.Revoked else SendAccess.CredentialLost
@@ -291,7 +329,7 @@ class ProfileConnections(
         val profile = findOrNull(profileId) ?: return@locked Removal.AlreadyRemoved
         var stillListed = false
         if (profile.paired && !profile.revoked) {
-            val r: ApiResult<Unit> = when (val c = read(profileId)) {
+            val r: ApiResult<Unit> = when (val c = read(profile)) {
                 is CredentialRead.Present -> if (DeviceCredential.isValid(c.value)) unpair(profile.target, c.value) else ApiResult.NoCredential
                 CredentialRead.None -> ApiResult.NoCredential
                 CredentialRead.Unavailable -> ApiResult.Unreachable(STORE_UNAVAILABLE)
@@ -325,9 +363,12 @@ class ProfileConnections(
         ApiResult.Unreachable(e.javaClass.simpleName)
     }
 
-    /** Drops credentials no Profile owns any more (a removal cut short by a crash). */
-    fun dropOrphanCredentials() {
-        guarded(Unit) { credentials.retainOnly(profiles.profiles.value.map { it.id }.toSet()) }
+    /**
+     * Drops credentials no paired Profile owns: of a removal or a Pair cut short by the end of the
+     * process (qa-91 S4). Takes a turn, as a running Pair stores the credential before the Profile.
+     */
+    suspend fun dropOrphanCredentials() = locked {
+        guarded(Unit) { credentials.retainOnly(profiles.profiles.value.filter { it.paired }.map { it.id }.toSet()) }
     }
 
     /** Pair and removal take turns, on [io]. */
@@ -341,9 +382,14 @@ class ProfileConnections(
     }
 
     // The store is not to throw (CredentialStore); these hold even when one does (T4.34).
-    private fun read(profileId: String): CredentialRead = guarded(CredentialRead.Unavailable) { credentials.read(profileId) }
+    /** The credential of [profile]'s own pairing with its own target; one of any other is none. */
+    private fun read(profile: Profile): CredentialRead {
+        val deviceId = profile.connection?.deviceId ?: return CredentialRead.None
+        return guarded(CredentialRead.Unavailable) { credentials.read(profile.id, profile.target.baseUrl, deviceId) }
+    }
 
-    private fun put(profileId: String, credential: String): Boolean = guarded(false) { credentials.put(profileId, credential) }
+    private fun put(profile: Profile, deviceId: String, credential: String): Boolean =
+        guarded(false) { credentials.put(profile.id, profile.target.baseUrl, deviceId, credential) }
 
     private fun writable(): Boolean = guarded(false) { credentials.writable() }
 

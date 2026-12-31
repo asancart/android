@@ -31,7 +31,8 @@ object TargetUrl {
     }
 
     fun parse(input: String, allowHttp: Boolean): Result {
-        val text = input.trim()
+        // Digits of a Persian keyboard (a port), and marks a copied address brings along (T4.22).
+        val text = foldTyped(input).trim()
         if (text.isEmpty()) return Invalid(Reason.BLANK)
         val uri = try {
             URI(text)

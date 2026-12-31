@@ -49,6 +49,7 @@ import io.github.asancart.android.ui.components.AcPill
 import io.github.asancart.android.ui.components.BackTopBar
 import io.github.asancart.android.ui.components.LeadIcon
 import io.github.asancart.android.ui.components.ScreenBody
+import io.github.asancart.android.ui.components.findActivity
 import io.github.asancart.android.ui.theme.AcShapes
 import io.github.asancart.android.ui.theme.AcTheme
 import io.github.asancart.android.ui.theme.Tone
@@ -240,15 +241,6 @@ private fun RowButton(@StringRes text: Int, primary: Boolean, onClick: () -> Uni
     ) {
         Text(stringResource(text), style = AcTheme.type.button.copy(fontSize = AcTheme.type.small.fontSize))
     }
-}
-
-private fun Context.findActivity(): Activity? {
-    var c: Context? = this
-    while (c is ContextWrapper) {
-        if (c is Activity) return c
-        c = c.baseContext
-    }
-    return null
 }
 
 private fun Context.openAppInfo() {
