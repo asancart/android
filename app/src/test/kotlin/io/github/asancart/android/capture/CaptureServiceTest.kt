@@ -11,6 +11,7 @@ import io.github.asancart.android.core.deviceapi.ReportResult
 import io.github.asancart.android.core.deviceapi.ShopRef
 import io.github.asancart.android.core.deviceapi.StubDeviceApi
 import io.github.asancart.android.core.profile.ApiTarget
+import io.github.asancart.android.core.profile.BindingRules
 import io.github.asancart.android.core.profile.CardBinding
 import io.github.asancart.android.core.profile.Connection
 import io.github.asancart.android.core.profile.InMemoryProfileRepository
@@ -577,19 +578,40 @@ class CaptureServiceTest {
         assertEquals(TemplateSchema.Code.TOO_LONG, refused.errors.single().code)
         assertEquals(listOf("mine"), store.templates().filter { it.custom }.map { it.name })
 
-        // Card Bindings know a template by its name: a second one with it would take its place unasked.
+        // Two with one name can't be told apart.
         s.sync { refreshTemplates() }
         assertEquals(TemplateSaved.NameTaken, s.saveCustomTemplate(body(100)))
         assertEquals(TemplateSaved.NameTaken, s.saveCustomTemplate(body(100).replace("mine", "sample-melli"), replacing = "sample-melli"))
         assertEquals(TemplateSaved.Ok, s.saveCustomTemplate(body(100), replacing = "mine"))
         assertEquals(listOf(null to 102), store.templates().filter { it.custom }.map { it.bankId to it.template.pattern.length })
 
-        profiles.update("p1") { it.copy(cardBindings = it.cardBindings + CardBinding("1000", "mine", listOf("ck_melli"))) }
+        profiles.update("p1") { it.copy(cardBindings = it.cardBindings + CardBinding("1000", "custom/mine", listOf("ck_melli"))) }
         assertEquals(TemplateDeleted.InUse(listOf("p")), s.deleteCustomTemplate("mine"))
         profiles.update("p1") { it.copy(cardBindings = it.cardBindings.dropLast(1)) }
         assertEquals(TemplateDeleted.Ok, s.deleteCustomTemplate("mine"))
         s.deleteCustomTemplate("sample-melli")
         assertEquals(listOf("sample-melli"), store.templates().map { it.name })
+    }
+
+    /** Asancart can publish a template with a name that the user has taken. */
+    @Test
+    fun anOfficialTemplateWithACustomOnesNameLeavesItAsItIs() = runBlocking<Unit> {
+        val store = CaptureStore(context, null)
+        val s = service(store)
+        fun body(unit: String) = """{"schema_version":1,"name":"sample-melli","sender_patterns":["1000"],"pattern":"^paid (?<amount>\\d+)$","direction":{"mode":"fixed","value":"in"},"amount_unit":"$unit","priority":50}"""
+        assertEquals(TemplateSaved.Ok, s.saveCustomTemplate(body("rial")))
+        profiles.update("p1") { it.copy(cardBindings = it.cardBindings + CardBinding("1000", "custom/sample-melli", listOf("ck_melli"))) }
+        s.sync { refreshTemplates() }
+        assertEquals(listOf("sample/1", "custom/sample-melli"), store.templates().map { it.id })
+        assertEquals("its Card Binding is still right", emptyMap<CardBinding, Any>(), BindingRules.repairs(profiles.profiles.value.single(), store.templates()).filterKeys { it.sender == "1000" })
+
+        assertEquals(TemplateSaved.Ok, s.saveCustomTemplate(body("toman"), replacing = "sample-melli"))
+        s.sync { onReceived(listOf(IncomingSms("1000", "paid 500", t0), IncomingSms("700717", deposit, t0))) }
+        assertEquals(setOf(5_000L, 25_000_000L), store.pending("p1").map { it.amount }.toSet())
+        assertEquals(TemplateDeleted.InUse(listOf("p")), s.deleteCustomTemplate("sample-melli"))
+        profiles.update("p1") { it.copy(cardBindings = it.cardBindings.dropLast(1)) }
+        assertEquals(TemplateDeleted.Ok, s.deleteCustomTemplate("sample-melli"))
+        assertEquals(listOf("sample/1"), store.templates().map { it.id })
     }
 
     /** Each of these takes java.util.regex hours, and on Android nothing can stop it: no SMS after it would be read. */

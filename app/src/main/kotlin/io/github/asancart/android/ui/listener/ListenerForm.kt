@@ -14,6 +14,7 @@ import io.github.asancart.android.core.profile.SenderSuggestion
 import io.github.asancart.android.core.sms.IncomingSms
 import io.github.asancart.android.core.sms.Normalizer
 import io.github.asancart.android.core.template.StoredTemplate
+import io.github.asancart.android.core.template.byRef
 import kotlinx.coroutines.launch
 
 /** What the user chose; null: what setup suggests. */
@@ -48,11 +49,11 @@ class ListenerView(
             val fromSender = if (sender == null) emptyList() else inbox.filter { Normalizer.senderMatches(listOf(sender), it.sender) }
             // A Binding's own template stays in the list, also when it isn't its bank's any more.
             val choices = setup.templates(cards, sender.orEmpty(), templates).let { list ->
-                val own = templates.firstOrNull { it.name == input.templateName }
+                val own = templates.byRef(input.templateName)
                 if (own == null || own in list) list else list + own
             }
-            val template = choices.firstOrNull { it.name == input.templateName } ?: setup.pick(choices, fromSender)
-            val binding = if (input.cardKeys.isEmpty() || sender == null || template == null) null else CardBinding(sender, template.name, input.cardKeys)
+            val template = choices.byRef(input.templateName) ?: setup.pick(choices, fromSender)
+            val binding = if (input.cardKeys.isEmpty() || sender == null || template == null) null else CardBinding(sender, template.ref, input.cardKeys)
             val read = if (binding == null) emptyList() else fromSender.take(CHECKED).map { it to preview(it, binding) }
             val shown = read.firstOrNull { it.second !is CaptureDecision.Ignored } ?: read.firstOrNull()
             return ListenerView(input, senders, sender, choices, template, binding, shown?.first ?: fromSender.firstOrNull(), shown?.second)
@@ -128,7 +129,8 @@ class ListenerModel(
         change(input.copy(sender = sender, templateName = null))
     }
 
-    fun chooseTemplate(name: String) = change(input.copy(templateName = name))
+    /** [ref]: [StoredTemplate.ref]. */
+    fun chooseTemplate(ref: String) = change(input.copy(templateName = ref))
 
     fun save(binding: CardBinding) = act { store(binding, replaced) }
 

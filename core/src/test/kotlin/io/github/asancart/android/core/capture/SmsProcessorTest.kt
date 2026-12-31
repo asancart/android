@@ -124,8 +124,17 @@ class SmsProcessorTest {
     @Test
     fun `the binding's custom template joins the sender's set`() {
         val custom = custom(deposit.copy(name = "my-mellat", senderPatterns = listOf("98999")))
-        val binding = CardBinding("Bank Mellat", "my-mellat", listOf("ck"))
+        val binding = CardBinding("Bank Mellat", "custom/my-mellat", listOf("ck"))
         assertEquals(listOf("mellat-account", "mellat-otp", "my-mellat"), processor.templatesFor(binding, "Bank Mellat", templates + custom).map { it.name })
+    }
+
+    @Test
+    fun `an official template with a custom one's name replaces it nowhere, nor the other way round`() {
+        val mine = custom(deposit.copy(senderPatterns = listOf("98999"), priority = 50))
+        val both = templates + mine
+        fun reads(ref: String) = processor.templatesFor(CardBinding("5000", ref, listOf("ck")), "5000", both).single()
+        assertEquals(mine, reads("custom/mellat-account"))
+        assertEquals(templates[0], reads("mellat-account"))
     }
 
     @Test
@@ -178,7 +187,7 @@ class SmsProcessorTest {
     @Test
     fun `several Bindings of one Profile make one report with all their Cards (REQ-APP-006)`() {
         val own = custom(deposit.copy(name = "my-mellat", priority = 5))
-        val p = profile(cards = listOf(mellat, second), bindings = listOf(bind("ck_mellat"), bind("ck_mellat2", "ck_mellat", template = "my-mellat")))
+        val p = profile(cards = listOf(mellat, second), bindings = listOf(bind("ck_mellat"), bind("ck_mellat2", "ck_mellat", template = "custom/my-mellat")))
         val d = report(one(p, templates + own))
         assertEquals(listOf("ck_mellat", "ck_mellat2"), d.report.cardKeys)
         assertNull(d.doubt)

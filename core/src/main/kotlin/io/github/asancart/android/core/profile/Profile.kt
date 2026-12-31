@@ -91,6 +91,8 @@ data class Connection(
 /**
  * A Card Binding (REQ-APP-002): an SMS sender and a Parser Template mapped to one or more Card Keys
  * of the same bank. A Card sent to several targets has a binding in each of their Profiles.
+ *
+ * [templateName]: the template's `StoredTemplate.ref`, its name or, of a custom one, `custom/<name>`.
  */
 data class CardBinding(val sender: String, val templateName: String, val cardKeys: List<String>) {
     init {

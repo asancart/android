@@ -315,7 +315,7 @@ private fun Template(view: ListenerView, chosen: Boolean, actions: ListenerActio
     }
     if (open) {
         for (t in view.templates) {
-            Option(selected = t == template, onSelect = { actions.onTemplate(t.name) }, title = "\u2066${t.name}\u2069", sub = kind(t, chosen = true))
+            Option(selected = t == template, onSelect = { actions.onTemplate(t.ref) }, title = "\u2066${t.name}\u2069", sub = kind(t, chosen = true))
         }
         return
     }

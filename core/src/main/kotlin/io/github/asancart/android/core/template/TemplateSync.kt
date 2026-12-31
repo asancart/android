@@ -6,7 +6,7 @@ import java.time.Instant
 
 /** A Parser Template kept on the phone: official (REQ-DEV-004) or custom (DEC-014). */
 data class StoredTemplate(
-    /** Server id for official templates; `custom/<name>` for custom ones. */
+    /** Server id for official templates; [customId] for custom ones. */
     val id: String,
     val bankId: String?,
     val version: Int,
@@ -14,7 +14,19 @@ data class StoredTemplate(
     val template: ParserTemplate,
 ) {
     val name: String get() = template.name
+
+    /**
+     * What a Card Binding keeps of its template. An official one can arrive with the name of a custom one, and then
+     * each Binding still means the one it was made with; `/` is in no name (REQ-DEV-040).
+     */
+    val ref: String get() = if (custom) customId(name) else name
+
+    companion object {
+        fun customId(name: String) = "custom/$name"
+    }
 }
+
+fun List<StoredTemplate>.byRef(ref: String?): StoredTemplate? = firstOrNull { it.ref == ref }
 
 /**
  * REQ-DEV-006: apply a Parser Templates response by `id`. `published` stores or replaces (in place,

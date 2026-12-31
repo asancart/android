@@ -240,7 +240,7 @@ class TemplateFlowTest {
         await(R.string.templates_section_custom)
         assertEquals(listOf(10L), custom.map { it.template.amountUnit.toRials })
 
-        container.profiles.update(profile.id) { it.copy(cardBindings = listOf(CardBinding("700717", "mine", listOf("k")))) }
+        container.profiles.update(profile.id) { it.copy(cardBindings = listOf(CardBinding("700717", "custom/mine", listOf("k")))) }
         fun delete() {
             tap("\u2066mine\u2069")
             // The trial comes a moment later and moves the button down.

@@ -12,6 +12,7 @@ import io.github.asancart.android.core.template.StoredTemplate
 import io.github.asancart.android.core.template.TemplateEngine
 import io.github.asancart.android.core.template.TemplateResult
 import io.github.asancart.android.core.template.TemplateStatus
+import io.github.asancart.android.core.template.byRef
 import java.util.UUID
 
 /**
@@ -186,7 +187,7 @@ class SmsProcessor(
      */
     fun templatesFor(binding: CardBinding, sender: String, templates: List<StoredTemplate>): List<StoredTemplate> {
         val forSender = templates.filter { Normalizer.senderMatches(it.template.senderPatterns, sender) }
-        val own = templates.firstOrNull { it.name == binding.templateName }
+        val own = templates.byRef(binding.templateName)
         return if (own != null && own !in forSender) forSender + own else forSender
     }
 
