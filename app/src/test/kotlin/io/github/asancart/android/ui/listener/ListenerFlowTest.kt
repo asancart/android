@@ -183,6 +183,10 @@ class ListenerFlowTest {
         assertEquals("melli-account", profile.cardBindings.single().templateName)
     }
 
+    private fun awaitChosen(sender: String) = rule.waitUntil(10_000) {
+        rule.onAllNodes(hasText("\u2066$sender\u2069") and SemanticsMatcher.expectValue(SemanticsProperties.Selected, true)).fetchSemanticsNodes().isNotEmpty()
+    }
+
     /** The editor's state goes with it: one that was saved, or left, isn't there again the next time. */
     @Test
     fun aListenerCanBeEditedAgainAndAgain() {
@@ -200,14 +204,14 @@ class ListenerFlowTest {
         // Left without saving: nothing of it stays, in the list or in the editor.
         tap(R.string.listener_ready)
         tap("\u2066+98700717\u2069")
-        rule.onNode(hasText("\u2066+98700717\u2069") and SemanticsMatcher.expectValue(SemanticsProperties.Selected, true)).assertExists()
+        awaitChosen("+98700717")
         rule.activityRule.scenario.recreate()
         await(R.string.listener_title)
-        rule.onNode(hasText("\u2066+98700717\u2069") and SemanticsMatcher.expectValue(SemanticsProperties.Selected, true)).assertExists()
+        awaitChosen("+98700717")
         back()
         tap(R.string.listener_ready)
         await(R.string.listener_title)
-        rule.waitUntil(10_000) { rule.onAllNodes(hasText("\u20669870\u2069") and SemanticsMatcher.expectValue(SemanticsProperties.Selected, true)).fetchSemanticsNodes().isNotEmpty() }
+        awaitChosen("9870")
         assertEquals("9870", profile.cardBindings.single().sender)
     }
 

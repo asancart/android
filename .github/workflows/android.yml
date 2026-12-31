@@ -144,8 +144,7 @@ jobs:
           disable-animations: true
           # The SMS goes to the emulator's own SMS app, which stores it in the inbox for the re-scan test.
           script: |
-            adb emu sms send 9876543 Asancart-inbox-check-4821
-            sleep 20
+            .github/scripts/send-inbox-sms.sh 9876543 Asancart-inbox-check-4821
             ./gradlew --stacktrace :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.inboxSender=9876543 -Pandroid.testInstrumentationRunnerArguments.inboxText=Asancart-inbox-check-4821
 
       - name: Upload instrumented test reports
