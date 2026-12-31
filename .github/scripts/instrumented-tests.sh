@@ -3,6 +3,9 @@
 # After 10 minutes (they need under one) it prints the stacks of the app's process and fails. When not even the
 # first test had started, adb hangs while it installs the app, which happens on API 24: then it tries once more.
 set -uo pipefail
+if [ "${GITHUB_ACTIONS:-}" != true ]; then
+  echo "for CI only: this script ends every adb process of the machine" >&2; exit 2
+fi
 app=io.github.asancart.android.debug
 started=$(mktemp)
 
