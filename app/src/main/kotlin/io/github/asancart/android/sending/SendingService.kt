@@ -65,6 +65,8 @@ class SendingService(
     private val onQueueChanged: () -> Unit = {},
     /** A Profile became revoked, by any call's `401` (REQ-APP-030: one notification). */
     private val onRevoked: (Profile) -> Unit = {},
+    /** The Profiles that are revoked now changed: what was said of any other is over (T4.57). */
+    private val onRevokedNow: (ids: Set<String>) -> Unit = {},
     private val clock: DeviceClock,
     private val random: Random = Random.Default,
 ) {
@@ -121,7 +123,13 @@ class SendingService(
         scope.launch { publish() }
         kick()
         scope.launch {
-            profiles.profiles.collect { list -> for (p in list) tellRevoked(p) }
+            var before: Set<String>? = null
+            profiles.profiles.collect { list ->
+                for (p in list) tellRevoked(p)
+                val revoked = list.filter { it.revoked }.map { it.id }.toSet()
+                if (revoked != before) onRevokedNow(revoked)
+                before = revoked
+            }
         }
         scope.launch {
             // Switch, pairing, revoked state or heartbeat setting changed: queues and heartbeats follow.

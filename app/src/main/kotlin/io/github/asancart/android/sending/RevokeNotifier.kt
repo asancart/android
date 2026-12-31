@@ -9,12 +9,25 @@ import android.os.Build
 import io.github.asancart.android.MainActivity
 import io.github.asancart.android.R
 import io.github.asancart.android.core.profile.Profile
+import java.util.Collections
 
 /**
  * REQ-APP-030: one notification when a Profile becomes revoked, if notifications are allowed. Tapping
- * it opens the app on Home, where the banner explains what to do. No developer text, no IDs.
+ * it opens the app on Home, where the banner explains what to do. No developer text, no IDs. It goes away
+ * when it isn't true any more ([keepOnly], T4.57).
  */
 class RevokeNotifier(private val context: Context) {
+    /** Posted by this process: the system may not list one yet that was posted a moment ago. */
+    private val posted = Collections.synchronizedSet(HashSet<String>())
+
+    /** Takes away the notifications of Profiles not in [revoked], also those of an earlier process. */
+    fun keepOnly(revoked: Set<String>) {
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return
+        val shown = manager.activeNotifications.filter { it.id == ID }.mapNotNull { it.tag }
+        for (id in shown + posted.toList()) if (id !in revoked) manager.cancel(id, ID)
+        posted.retainAll(revoked)
+    }
+
     fun notify(profile: Profile) {
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
         if (!manager.areNotificationsEnabled()) return
@@ -41,6 +54,7 @@ class RevokeNotifier(private val context: Context) {
             .build()
         try {
             manager.notify(profile.id, ID, n)
+            posted += profile.id
         } catch (e: SecurityException) {
             // POST_NOTIFICATIONS withdrawn in between: the Home banner still says it.
         }

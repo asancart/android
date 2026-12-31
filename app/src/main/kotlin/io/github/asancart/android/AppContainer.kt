@@ -109,6 +109,8 @@ class AppContainer(
         events = { name, fields -> log.info(name, *fields) },
     )
 
+    private val revokeNotifier = RevokeNotifier(app)
+
     private val deviceClock = AndroidDeviceClock(app)
 
     /** The JobScheduler jobs that wake the app to send (T4.4). */
@@ -123,7 +125,8 @@ class AppContainer(
         log = log,
         appVersion = BuildConfig.VERSION_NAME,
         onQueueChanged = { capture.refreshQueueSizes() },
-        onRevoked = RevokeNotifier(app)::notify,
+        onRevoked = revokeNotifier::notify,
+        onRevokedNow = revokeNotifier::keepOnly,
         clock = deviceClock,
     )
 

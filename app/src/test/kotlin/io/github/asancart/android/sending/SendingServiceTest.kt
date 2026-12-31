@@ -686,6 +686,39 @@ class SendingServiceTest {
         assertEquals(listOf("p1", "p1"), told)
     }
 
+    /** T4.57: what the notification says is over once the phone is accepted again, or its Profile is gone. */
+    @Test
+    fun theRevokedNotificationGoesWhenItIsNoLongerTrue() = runBlocking<Unit> {
+        profiles.save(profiles.profiles.value.single().copy(id = "p2", name = "two"))
+        val nm = context.getSystemService(android.app.NotificationManager::class.java)
+        fun shown() = nm.activeNotifications.map { it.tag }.toSet()
+        fun await(tags: Set<String>) {
+            for (i in 0 until 150) if (shown() != tags) Thread.sleep(20)
+            assertEquals(tags, shown())
+        }
+        val other = android.app.Notification.Builder(context, "x").setSmallIcon(io.github.asancart.android.R.drawable.ic_lock).build()
+        nm.notify("else", 1, other)
+        fun start() {
+            val n = RevokeNotifier(context)
+            SendingService(CaptureStore(context, null), profiles, connections, jobs, AppLog.forBuild(false), "0.1.0", clock = clock, random = mid, onRevoked = n::notify, onRevokedNow = n::keepOnly).start()
+        }
+        connections.markRevoked("p1")
+        connections.markRevoked("p2")
+        start()
+        await(setOf("p1", "p2", "else"))
+        connections.clearRevoked("p1", "dev1")
+        await(setOf("p2", "else"))
+        pass(60)
+        connections.markRevoked("p1")
+        await(setOf("p1", "p2", "else"))
+        profiles.remove("p2")
+        await(setOf("p1", "else"))
+        // Of an earlier process, which ended before it could take it away.
+        nm.notify("gone", 30, other)
+        start()
+        await(setOf("p1", "else"))
+    }
+
     /** T10.40: the job scheduler can be late by more than such a wait. */
     @Test
     fun aShortWaitEndsInTheRunningProcess() = runBlocking<Unit> {
