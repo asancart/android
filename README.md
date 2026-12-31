@@ -61,6 +61,13 @@ Packages:
 - SMS text, balances, account digits and credentials stay on the phone and out of logs: every log line, field and crash trace the app writes goes through `LogRedactor`.
 - Release builds write no crash trace to logcat: ACRA's own log is off, ACRA ends the process instead of handing the crash to Android's handler, and a main-thread crash is caught (`MainThreadCrashGuard`) before Android 8+ logs it. Android itself still logs an uncaught exception of another thread, or one thrown before the app has started. On Android 8.0 and 8.1 (API 26, 27) it also logs an uncaught coroutine exception, the main thread's included: kotlinx-coroutines-android hands it to Android's logging pre-handler (`AndroidExceptionPreHandler`) first, except in a scope with its own `CoroutineExceptionHandler`, such as the app's `appScope`. So no secret ever goes into an exception message (Device credentials are checked before they reach a header). Debug builds keep the full traces in logcat.
 - Logs stay on the phone; Settings → Logs shares the newest 1 MB as one text file. Crash reports (ACRA) go only to Profiles whose user turned them on. ACRA loads its own collectors through the app's plugin list (`AcraSetup.PLUGINS`), so a collector left out of it sends empty reports the Platform refuses. A report no target took stays stored (at most 5, for 7 days) and goes out again on a later start.
+- No secret in a commit. Run the secret scan before every push; this repository is public, so a pushed secret is known to everybody at once. CI repeats it over the branch's whole history.
+  ```sh
+  git fetch origin && python3 .github/scripts/secret_scan.py --range origin/main..HEAD     # last line: secret scan passed: ...
+  ```
+  A finding names the commit, file and line, never the value: `SECRET 1a2b3c4d5e conf/x.txt:4: assigned secret (sha256 …)`.
+  - A real secret, not pushed yet: take it out of the commit itself (`git commit --amend`, or make the branch again). A commit on top leaves it in the history. Already pushed: it is known, so first change it wherever it is used, then tell the maintainers privately, not in an issue.
+  - A value made up for a test: add the finding's SHA-256 and the reason to `.github/scripts/secret_scan_allowed.txt`.
 - UI copy is Persian, in `res/values/strings.xml`; colours, fonts and radii come from the Asancart tokens only.
 
 ## Design

@@ -1,5 +1,6 @@
 # Commit policy (T0.3): every commit a push or PR brings is signed (GitHub-verified) and carries
 # no AI attribution; a PR's title and body carry none either. See .github/scripts/commit_policy.py.
+# No commit adds a secret (T10.54): .github/scripts/secret_scan.py.
 name: Commit policy
 
 on:
@@ -35,3 +36,20 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: python3 -I .github/scripts/commit_policy.py
+
+  # The repository is public: a secret is out with the push that brings it. So the scan is run before a push
+  # (README, Rules), and this one, over the branch's whole history, finds what got through.
+  secrets:
+    name: No secret in a commit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Secret scan
+        run: |
+          python3 -I .github/scripts/secret_scan.py --range HEAD
+          python3 -I .github/scripts/secret_scan.py --tree
