@@ -432,6 +432,64 @@ class ProfileTasksTest {
     }
 
     @Test
+    fun `the same code taken after a lost answer - it works once, so no Device is extra`() = runTest {
+        val p = repo.ensureDefaultProfile("main")
+        val t = tasks()
+        val works = pairAnswer
+        val lose = { ApiResult.Unreachable("SocketTimeoutException", maybeReceived = true) }
+        suspend fun pair(code: String, answer: () -> ApiResult<PairResponse>) {
+            pairAnswer = answer
+            t.pair(p.id, code, "Galaxy")
+            advanceUntilIdle()
+        }
+        pair("K7QM-2XP4", lose)
+        pair("K7QM-2XP4", lose)
+        assertEquals(mapOf(p.id to lost()), t.leftovers.value)
+        pair("K7QM-2XP4", works)
+        assertTrue(t.leftovers.value.isEmpty() && journal.all().isEmpty())
+
+        // Two codes were lost: one of them may have been used up.
+        pair("AAAA-BBBB", lose)
+        pair("AAAA-CCCC", lose)
+        pair("AAAA-CCCC", works)
+        assertEquals(1, t.leftovers.value.size)
+        t.leftoverChecked(p.id)
+
+        // Taken by the service, but not stored here: that Device is real, whatever the code does next.
+        pair("AAAA-DDDD", lose)
+        pair("AAAA-DDDD") { ApiResult.Error(201, ErrorCode.CREDENTIAL_NOT_STORED, "") }
+        pair("AAAA-DDDD", works)
+        assertEquals(1, t.leftovers.value.size)
+    }
+
+    @Test
+    fun `another Profile's Device at the same service is never the one to revoke (qa-91 N2)`() = runTest {
+        val a = repo.ensureDefaultProfile("main")
+        val b = repo.add("two", platform)
+        val t = tasks()
+        t.pair(a.id, "K7QM-2XP4", "Galaxy")
+        advanceUntilIdle()
+        val works = pairAnswer
+        pairAnswer = { ApiResult.Unreachable("SocketTimeoutException", maybeReceived = true) }
+        t.pair(b.id, "AAAA-BBBB", "Galaxy")
+        advanceUntilIdle()
+        fun advice(): Leftover.Advice = t.leftovers.value.getValue(b.id).let { note ->
+            note.advice(repo.profiles.value.first { it.id == b.id }, credentialLost = false, repo.profiles.value.worksAt(note.service, exceptId = b.id))
+        }
+        assertEquals(Leftover.Advice.SPARE_OTHERS, advice())
+        pairAnswer = works
+        t.pair(b.id, "AAAA-CCCC", "Galaxy")
+        advanceUntilIdle()
+        assertEquals(Leftover.Advice.SPARE_OTHERS, advice())
+        // The other one's Device doesn't work any more, or is somewhere else.
+        repo.update(a.id) { it.copy(connection = it.connection!!.copy(revokedAt = now)) }
+        assertEquals(Leftover.Advice.KEEP_NEWEST, advice())
+        assertFalse(repo.profiles.value.worksAt(custom.baseUrl))
+        assertFalse(repo.profiles.value.worksAt(platform.baseUrl, exceptId = b.id))
+        assertTrue(repo.profiles.value.worksAt(platform.baseUrl))
+    }
+
+    @Test
     fun `no Pair for a Profile that is gone`() = runTest {
         val t = tasks()
         t.pair("gone", "K7QM-2XP4", "Galaxy")

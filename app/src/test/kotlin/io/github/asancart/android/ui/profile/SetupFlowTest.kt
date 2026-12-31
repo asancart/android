@@ -9,6 +9,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -37,6 +38,7 @@ import io.github.asancart.android.core.deviceapi.StubDeviceApi
 import io.github.asancart.android.core.profile.ApiTarget
 import io.github.asancart.android.core.profile.TargetUrl
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -286,6 +288,41 @@ class SetupFlowTest {
         tap(R.string.leftover_checked)
         rule.waitUntil(5_000) { container.profileTasks.leftovers.value.isEmpty() }
         part(R.string.leftover_keep_newest).assertDoesNotExist()
+    }
+
+    /** qa-91: a dialog's text must be readable to its end on a small phone with large text. */
+    @Test
+    @Config(qualifiers = "w320dp-h480dp")
+    fun aLongDialogScrolls() {
+        RuntimeEnvironment.setFontScale(2f)
+        rule.activityRule.scenario.recreate()
+        toCode()
+        pairAnswer = ApiResult.Unreachable("SocketTimeoutException", maybeReceived = true)
+        container.profileTasks.pair(profile.id, "AAAA-BBBB", "Galaxy")
+        rule.waitUntil(5_000) { container.profileTasks.leftovers.value.isNotEmpty() }
+        container.profileTasks.remove(profile.id, evenIfUnpairFails = false)
+        await(R.string.leftover_title)
+        rule.onNode(hasText("هیچ پروفایلی", substring = true) and hasScrollAction()).assertIsDisplayed()
+        node(R.string.ok).assertIsDisplayed()
+    }
+
+    /** qa-91 N2: neither "revoke it" nor "keep only the newest" while another Profile works there. */
+    @Test
+    fun theNoteSparesTheDeviceOfAnotherProfile() {
+        toCode()
+        connect()
+        await(R.string.connected_title)
+        val two = runBlocking { container.connections.setUp(null, "two", profile.target)!! }
+        pairAnswer = ApiResult.Unreachable("SocketTimeoutException", maybeReceived = true)
+        container.profileTasks.pair(two.id, "AAAA-BBBB", "Galaxy")
+        rule.waitUntil(5_000) { container.profileTasks.leftovers.value.isNotEmpty() }
+        back()
+        back()
+        await(R.string.home_section_profiles)
+        rule.onNodeWithText("two").performScrollTo().performClick()
+        await(R.string.remove_profile)
+        part(R.string.leftover_spare_others).assertExists()
+        part(R.string.leftover_revoke_any).assertDoesNotExist()
     }
 
     /** qa-91 S5: the older one is the revoked one. */

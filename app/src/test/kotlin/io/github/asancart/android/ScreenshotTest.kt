@@ -194,6 +194,10 @@ class ScreenshotTest {
 
     @Test fun profileReplaced() = shoots("profile-replaced") { OneProfile(paired, leftover = Leftover(paired.target.baseUrl, "old", answerLost = false, replaced = true)) }
 
+    @Test fun setupSpareOthers() = shoots("setup-spare-others") {
+        PairScreen(unpaired, "", {}, "SM-A546E", null, Leftover(unpaired.target.baseUrl, null, answerLost = true), { _, _ -> }, {}, {}, otherWorks = true)
+    }
+
     @Test fun profileOldStillWorks() = shoots("profile-old-works") { OneProfile(paired, leftover = Leftover(paired.target.baseUrl, connection.deviceId, answerLost = true)) }
 
     @Test fun setupOtherServiceBefore() = shoots("setup-other-before") { Pair(custom, "", null, leftover = Leftover("https://api.asancart.org", null, answerLost = true)) }
