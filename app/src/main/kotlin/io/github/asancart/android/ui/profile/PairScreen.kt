@@ -175,8 +175,7 @@ fun PairScreen(
                 placeholder = if (custom) null else "K7QM-2XP4",
                 ltr = true,
                 enabled = !busy,
-                // As a password, so that no keyboard learns or suggests it; the text stays readable.
-                keyboard = KeyboardOptions(KeyboardCapitalization.Characters, autoCorrectEnabled = false, keyboardType = KeyboardType.Password, imeAction = ImeAction.Next),
+                keyboard = CODE_KEYBOARD,
             )
             AcField(
                 label = stringResource(R.string.pair_device_name),
@@ -243,6 +242,9 @@ private fun wait(seconds: Long?): String = when {
     seconds < 3600 -> stringResource(R.string.since_minutes, PersianFormat.number((seconds + 59) / 60))
     else -> stringResource(R.string.since_hours, PersianFormat.number((seconds + 3599) / 3600))
 }
+
+/** For the pairing code: as a password, so that no keyboard learns or suggests it; the text stays readable. */
+internal val CODE_KEYBOARD = KeyboardOptions(KeyboardCapitalization.Characters, autoCorrectEnabled = false, keyboardType = KeyboardType.Password, imeAction = ImeAction.Next)
 
 /** Whether another Profile has a Device in use where [leftover] tells of an extra one (qa-91 N2). */
 @Composable

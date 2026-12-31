@@ -3,6 +3,7 @@ package io.github.asancart.android.ui.profile
 import android.os.Bundle
 import android.os.Parcel
 import android.view.WindowManager
+import androidx.activity.ComponentDialog
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
@@ -51,6 +52,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowDialog
 import java.util.concurrent.CopyOnWriteArrayList
 
 /** T4.22 through the real activity: setting a Profile up, and what can go wrong on the way. */
@@ -304,6 +306,40 @@ class SetupFlowTest {
         await(R.string.leftover_title)
         rule.onNode(hasText("هیچ پروفایلی", substring = true) and hasScrollAction()).assertIsDisplayed()
         node(R.string.ok).assertIsDisplayed()
+        part(R.string.elsewhere_keep).assertDoesNotExist()
+        // Back and a tap beside it would lose the note.
+        rule.runOnUiThread { (ShadowDialog.getLatestDialog() as ComponentDialog).onBackPressedDispatcher.onBackPressed() }
+        rule.waitForIdle()
+        node(R.string.leftover_title).assertExists()
+        assertEquals(1, container.profileTasks.elsewhere.value.size)
+    }
+
+    /** The other Profile's Device has the same name there. */
+    @Test
+    fun theDialogSparesTheDeviceOfAnotherProfile() {
+        toCode()
+        connect()
+        await(R.string.connected_title)
+        val two = runBlocking { container.connections.setUp(null, "two", profile.target)!! }
+        pairAnswer = ApiResult.Unreachable("SocketTimeoutException", maybeReceived = true)
+        container.profileTasks.pair(two.id, "AAAA-BBBB", "Galaxy")
+        rule.waitUntil(5_000) { container.profileTasks.leftovers.value.isNotEmpty() }
+        container.profileTasks.remove(two.id, evenIfUnpairFails = false)
+        back()
+        back()
+        await(R.string.leftover_title)
+        part(R.string.elsewhere_keep).assertExists()
+    }
+
+    /** The code is a secret until it is used, and then it is of no use. */
+    @Test
+    fun aUsedCodeIsNotInTheFieldAgain() {
+        pairedOnProfileScreen()
+        cardsAnswer = ApiResult.Error(401, ErrorCode.UNAUTHORIZED, "")
+        tap(R.string.cards_refresh)
+        tap(R.string.profile_reconnect)
+        await(R.string.pair_code_help)
+        rule.onNodeWithText(StubDeviceApi.SAMPLE_PAIRING_CODE).assertDoesNotExist()
     }
 
     /** qa-91 N2: neither "revoke it" nor "keep only the newest" while another Profile works there. */

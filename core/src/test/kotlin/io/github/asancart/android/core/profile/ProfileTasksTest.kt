@@ -8,9 +8,11 @@ import io.github.asancart.android.core.deviceapi.PairRequest
 import io.github.asancart.android.core.deviceapi.PairResponse
 import io.github.asancart.android.core.deviceapi.StubDeviceApi
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -19,6 +21,7 @@ import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import java.io.IOException
 import java.time.Instant
+import kotlin.coroutines.CoroutineContext
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -323,6 +326,41 @@ class ProfileTasksTest {
         assertEquals(setOf(platform.baseUrl), t.elsewhere.value)
         assertEquals(setOf(platform.baseUrl), tasks().elsewhere.value)
         assertEquals(1, journal.all().size, "nothing under the Profile's own id")
+    }
+
+    /** The removal has its turn as soon as the Pair is over, which may be before its result is written down. */
+    @Test
+    fun `the removal waits for what its Pair has to say`() = runTest {
+        val p = repo.ensureDefaultProfile("main")
+        val inner = StandardTestDispatcher(testScheduler)
+        var holdNext = false
+        var held: (() -> Unit)? = null
+        val dispatcher = object : CoroutineDispatcher() {
+            override fun dispatch(context: CoroutineContext, block: Runnable) {
+                if (holdNext) {
+                    holdNext = false
+                    held = { inner.dispatch(context, block) }
+                } else {
+                    inner.dispatch(context, block)
+                }
+            }
+        }
+        val t = ProfileTasks(CoroutineScope(dispatcher + Job()), repo, connections(), journal, clock = { now })
+        gate = CompletableDeferred()
+        pairAnswer = { ApiResult.Unreachable("SocketException", maybeReceived = true) }
+        t.pair(p.id, "K7QM-2XP4", "Galaxy")
+        advanceUntilIdle()
+        t.remove(p.id, evenIfUnpairFails = false)
+        advanceUntilIdle()
+        // The next thing the tasks' own dispatcher gets is the Pair's result.
+        holdNext = true
+        gate!!.complete(Unit)
+        advanceUntilIdle()
+        assertFalse(repo.profiles.value.any { it.id == p.id }, "the removal itself is done")
+        held!!()
+        advanceUntilIdle()
+        assertEquals(RemoveState.Removed(deviceStillListed = true), t.removing.value[p.id])
+        assertEquals(setOf(platform.baseUrl), t.elsewhere.value)
     }
 
     @Test
