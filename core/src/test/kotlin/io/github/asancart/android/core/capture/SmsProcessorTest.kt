@@ -124,8 +124,36 @@ class SmsProcessorTest {
     @Test
     fun `the binding's custom template joins the sender's set`() {
         val custom = custom(deposit.copy(name = "my-mellat", senderPatterns = listOf("98999")))
-        val binding = CardBinding("Bank Mellat", "my-mellat", listOf("ck"))
+        val binding = CardBinding("Bank Mellat", "custom/my-mellat", listOf("ck"))
         assertEquals(listOf("mellat-account", "mellat-otp", "my-mellat"), processor.templatesFor(binding, "Bank Mellat", templates + custom).map { it.name })
+    }
+
+    @Test
+    fun `an official template with a custom one's name replaces it nowhere, nor the other way round`() {
+        val mine = custom(deposit.copy(senderPatterns = listOf("98999"), priority = 50))
+        val both = templates + mine
+        fun reads(ref: String) = processor.templatesFor(CardBinding("5000", ref, listOf("ck")), "5000", both).single()
+        assertEquals(mine, reads("custom/mellat-account"))
+        assertEquals(templates[0], reads("mellat-account"))
+    }
+
+    @Test
+    fun `a template that takes too long is left out, the others read on, and the SMS is never ignored`() {
+        // More instructions than a match may have: it gives up on every text.
+        val slow = custom(deposit.copy(name = "slow", pattern = "^(?<amount>\\d+)(?:(?:[ab]{100}){100})?$", direction = Direction.Fixed(deposit = true), priority = 1))
+        val left = mutableListOf<String>()
+        val processor = SmsProcessor(DefaultTemplateEngine { left += it }, newReportId = { "r1" })
+        fun read(body: String, vararg more: StoredTemplate) = processor.process(sms(body), listOf(profile()), templates + more).single()
+
+        assertEquals("mellat-account", assertIs<CaptureDecision.Report>(read(depositText, slow)).templateName)
+        assertEquals(listOf("slow"), left)
+        assertIs<CaptureDecision.Ignored>(read("\u0631\u0645\u0632 1234"))
+        for (body in listOf("\u0631\u0645\u0632 1234", "something else")) {
+            val u = assertIs<CaptureDecision.Unparsed>(read(body, slow))
+            assertEquals(UnparsedReason.TEMPLATE_TOO_SLOW to "slow", u.reason to u.templateName)
+        }
+        // One that would come after the template that ignores has nothing to say.
+        assertIs<CaptureDecision.Ignored>(read("\u0631\u0645\u0632 1234", slow.copy(template = slow.template.copy(priority = 1000))))
     }
 
     @Test
@@ -159,7 +187,7 @@ class SmsProcessorTest {
     @Test
     fun `several Bindings of one Profile make one report with all their Cards (REQ-APP-006)`() {
         val own = custom(deposit.copy(name = "my-mellat", priority = 5))
-        val p = profile(cards = listOf(mellat, second), bindings = listOf(bind("ck_mellat"), bind("ck_mellat2", "ck_mellat", template = "my-mellat")))
+        val p = profile(cards = listOf(mellat, second), bindings = listOf(bind("ck_mellat"), bind("ck_mellat2", "ck_mellat", template = "custom/my-mellat")))
         val d = report(one(p, templates + own))
         assertEquals(listOf("ck_mellat", "ck_mellat2"), d.report.cardKeys)
         assertNull(d.doubt)

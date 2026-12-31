@@ -2,6 +2,7 @@ package io.github.asancart.android.core.template.fixtures
 
 import io.github.asancart.android.core.sms.Normalizer
 import io.github.asancart.android.core.template.ParserTemplate
+import io.github.asancart.android.core.template.PortableRegex
 import io.github.asancart.android.core.template.TemplateEngine
 import io.github.asancart.android.core.template.TemplateResult
 import io.github.asancart.android.core.template.TemplateSchema
@@ -142,8 +143,12 @@ class ParserTemplateFixtures(private val read: (String) -> String) {
         var pairs = 0
         var agree = 0
         templates.forEachIndexed { ti, t ->
+            val regex = PortableRegex.compile(t.pattern, t.flags)
             texts.forEachIndexed { xi, text ->
                 pairs++
+                // The app's own matcher and this platform's: the same groups.
+                val normalized = Normalizer.normalizeText(text, t.normalize)
+                if (regex.matchWhole(normalized)?.named != regex.matchWithPlatform(normalized)?.named) failures += "${t.name} × text $xi: not as the platform's regex"
                 val r = engine.run(t, text)
                 val want = expected[ti to xi]
                 val diff = if (want == null) {

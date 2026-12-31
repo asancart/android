@@ -40,7 +40,7 @@ class ProfileTasksTest {
     private var ids = 0
     private var failWrites = false
     private val repo = object : ListProfileRepository(platform, { "p${++ids}" }, emptyList()) {
-        override fun persist(profiles: List<Profile>) {
+        override fun persist(profiles: List<Profile>, removed: Set<String>) {
             if (failWrites) throw IOException("no space left")
         }
     }

@@ -78,17 +78,32 @@ class JsonFileProfileRepositoryTest {
     }
 
     @Test
-    fun `a Profile in the file set aside is known as such, also after another start (T4_55)`() {
+    fun `only a Profile that the user removed counts as removed, also after another start (T4_56)`() {
+        val repo = JsonFileProfileRepository(file, platform)
+        val first = repo.ensureDefaultProfile("main").id
+        val second = repo.add("second", platform).id
+        repo.remove(second)
+        assertEquals(setOf(second), repo.removed)
+        assertEquals(setOf(second), JsonFileProfileRepository(file, platform).removed)
+
+        // It can't be read, and not be set aside either: a directory with something in it is in the way.
+        file.writeText(file.readText().dropLast(5))
+        File(dir, "profiles.json.bad/x").mkdirs()
+        val next = JsonFileProfileRepository(file, platform)
+        assertTrue(next.profiles.value.isEmpty() && next.removed.isEmpty())
+        val default = next.ensureDefaultProfile("main").id
+        val later = JsonFileProfileRepository(file, platform)
+        assertEquals(listOf(default), later.profiles.value.map { it.id })
+        assertFalse(first in later.removed)
+    }
+
+    @Test
+    fun `a removal that can't be stored didn't happen`() {
         val repo = JsonFileProfileRepository(file, platform)
         val id = repo.ensureDefaultProfile("main").id
-        assertFalse(repo.inBadFile(id))
-        file.writeText(file.readText().dropLast(5))
-        val next = JsonFileProfileRepository(file, platform)
-        assertTrue(next.profiles.value.isEmpty() && next.inBadFile(id))
-        next.ensureDefaultProfile("main")
-        val later = JsonFileProfileRepository(file, platform)
-        assertTrue(later.inBadFile(id))
-        assertFalse(later.inBadFile(later.profiles.value.single().id))
+        File(dir, "profiles.json.tmp").mkdirs()
+        assertTrue(runCatching { repo.remove(id) }.isFailure)
+        assertEquals(listOf(id) to emptySet(), repo.profiles.value.map { it.id } to repo.removed)
     }
 
     @Test

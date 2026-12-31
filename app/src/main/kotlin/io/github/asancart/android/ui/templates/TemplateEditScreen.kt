@@ -62,6 +62,7 @@ import io.github.asancart.android.ui.theme.AcTheme
 import io.github.asancart.android.ui.theme.Tone
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 
 /**
@@ -87,9 +88,9 @@ fun TemplateEditRoute(name: String?, smsId: String?, onClose: () -> Unit, onOpen
     val form = model.form
     val inbox = model.inbox
     // Off the main thread, and not for every letter: it runs the pattern on real SMS.
-    val trial by produceState(remember { TemplateTrial.of(form, emptyList(), null) }, form, inbox) {
+    val trial by produceState(remember { TemplateTrial(form, emptyList(), emptyList(), emptyList(), tooSlow = false, null) }, form, inbox) {
         delay(200)
-        value = withContext(Dispatchers.Default) { TemplateTrial.of(form, inbox, model.madeFrom) }
+        withContext(Dispatchers.Default) { TemplateTrial.of(form, inbox, model.madeFrom) { isActive } }?.let { value = it }
     }
     TemplateEditScreen(
         isNew = model.edited == null,
@@ -99,7 +100,8 @@ fun TemplateEditRoute(name: String?, smsId: String?, onClose: () -> Unit, onOpen
         inboxClosed = model.inboxClosed,
         refused = model.refused,
         busy = model.busy,
-        actions = TemplateEditActions(onClose, model::change, model::save, model::delete, onOpenPermissions),
+        canSave = trial.allows(form, inbox),
+        actions = TemplateEditActions(onClose, model::change, { model.save(trial) }, model::delete, onOpenPermissions),
     )
     when (val r = model.notDeleted) {
         is TemplateDeleted.InUse -> Told(
@@ -152,6 +154,8 @@ fun TemplateEditScreen(
     inboxClosed: Boolean,
     refused: TemplateSaved?,
     busy: Boolean,
+    /** The trial of the form as it stands has ended, and the pattern didn't take too long. */
+    canSave: Boolean,
     actions: TemplateEditActions,
 ) {
     // It shows real SMS with their balances.
@@ -201,7 +205,8 @@ fun TemplateEditScreen(
                 value = form.pattern,
                 onValue = { actions.onChange(form.copy(pattern = it)) },
                 help = stringResource(R.string.template_pattern_help),
-                error = wrong("pattern"),
+                // At once: save is closed meanwhile, and this says why.
+                error = if (refused == TemplateSaved.TooSlow || (trial.tooSlow && trial.form.pattern == form.pattern)) stringResource(R.string.template_error_too_slow) else wrong("pattern"),
                 ltr = true,
                 lines = 4,
                 enabled = !busy,
@@ -232,7 +237,7 @@ fun TemplateEditScreen(
             Trial(trial, inboxClosed, actions.onOpenPermissions)
             if (!isNew) AcButton(stringResource(R.string.template_delete), { askDelete = true }, Modifier.fillMaxWidth(), kind = ButtonKind.DANGER, icon = R.drawable.ic_trash, enabled = !busy)
         }
-        ScreenFoot { PrimaryButton(stringResource(R.string.template_save), actions.onSave, busy = busy) }
+        ScreenFoot { PrimaryButton(stringResource(R.string.template_save), actions.onSave, enabled = canSave, busy = busy) }
     }
     if (askDelete) {
         Ask(
@@ -310,6 +315,7 @@ private fun Result(r: TemplateResult?) {
         r.status == TemplateStatus.IGNORED -> R.string.template_result_out
         r.status == TemplateStatus.DIRECTION_UNKNOWN -> R.string.template_result_direction
         r.status == TemplateStatus.BAD_AMOUNT -> R.string.template_result_amount
+        r.gaveUp -> R.string.template_result_too_slow
         r.textTooLong -> R.string.template_result_too_long
         else -> R.string.template_result_no_match
     }

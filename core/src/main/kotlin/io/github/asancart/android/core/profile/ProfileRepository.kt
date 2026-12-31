@@ -11,6 +11,12 @@ interface ProfileRepository {
     val profiles: StateFlow<List<Profile>>
 
     /**
+     * The ids of the Profiles the user removed (REQ-APP-040). Only their data may be deleted: a Profile that is
+     * neither here nor in [profiles] is one whose stored form couldn't be read.
+     */
+    val removed: Set<String>
+
+    /**
      * REQ-APP-021: the app never opens empty. Creates the default Profile (the Platform target,
      * preselected per REQ-APP-022) when there is none, and returns the first Profile.
      */
@@ -33,7 +39,7 @@ interface ProfileRepository {
 }
 
 /**
- * The repository's rules over one in-memory list; [persist] stores each new list before it is
+ * The repository's rules over one in-memory list; [persist] stores each new list, with [removed], before it is
  * published. Changes are serialized, so two writers never lose each other's change.
  */
 abstract class ListProfileRepository(
@@ -41,19 +47,27 @@ abstract class ListProfileRepository(
     protected val platform: ApiTarget,
     private val newId: () -> String,
     initial: List<Profile>,
+    initialRemoved: Set<String> = emptySet(),
 ) : ProfileRepository {
     private val lock = Any()
     private val state = MutableStateFlow(initial)
 
     override val profiles: StateFlow<List<Profile>> = state.asStateFlow()
 
-    /** Stores [profiles] durably; throws when it can't, and the change is then not published. */
-    protected abstract fun persist(profiles: List<Profile>)
+    @Volatile
+    final override var removed: Set<String> = initialRemoved
+        private set
+
+    /** Stores [profiles] and [removed] durably, both or none; throws when it can't, and the change is then not published. */
+    protected abstract fun persist(profiles: List<Profile>, removed: Set<String>)
 
     private fun mutate(block: (List<Profile>) -> List<Profile>): List<Profile> = synchronized(lock) {
         val next = block(state.value)
         if (next != state.value) {
-            persist(next)
+            val ids = next.map { it.id }.toSet()
+            val gone = removed + state.value.map { it.id } - ids
+            persist(next, gone)
+            removed = gone
             state.value = next
         }
         next
@@ -96,5 +110,5 @@ class InMemoryProfileRepository(
     platform: ApiTarget,
     newId: () -> String = { UUID.randomUUID().toString() },
 ) : ListProfileRepository(platform, newId, emptyList()) {
-    override fun persist(profiles: List<Profile>) = Unit
+    override fun persist(profiles: List<Profile>, removed: Set<String>) = Unit
 }

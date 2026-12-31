@@ -80,6 +80,7 @@
     <string name="unparsed_too_late_body">این پیامک از فهرست حذف شد، ولی گزارشش پیش از آن فرستاده شده بود و شاید به فروشگاه رسیده باشد. در داشبورد فروشگاه ببینید پرداختی با آن تأیید نشده باشد.</string>
     <string name="unparsed_dismiss">واریز نیست، حذفش کن</string>
     <string name="reason_short_no_match">با هیچ قالبی جور نشد</string>
+    <string name="reason_short_too_slow">خواندنش با یک قالب بیش از اندازه طول کشید</string>
     <string name="reason_short_bad_amount">مبلغ خوانده نشد</string>
     <string name="reason_short_direction">نوع تراکنش شناخته نشد</string>
     <string name="reason_short_missing_field">اطلاعات لازم بانک در پیامک نیست</string>
@@ -88,6 +89,8 @@
     <string name="reason_short_no_binding">شنونده‌ای برای این فرستنده نیست</string>
     <string name="reason_short_text_too_long">پیامک بیش از اندازه بلند است</string>
     <string name="reason_no_match">متن با هیچ‌کدام از قالب‌های این فرستنده جور نشد. احتمالاً بانک شکل پیامک را عوض کرده است.</string>
+    <string name="reason_too_slow">خواندن این پیامک با یکی از قالب‌ها بیش از اندازه طول کشید و آن قالب کنار گذاشته شد. قالب‌های دیگر هم واریزی در پیامک نخواندند. اگر این قالب را خودتان ساخته‌اید، در «قالب‌ها» الگویش را ساده‌تر کنید یا حذفش کنید و پیامک را دوباره بخوانید.</string>
+    <string name="unparsed_slow_template">قالب کنارگذاشته‌شده</string>
     <string name="reason_bad_amount">یک قالب متن را خواند، ولی مبلغ آن یک عدد درست نبود.</string>
     <string name="reason_direction">یک قالب متن را خواند، ولی نوع تراکنش نه در فهرست واریزهاست و نه در فهرست برداشت‌ها.</string>
     <string name="reason_missing_field">این پیامک واریز است، ولی این بانک برای ثبت واریز کد پیگیری لازم دارد و پیامک آن را ندارد.</string>
@@ -479,6 +482,7 @@
     <string name="template_result_direction">الگو با پیامک جور است، ولی معلوم نیست واریز است یا برداشت.</string>
     <string name="template_result_amount">الگو با پیامک جور است، ولی مبلغ آن یک عدد درست نیست.</string>
     <string name="template_result_no_match">الگو با این پیامک جور نیست.</string>
+    <string name="template_result_too_slow">خواندن این پیامک با این الگو بیش از اندازه طول می‌کشد.</string>
     <string name="template_result_too_long">این پیامک بیش از ۱۰۰۰ نویسه دارد و هیچ قالبی آن را نمی‌خواند.</string>
     <string name="template_save">ذخیره قالب</string>
     <string name="template_not_saved">قالب ذخیره نشد. جاهایی را که قرمز شده درست کنید.</string>
@@ -500,6 +504,7 @@
     <string name="template_error_dialect">%1$s در الگوی قالب پذیرفته نیست.</string>
     <string name="template_error_regex">الگو درست نوشته نشده است. پرانتزها، کروشه‌ها و آکولادها را بررسی کنید.</string>
     <string name="template_error_amount">معلوم نیست مبلغ کدام عدد است. آن را در ⁦(?&lt;amount>[\\d,]+)⁩ بگذارید.</string>
+    <string name="template_error_too_slow">خواندن پیامک با این الگو بیش از اندازه طول می‌کشد و نمی‌شود ذخیره‌اش کرد. الگو را کوتاه‌تر و ساده‌تر کنید.</string>
     <string name="template_error_unknown_group">نام %1$s در الگو پذیرفته نیست. نام‌های مجاز: %2$s</string>
     <string name="template_error_sign">علامت در الگو مشخص نشده است. آن را در ⁦(?&lt;sign>[+-])⁩ بگذارید.</string>
     <string name="template_error_kind">کلمه نوع تراکنش در الگو مشخص نشده است. آن را در ⁦(?&lt;kind>…)⁩ بگذارید.</string>

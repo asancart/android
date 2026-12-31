@@ -11,15 +11,18 @@ import io.github.asancart.android.core.deviceapi.ReportResult
 import io.github.asancart.android.core.deviceapi.ShopRef
 import io.github.asancart.android.core.deviceapi.StubDeviceApi
 import io.github.asancart.android.core.profile.ApiTarget
+import io.github.asancart.android.core.profile.BindingRules
 import io.github.asancart.android.core.profile.CardBinding
 import io.github.asancart.android.core.profile.Connection
 import io.github.asancart.android.core.profile.InMemoryProfileRepository
+import io.github.asancart.android.core.profile.ListProfileRepository
 import io.github.asancart.android.core.profile.Profile
 import io.github.asancart.android.core.profile.SendAccess
 import io.github.asancart.android.core.queue.ReportSender
 import io.github.asancart.android.core.queue.TransferReport
 import io.github.asancart.android.core.sms.IncomingSms
 import io.github.asancart.android.core.template.Direction
+import io.github.asancart.android.core.template.StoredTemplate
 import io.github.asancart.android.core.template.TemplateSchema
 import io.github.asancart.android.log.AppLog
 import java.time.Duration
@@ -180,10 +183,12 @@ class CaptureServiceTest {
             store.setMeta(CaptureStore.KEY_REVOKED_TOLD + id, "t")
             assertEquals(id, listOf(1, 1, 1, 1), has(id))
         }
-        profiles.remove("p2")
-        // p3 isn't removed: its Profile is in the file that couldn't be read.
-        profiles.remove("p3")
-        val s = CaptureService(store, profiles, inbox, Templates(), AppLog.forBuild(false), clock = { t0 }, inBadFile = { it == "p3" })
+        // p3 isn't removed: the file it was in couldn't be read, so it is only missing.
+        val left = object : ListProfileRepository(ApiTarget.platform("http://10.0.2.2:8080"), { "new" }, profiles.profiles.value.filter { it.id != "p3" }) {
+            override fun persist(profiles: List<Profile>, removed: Set<String>) = Unit
+        }
+        left.remove("p2")
+        val s = CaptureService(store, left, inbox, Templates(), AppLog.forBuild(false), clock = { t0 })
         s.sync { start() }
         assertEquals(listOf(0, 0, 0, 0), has("p2"))
         assertEquals(null, store.meta(CaptureStore.KEY_REVOKED_TOLD + "p2"))
@@ -576,19 +581,77 @@ class CaptureServiceTest {
         assertEquals(TemplateSchema.Code.TOO_LONG, refused.errors.single().code)
         assertEquals(listOf("mine"), store.templates().filter { it.custom }.map { it.name })
 
-        // Card Bindings know a template by its name: a second one with it would take its place unasked.
+        // Two with one name can't be told apart.
         s.sync { refreshTemplates() }
         assertEquals(TemplateSaved.NameTaken, s.saveCustomTemplate(body(100)))
         assertEquals(TemplateSaved.NameTaken, s.saveCustomTemplate(body(100).replace("mine", "sample-melli"), replacing = "sample-melli"))
         assertEquals(TemplateSaved.Ok, s.saveCustomTemplate(body(100), replacing = "mine"))
         assertEquals(listOf(null to 102), store.templates().filter { it.custom }.map { it.bankId to it.template.pattern.length })
 
-        profiles.update("p1") { it.copy(cardBindings = it.cardBindings + CardBinding("1000", "mine", listOf("ck_melli"))) }
+        profiles.update("p1") { it.copy(cardBindings = it.cardBindings + CardBinding("1000", "custom/mine", listOf("ck_melli"))) }
         assertEquals(TemplateDeleted.InUse(listOf("p")), s.deleteCustomTemplate("mine"))
         profiles.update("p1") { it.copy(cardBindings = it.cardBindings.dropLast(1)) }
         assertEquals(TemplateDeleted.Ok, s.deleteCustomTemplate("mine"))
         s.deleteCustomTemplate("sample-melli")
         assertEquals(listOf("sample-melli"), store.templates().map { it.name })
+    }
+
+    /** Asancart can publish a template with a name that the user has taken. */
+    @Test
+    fun anOfficialTemplateWithACustomOnesNameLeavesItAsItIs() = runBlocking<Unit> {
+        val store = CaptureStore(context, null)
+        val s = service(store)
+        fun body(unit: String) = """{"schema_version":1,"name":"sample-melli","sender_patterns":["1000"],"pattern":"^paid (?<amount>\\d+)$","direction":{"mode":"fixed","value":"in"},"amount_unit":"$unit","priority":50}"""
+        assertEquals(TemplateSaved.Ok, s.saveCustomTemplate(body("rial")))
+        profiles.update("p1") { it.copy(cardBindings = it.cardBindings + CardBinding("1000", "custom/sample-melli", listOf("ck_melli"))) }
+        s.sync { refreshTemplates() }
+        assertEquals(listOf("sample/1", "custom/sample-melli"), store.templates().map { it.id })
+        assertEquals("its Card Binding is still right", emptyMap<CardBinding, Any>(), BindingRules.repairs(profiles.profiles.value.single(), store.templates()).filterKeys { it.sender == "1000" })
+
+        assertEquals(TemplateSaved.Ok, s.saveCustomTemplate(body("toman"), replacing = "sample-melli"))
+        s.sync { onReceived(listOf(IncomingSms("1000", "paid 500", t0), IncomingSms("700717", deposit, t0))) }
+        assertEquals(setOf(5_000L, 25_000_000L), store.pending("p1").map { it.amount }.toSet())
+        assertEquals(TemplateDeleted.InUse(listOf("p")), s.deleteCustomTemplate("sample-melli"))
+        profiles.update("p1") { it.copy(cardBindings = it.cardBindings.dropLast(1)) }
+        assertEquals(TemplateDeleted.Ok, s.deleteCustomTemplate("sample-melli"))
+        assertEquals(listOf("sample/1"), store.templates().map { it.id })
+    }
+
+    /** Each of these takes java.util.regex hours, and on Android nothing can stop it: no SMS after it would be read. */
+    @Test(timeout = 60_000)
+    fun noTemplateHoldsUpTheSmsAfterIt() = runBlocking<Unit> {
+        val file = "slow.db"
+        val sms = "\u0628\u0627\u0646\u06A9 \u0645\u0644\u06CC\n\u0627\u0646\u062A\u0642\u0627\u0644: 1,250,000 \u0631\u06CC\u0627\u0644 \u0628\u0647 \u062D\u0633\u0627\u0628 0302***9007\n\u0645\u0627\u0646\u062F\u0647: 48,730,250\n1405/10/10 12:31\n993218841726\n096444"
+        val any = "[\\\\s\\\\S]*"
+        val pattern = "^$any\\\\d+$any(?<amount>[\\\\d,]+)$any\\\\d+$any\\\\d+$any\\\\d+$any\\\\d+${any}X$"
+        fun body(pattern: String) = """{"schema_version":1,"name":"mine","sender_patterns":["700717"],"pattern":"$pattern","direction":{"mode":"fixed","value":"in"},"priority":5}"""
+        val store = CaptureStore(context, file)
+        val s = service(store)
+        s.sync { start() }
+        assertEquals(TemplateSaved.Ok, s.saveCustomTemplate(body(pattern)))
+        s.sync { onReceived(listOf(IncomingSms("700717", sms, t0.plusSeconds(10)))) }
+        s.sync { onReceived(listOf(IncomingSms("700717", deposit, t0.plusSeconds(15)))) }
+        assertEquals(1, store.pendingCount("p1"))
+        assertEquals(UnparsedReason.NO_TEMPLATE_MATCHED, store.unparsed().single().reason)
+        store.close()
+
+        // The next start reads the inbox again, and a template can go at any time.
+        inbox.rows += InboxSms(1, "700717", sms, t0.plusSeconds(10).toEpochMilli())
+        inbox.rows += InboxSms(2, "700717", deposit.replace("25,000,000", "26,000,000"), t0.plusSeconds(20).toEpochMilli())
+        val after = CaptureStore(context, file)
+        val again = service(after)
+        again.sync { start() }
+        assertEquals(2, after.pendingCount("p1"))
+        assertEquals(TemplateDeleted.Ok, again.deleteCustomTemplate("mine"))
+
+        // One that can't be read in a short time on any SMS isn't stored; from elsewhere it is left out.
+        val large = body("^(?<amount>\\\\d+)(?:(?:[ab]{100}){100})?$")
+        assertEquals(TemplateSaved.TooSlow, again.saveCustomTemplate(large))
+        val t = (TemplateSchema.parse(large) as TemplateSchema.Result.Valid).template
+        after.replaceTemplates(after.templates() + StoredTemplate("custom/mine", null, 1, true, t))
+        again.sync { onReceived(listOf(IncomingSms("700717", "x", t0.plusSeconds(25)), IncomingSms("700717", deposit.replace("25,000,000", "27,000,000"), t0.plusSeconds(26)))) }
+        assertEquals(3, after.pendingCount("p1"))
+        assertEquals(UnparsedReason.TEMPLATE_TOO_SLOW to "mine", after.unparsed().first { it.body == "x" }.let { it.reason to it.templateName })
     }
 
     /** REQ-APP-003: a bank's new layout reaches the phone without anyone asking for it. */
