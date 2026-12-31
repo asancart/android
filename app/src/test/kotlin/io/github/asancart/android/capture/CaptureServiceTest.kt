@@ -15,6 +15,7 @@ import io.github.asancart.android.core.profile.BindingRules
 import io.github.asancart.android.core.profile.CardBinding
 import io.github.asancart.android.core.profile.Connection
 import io.github.asancart.android.core.profile.InMemoryProfileRepository
+import io.github.asancart.android.core.profile.ListProfileRepository
 import io.github.asancart.android.core.profile.Profile
 import io.github.asancart.android.core.profile.SendAccess
 import io.github.asancart.android.core.queue.ReportSender
@@ -182,10 +183,12 @@ class CaptureServiceTest {
             store.setMeta(CaptureStore.KEY_REVOKED_TOLD + id, "t")
             assertEquals(id, listOf(1, 1, 1, 1), has(id))
         }
-        profiles.remove("p2")
-        // p3 isn't removed: its Profile is in the file that couldn't be read.
-        profiles.remove("p3")
-        val s = CaptureService(store, profiles, inbox, Templates(), AppLog.forBuild(false), clock = { t0 }, inBadFile = { it == "p3" })
+        // p3 isn't removed: the file it was in couldn't be read, so it is only missing.
+        val left = object : ListProfileRepository(ApiTarget.platform("http://10.0.2.2:8080"), { "new" }, profiles.profiles.value.filter { it.id != "p3" }) {
+            override fun persist(profiles: List<Profile>, removed: Set<String>) = Unit
+        }
+        left.remove("p2")
+        val s = CaptureService(store, left, inbox, Templates(), AppLog.forBuild(false), clock = { t0 })
         s.sync { start() }
         assertEquals(listOf(0, 0, 0, 0), has("p2"))
         assertEquals(null, store.meta(CaptureStore.KEY_REVOKED_TOLD + "p2"))

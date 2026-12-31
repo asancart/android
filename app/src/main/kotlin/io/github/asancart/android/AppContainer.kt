@@ -79,7 +79,7 @@ class AppContainer(
      */
     val captureStore = CaptureStore(app)
 
-    val capture = CaptureService(captureStore, profiles, inbox ?: AndroidInbox(app, smsPermissions), this.deviceApiFor(platform, null), log, inBadFile = profileFile::inBadFile)
+    val capture = CaptureService(captureStore, profiles, inbox ?: AndroidInbox(app, smsPermissions), this.deviceApiFor(platform, null), log)
 
     /** Saves and deletes Card Bindings by their rules (T4.23). */
     val bindings = BindingEditor(profiles, captureStore::templates) { name, fields -> log.info(name, *fields) }

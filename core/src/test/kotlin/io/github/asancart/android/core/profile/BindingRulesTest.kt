@@ -96,7 +96,7 @@ class BindingRulesTest {
     fun `the editor saves in place, deletes, and turns a Profile without Bindings off`() {
         var fail = false
         val repo = object : ListProfileRepository(ApiTarget.platform("https://x.test"), { "a" }, listOf(profile("a", listOf(melli, melli2), bind("melli1"), bind("melli2", template = "mine"), enabled = true))) {
-            override fun persist(profiles: List<Profile>) {
+            override fun persist(profiles: List<Profile>, removed: Set<String>) {
                 if (fail) throw IOException("full")
             }
         }

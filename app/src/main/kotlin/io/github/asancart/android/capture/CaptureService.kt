@@ -52,8 +52,6 @@ class CaptureService(
     private val log: AppLog,
     private val processor: SmsProcessor = SmsProcessor(DefaultTemplateEngine { log.warn("template_too_slow", "template" to it) }),
     private val clock: () -> Instant = Instant::now,
-    /** A Profile id that is missing only because the Profile file couldn't be read. */
-    private val inBadFile: (profileId: String) -> Boolean = { false },
 ) {
     private val dispatcher = Executors.newSingleThreadExecutor { Thread(it, "asancart-capture") }.asCoroutineDispatcher()
 
@@ -121,12 +119,16 @@ class CaptureService(
         refreshIfDue()
     }
 
-    /** The process can end after a removal is stored and before [forgetProfile] ran (REQ-APP-040, T4.55). */
+    /**
+     * The process can end after a removal is stored and before [forgetProfile] ran (REQ-APP-040, T4.55). A Profile
+     * that is only missing wasn't removed: the file it was in couldn't be read, and its reports are still wanted.
+     */
     private fun dropOrphans() = try {
-        // The ids first: a Profile added meanwhile is in the list that is read after them.
-        val ids = store.profileIds()
-        val known = profiles.profiles.value.map { it.id }.toSet()
-        for (id in ids - known) if (!inBadFile(id)) delete(id)
+        val missing = store.profileIds() - profiles.profiles.value.map { it.id }.toSet()
+        for (id in missing intersect profiles.removed) delete(id)
+        val kept = (missing - profiles.removed).size
+        if (kept > 0) log.warn("data_without_profile", "profiles" to kept)
+        Unit
     } catch (e: RuntimeException) {
         // A full disk refuses the delete. The re-scan goes on; the next start tries again.
         log.error("orphans_not_deleted", e)
