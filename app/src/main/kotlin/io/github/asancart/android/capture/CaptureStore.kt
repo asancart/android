@@ -41,7 +41,7 @@ class CaptureStore(context: Context, name: String? = "capture.db") : SQLiteOpenH
             "CREATE TABLE outgoing (client_report_id TEXT PRIMARY KEY, profile_id TEXT NOT NULL, card_keys TEXT NOT NULL, " +
                 "amount INTEGER NOT NULL, sms_time INTEGER NOT NULL, reference TEXT, created_at INTEGER NOT NULL, bank_id TEXT, tries INTEGER NOT NULL DEFAULT 0)",
         )
-        db.execSQL("CREATE TABLE seen (fingerprint TEXT NOT NULL, received_at INTEGER NOT NULL)")
+        db.execSQL("CREATE TABLE seen (fingerprint TEXT NOT NULL, received_at INTEGER NOT NULL, inbox_id INTEGER, received INTEGER NOT NULL DEFAULT 1)")
         db.execSQL("CREATE INDEX seen_fingerprint ON seen (fingerprint)")
         db.execSQL("CREATE TABLE templates (id TEXT PRIMARY KEY, position INTEGER NOT NULL, bank_id TEXT, version INTEGER NOT NULL, custom INTEGER NOT NULL, body TEXT NOT NULL)")
         db.execSQL("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
@@ -54,6 +54,10 @@ class CaptureStore(context: Context, name: String? = "capture.db") : SQLiteOpenH
             if (!hasColumn(db, "outgoing", "bank_id")) db.execSQL("ALTER TABLE outgoing ADD COLUMN bank_id TEXT")
         }
         if (oldVersion < 5 && !hasColumn(db, "outgoing", "tries")) db.execSQL("ALTER TABLE outgoing ADD COLUMN tries INTEGER NOT NULL DEFAULT 0")
+        if (oldVersion < 6 && !hasColumn(db, "seen", "received")) {
+            db.execSQL("ALTER TABLE seen ADD COLUMN inbox_id INTEGER")
+            db.execSQL("ALTER TABLE seen ADD COLUMN received INTEGER NOT NULL DEFAULT 1")
+        }
         if (oldVersion < 2) {
             createSendTables(db)
         } else if (!hasColumn(db, "profile_state", "retry")) {
@@ -245,9 +249,9 @@ class CaptureStore(context: Context, name: String? = "capture.db") : SQLiteOpenH
         }
     }
 
-    /** The Profiles whose last answer refused a report. */
+    /** The Profiles whose last answer refused a report that is still in the unparsed list: one taken off it is dealt with (T4.58). */
     fun lastRefused(): Set<String> =
-        readableDatabase.rawQuery("SELECT DISTINCT profile_id FROM sent s WHERE result = ? AND sent_at = (SELECT MAX(sent_at) FROM sent WHERE profile_id = s.profile_id)", arrayOf(ReportResult.Outcome.REJECTED.name)).use { c ->
+        readableDatabase.rawQuery("SELECT DISTINCT profile_id FROM sent s WHERE result = ? AND sent_at = (SELECT MAX(sent_at) FROM sent WHERE profile_id = s.profile_id) AND EXISTS (SELECT 1 FROM unparsed WHERE report_id = s.client_report_id)", arrayOf(ReportResult.Outcome.REJECTED.name)).use { c ->
             buildSet { while (c.moveToNext()) add(c.getString(0)) }
         }
 
@@ -382,17 +386,30 @@ class CaptureStore(context: Context, name: String? = "capture.db") : SQLiteOpenH
 
     // Handled SMS, so the receiver and the inbox re-scan never handle one SMS twice
 
-    fun seenNear(fingerprint: String, at: Instant, windowMillis: Long): Boolean =
-        readableDatabase.rawQuery(
-            "SELECT 1 FROM seen WHERE fingerprint = ? AND received_at BETWEEN ? AND ? LIMIT 1",
-            arrayOf(fingerprint, (at.toEpochMilli() - windowMillis).toString(), (at.toEpochMilli() + windowMillis).toString()),
-        ).use { it.moveToFirst() }
+    /**
+     * Whether an SMS was handled already. [inboxId]: its row, when the re-scan found it; null from the receiver.
+     * One SMS comes once each way at most, so the same text twice the same way is two SMS (T4.58). What came the
+     * other way is paired with this one here.
+     */
+    fun arrival(fingerprint: String, at: Instant, windowMillis: Long, inboxId: Long?): Arrival = inTransaction {
+        val near = "fingerprint = ? AND received_at BETWEEN ${at.toEpochMilli() - windowMillis} AND ${at.toEpochMilli() + windowMillis}"
+        fun first(more: String): Long? =
+            readableDatabase.rawQuery("SELECT rowid FROM seen WHERE $near$more ORDER BY ABS(received_at - ${at.toEpochMilli()}) LIMIT 1", arrayOf(fingerprint))
+                .use { if (it.moveToFirst()) it.getLong(0) else null }
+        if (first("") == null) return@inTransaction Arrival.NEW
+        if (inboxId != null && first(" AND inbox_id = $inboxId") != null) return@inTransaction Arrival.KNOWN
+        val pair = first(if (inboxId == null) " AND received = 0" else " AND inbox_id IS NULL") ?: return@inTransaction Arrival.REPEATED
+        writableDatabase.execSQL("UPDATE seen SET ${if (inboxId == null) "received = 1" else "inbox_id = $inboxId"} WHERE rowid = $pair")
+        Arrival.KNOWN
+    }
 
     /** Throws on failure, so a caller's [inTransaction] rolls back the writes made with it. */
-    fun markSeen(fingerprint: String, at: Instant) {
+    fun markSeen(fingerprint: String, at: Instant, inboxId: Long?) {
         writableDatabase.insertOrThrow("seen", null, ContentValues().apply {
             put("fingerprint", fingerprint)
             put("received_at", at.toEpochMilli())
+            put("inbox_id", inboxId)
+            put("received", if (inboxId == null) 1 else 0)
         })
     }
 
@@ -463,9 +480,9 @@ class CaptureStore(context: Context, name: String? = "capture.db") : SQLiteOpenH
          * 2: T4.4's sent and profile_state tables. 3: profile_state with waits on the time since boot
          * (a version 2 can have either profile_state, see [onUpgrade]). 4: the bank of a queued report,
          * and the report an unparsed SMS went out with (T4.44). 5: how often a queued report may have
-         * reached the target.
+         * reached the target. 6: which way a handled SMS came (T4.58).
          */
-        private const val VERSION = 5
+        private const val VERSION = 6
 
         private val NOT_WAITING = "NOT (reason = '${UnparsedReason.REFUSED}' AND report_id IN (SELECT client_report_id FROM outgoing))"
 
@@ -490,6 +507,9 @@ class CaptureStore(context: Context, name: String? = "capture.db") : SQLiteOpenH
         const val KEY_TEMPLATES_CHECKED = "templates_checked"
     }
 }
+
+/** What [CaptureStore.arrival] says of an SMS: not seen yet, handled already, or another one with the same text. */
+enum class Arrival { NEW, KNOWN, REPEATED }
 
 /** A Transfer Report the target answered (Activity): no Card Keys, reference or SMS data. */
 data class SentReport(

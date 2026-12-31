@@ -33,6 +33,7 @@ import io.github.asancart.android.LocalAppContainer
 import io.github.asancart.android.R
 import io.github.asancart.android.capture.TemplateDeleted
 import io.github.asancart.android.capture.TemplateSaved
+import io.github.asancart.android.core.capture.UnparsedReason
 import io.github.asancart.android.core.template.CustomTemplateForm
 import io.github.asancart.android.core.template.CustomTemplateForm.Mode
 import io.github.asancart.android.core.template.TemplateResult
@@ -114,7 +115,7 @@ fun TemplateEditRoute(name: String?, smsId: String?, onClose: () -> Unit, onOpen
     }
     if (model.saved) {
         val unparsed by capture.unparsed.collectAsStateWithLifecycle()
-        val waiting = remember { unparsed.size }
+        val waiting = remember { unparsed.count { it.reason != UnparsedReason.REPEATED } }
         if (waiting == 0) {
             LaunchedEffect(Unit) { onClose() }
         } else {

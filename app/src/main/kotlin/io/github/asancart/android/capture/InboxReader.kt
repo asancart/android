@@ -3,8 +3,11 @@ package io.github.asancart.android.capture
 import android.content.Context
 import android.provider.Telephony
 
-/** One row of the system SMS inbox. [dateMillis] is the receive time the SMS app stored. */
-data class InboxSms(val id: Long, val address: String, val body: String, val dateMillis: Long) {
+/**
+ * One row of the system SMS inbox. [dateMillis] is the receive time the SMS app stored, by the phone's clock;
+ * [sentMillis] the time the network gave the SMS, 0 when it isn't known.
+ */
+data class InboxSms(val id: Long, val address: String, val body: String, val dateMillis: Long, val sentMillis: Long = 0) {
     override fun toString(): String = "InboxSms(id=$id, address=$address, body=<${body.length} chars>, dateMillis=$dateMillis)"
 }
 
@@ -27,7 +30,7 @@ class AndroidInbox(private val context: Context, private val permissions: SmsPer
     override fun readSince(mark: InboxMark): List<InboxSms> {
         if (!permissions.canReadInbox()) return emptyList()
         val byId = mark.lastId?.let { " OR ${Telephony.Sms._ID} > $it" }.orEmpty()
-        val projection = arrayOf(Telephony.Sms._ID, Telephony.Sms.ADDRESS, Telephony.Sms.BODY, Telephony.Sms.DATE)
+        val projection = arrayOf(Telephony.Sms._ID, Telephony.Sms.ADDRESS, Telephony.Sms.BODY, Telephony.Sms.DATE, Telephony.Sms.DATE_SENT)
         val cursor = context.contentResolver.query(
             Telephony.Sms.Inbox.CONTENT_URI,
             projection,
@@ -38,7 +41,7 @@ class AndroidInbox(private val context: Context, private val permissions: SmsPer
         return cursor.use { c ->
             buildList {
                 while (c.moveToNext()) {
-                    add(InboxSms(id = c.getLong(0), address = c.getString(1).orEmpty(), body = c.getString(2).orEmpty(), dateMillis = c.getLong(3)))
+                    add(InboxSms(id = c.getLong(0), address = c.getString(1).orEmpty(), body = c.getString(2).orEmpty(), dateMillis = c.getLong(3), sentMillis = c.getLong(4)))
                 }
             }
         }

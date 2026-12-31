@@ -339,9 +339,108 @@ class CaptureServiceTest {
     @Test
     fun fingerprintsAreKeptByCount() {
         val store = CaptureStore(context, null)
-        for (i in 1..5) store.markSeen("f$i", t0)
+        for (i in 1..5) store.markSeen("f$i", t0, null)
         store.pruneSeen(3)
-        assertEquals(listOf(false, false, true, true, true), (1..5).map { store.seenNear("f$it", t0, 0) })
+        assertEquals(listOf(false, false, true, true, true), (1..5).map { store.arrival("f$it", t0, 0, null) != Arrival.NEW })
+    }
+
+    /** T4.58: a custom template for a bank whose SMS has no balance. */
+    private fun CaptureService.addBareTemplate() {
+        val body = """{"schema_version":1,"name":"bare","sender_patterns":["700717"],"pattern":"^paid (?<amount>[\\d,]+)$","direction":{"mode":"fixed","value":"in"},"priority":5}"""
+        assertEquals(TemplateSaved.Ok, runBlocking { saveCustomTemplate(body) })
+    }
+
+    @Test
+    fun theSameTextTwiceWithoutABalanceIsKeptForTheUser() {
+        val store = CaptureStore(context, null)
+        val s = service(store)
+        s.sync { start() }
+        s.addBareTemplate()
+        val sms = IncomingSms("700717", "paid 100,000", t0.plusSeconds(5))
+        s.sync { onReceived(listOf(sms)) }
+        s.sync { onReceived(listOf(IncomingSms(sms.sender, sms.body, t0.plusSeconds(200)))) }
+        fun state() = store.pending("p1").size to s.unparsed.value.map { it.reason to it.receivedAt }
+        val both = 1 to listOf(UnparsedReason.REPEATED to t0.plusSeconds(200))
+        assertEquals(both, state())
+        // The inbox has the two as well; they are the same ones.
+        inbox.rows += InboxSms(1, "700717", sms.body, t0.plusSeconds(6).toEpochMilli())
+        inbox.rows += InboxSms(2, "700717", sms.body, t0.plusSeconds(201).toEpochMilli())
+        s.sync { rescan() }
+        s.sync { rescan() }
+        assertEquals(both, state())
+        // The whole list read again leaves it: only the user can say that it is another deposit.
+        s.sync { reread() }
+        assertEquals(both, state())
+        s.sync { reread(s.unparsed.value.single().id) }
+        assertEquals(2 to emptyList<Any>(), state())
+        assertEquals(t0.plusSeconds(200), store.pending("p1").last().smsTime)
+    }
+
+    @Test
+    fun aSecondOneOnlyTheInboxHasIsKeptToo() {
+        val store = CaptureStore(context, null)
+        val s = service(store)
+        s.sync { start() }
+        s.addBareTemplate()
+        // The re-scan was first with this one, the receiver a moment later.
+        inbox.rows += InboxSms(1, "700717", "paid 100,000", t0.plusSeconds(5).toEpochMilli())
+        s.sync { rescan() }
+        s.sync { onReceived(listOf(IncomingSms("700717", "paid 100,000", t0.plusSeconds(7)))) }
+        assertEquals(1 to 0, store.pending("p1").size to s.unparsed.value.size)
+        inbox.rows += InboxSms(2, "700717", "paid 100,000", t0.plusSeconds(60).toEpochMilli())
+        s.sync { rescan() }
+        assertEquals(1 to listOf(UnparsedReason.REPEATED), store.pending("p1").size to s.unparsed.value.map { it.reason })
+    }
+
+    @Test
+    fun aSecondCopyOfATextWithABalanceIsNoSecondDeposit() {
+        val store = CaptureStore(context, null)
+        val s = service(store)
+        s.sync { start() }
+        for (i in 1L..3L) {
+            s.sync { onReceived(listOf(IncomingSms("700717", deposit, t0.plusSeconds(i)))) }
+            inbox.rows += InboxSms(i, "700717", deposit, t0.plusSeconds(i).toEpochMilli())
+        }
+        s.sync { rescan() }
+        assertEquals(1 to 0, store.pending("p1").size to s.unparsed.value.size)
+    }
+
+    /** T4.58: force-stopped, and the phone's clock was back at an old date when the SMS came. */
+    @Test
+    fun anSmsMissedWhileTheClockWasBehindTheSwitchIsReportedWithTheNetworksTime() {
+        val store = CaptureStore(context, null)
+        var now = t0
+        val s = service(store, Templates(), AppLog.forBuild(false)) { now }
+        profiles.setEnabled("p1", false, t0)
+        s.sync { start() }
+        now = t0.plusSeconds(3600)
+        profiles.setEnabled("p1", true, now)
+        s.sync {}
+        assertEquals("up to the switch the inbox is read", now.toEpochMilli().toString(), store.meta(CaptureStore.KEY_INBOX_CHECKPOINT))
+        val sent = now.plusSeconds(1800)
+        val old = Instant.parse("2020-01-01T00:00:00Z")
+        inbox.rows += InboxSms(1, "700717", deposit, old.toEpochMilli(), sent.toEpochMilli())
+        // Restored from a backup: old by the network's time too, or without one.
+        inbox.rows += InboxSms(2, "700717", deposit.replace("25,000,000", "7,000,000"), old.toEpochMilli(), old.toEpochMilli())
+        inbox.rows += InboxSms(3, "700717", deposit.replace("25,000,000", "8,000,000"), old.toEpochMilli())
+        now = t0.plusSeconds(7200)
+        service(store, Templates(), AppLog.forBuild(false)) { now }.sync { start() }
+        assertEquals(listOf(25_000_000L to sent), store.pending("p1").map { it.amount to it.smsTime })
+        s.sync { rescan() }
+        assertEquals(1, store.pending("p1").size)
+    }
+
+    /** The target corrects the date with the phone's time, so while the clock is behind the date is the right one. */
+    @Test
+    fun whileTheClockIsStillBehindTheDateIsSent() {
+        val store = CaptureStore(context, null)
+        var now = t0
+        val s = service(store, Templates(), AppLog.forBuild(false)) { now }
+        s.sync { start() }
+        now = Instant.parse("2020-01-01T00:00:00Z")
+        inbox.rows += InboxSms(1, "700717", deposit, now.toEpochMilli(), t0.plusSeconds(60).toEpochMilli())
+        s.sync { rescan() }
+        assertEquals(now, store.pending("p1").single().smsTime)
     }
 
     // T4.44: the report's bank, and an SMS kept beside its report (REQ-APP-007).
@@ -418,6 +517,21 @@ class CaptureServiceTest {
         assertTrue(s.refused.value.isEmpty())
         // Accepted: nothing of the SMS stays on the phone.
         assertEquals(0, store.readableDatabase.rawQuery("SELECT COUNT(*) FROM unparsed", null).use { it.moveToFirst(); it.getInt(0) })
+    }
+
+    /** T4.58: nothing on Home said why it stayed without «all is well». */
+    @Test
+    fun aRefusedReportTakenOffTheListIsDealtWith() {
+        val store = CaptureStore(context, null)
+        val s = service(store)
+        s.sync { start() }
+        s.sync { onReceived(listOf(IncomingSms("700717", deposit, t0.plusSeconds(5)), IncomingSms("700717", deposit.replace("25,000,000", "7,000,000"), t0.plusSeconds(6)))) }
+        store.answer(ReportResult.Outcome.REJECTED)
+        s.sync { refreshQueueSizes() }
+        s.sync { dismiss(s.unparsed.value.first()) }
+        assertEquals("the other one is still there", setOf("p1"), s.refused.value)
+        s.sync { dismiss(s.unparsed.value.single()) }
+        assertTrue(s.refused.value.isEmpty())
     }
 
     @Test
@@ -561,9 +675,15 @@ class CaptureServiceTest {
             old.writableDatabase.execSQL("INSERT INTO $table SELECT $names FROM old_$table")
             old.writableDatabase.execSQL("DROP TABLE old_$table")
         }
+        old.writableDatabase.execSQL("CREATE TABLE old_seen AS SELECT fingerprint, received_at FROM seen")
+        old.writableDatabase.execSQL("DROP TABLE seen")
+        old.writableDatabase.execSQL("ALTER TABLE old_seen RENAME TO seen")
         old.writableDatabase.version = 3
         old.close()
         val new = CaptureStore(context, name)
+        // Received before the update, read in the inbox after it: the same one.
+        val fp = CaptureService.fingerprint(IncomingSms("700717", deposit, t0))
+        assertEquals(listOf(Arrival.KNOWN, Arrival.KNOWN, Arrival.REPEATED), listOf(1L, 1L, 2L).map { new.arrival(fp, t0.plusSeconds(5), 1000, it) })
         assertEquals(listOf(25_000_000L to null), new.pending("p1").map { it.amount to it.bankId })
         assertEquals(listOf(unknown to null), new.unparsed().map { it.body to it.reportId })
         new.close()

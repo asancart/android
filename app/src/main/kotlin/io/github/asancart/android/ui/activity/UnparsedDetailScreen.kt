@@ -85,7 +85,8 @@ fun UnparsedDetailScreen(u: UnparsedSms, onBack: () -> Unit, onReread: () -> Uni
             ListGroup {
                 Action(R.drawable.ic_refresh, Tone.NEUTRAL, stringResource(R.string.unparsed_reread), stringResource(R.string.unparsed_reread_sub), divider = false, onClick = onReread)
                 // Read already: another template is no help.
-                if (u.reportId == null && u.reason != UnparsedReason.OTHER_SENDER) Action(R.drawable.ic_doc, Tone.NEUTRAL, stringResource(R.string.unparsed_make_template), stringResource(R.string.unparsed_make_template_sub), divider = true, onClick = onMakeTemplate)
+                val read = u.reportId != null || u.reason == UnparsedReason.OTHER_SENDER || (u.reason == UnparsedReason.REPEATED && u.templateName != null)
+                if (!read) Action(R.drawable.ic_doc, Tone.NEUTRAL, stringResource(R.string.unparsed_make_template), stringResource(R.string.unparsed_make_template_sub), divider = true, onClick = onMakeTemplate)
                 Action(R.drawable.ic_trash, Tone.BAD, stringResource(R.string.unparsed_dismiss), null, divider = true, onClick = onDismiss)
             }
         }

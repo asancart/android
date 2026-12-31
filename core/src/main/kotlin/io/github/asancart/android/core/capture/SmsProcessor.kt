@@ -45,6 +45,19 @@ class SmsProcessor(
             ?: CaptureDecision.Unparsed(profileId, UnparsedReason.NO_BINDING, emptyList())
     }
 
+    /**
+     * The SMS came with the very text of another a moment ago. A deposit's text with a balance is a copy of the
+     * same SMS, as a second deposit would have changed the balance; null then, and when a template ignores it.
+     * Without a balance nobody can tell a copy from a second deposit but the user: it is kept for them, not
+     * reported, as a copy that goes out would count one deposit twice (T4.58).
+     */
+    fun repeated(sms: IncomingSms, decision: CaptureDecision): CaptureDecision.Unparsed? = when {
+        BALANCE.containsMatchIn(Normalizer.normalizeText(sms.body)) -> null
+        decision is CaptureDecision.Report -> CaptureDecision.Unparsed(decision.profileId, UnparsedReason.REPEATED, decision.templatesTried, decision.templateName)
+        decision is CaptureDecision.Unparsed -> decision.copy(reason = UnparsedReason.REPEATED)
+        else -> null
+    }
+
     /** What [profile] would do with [sms] if [binding] were its only one: Card Binding setup's live check (REQ-APP-025). */
     fun preview(sms: IncomingSms, profile: Profile, binding: CardBinding, templates: List<StoredTemplate>): CaptureDecision? =
         decide(sms, profile.copy(cardBindings = listOf(binding)), templates)
@@ -197,6 +210,11 @@ class SmsProcessor(
         val bankIds = binding.cardKeys.mapNotNull(connection::knownCard).map { it.bankId }.toSet()
         return connection.banks.filter { it.id in bankIds }.flatMap { it.requiredFields }.distinct()
     }
+
+    private companion object {
+        /** «مانده» or «موجودی» with its number, as every official deposit template has. */
+        val BALANCE = Regex("(?:مانده|موجودی)[ :*,\\-]{0,10}\\d")
+    }
 }
 
 /** One SMS's meaning for one Profile. */
@@ -273,6 +291,9 @@ enum class UnparsedReason {
 
     /** Reported, but a Card isn't in the Shop's last Cards answer; the target may refuse it. */
     CARD_GONE,
+
+    /** The same text, without a balance, came a moment before: a second deposit, or the same SMS twice (T4.58). */
+    REPEATED,
 
     /** Reported with nothing in doubt, and the target refused it. Until its answer the entry isn't shown. */
     REFUSED,
