@@ -113,7 +113,7 @@ fun PairRoute(profile: Profile, onBack: () -> Unit, onPaired: () -> Unit) {
             model.code = it
             tasks.clearPair(profile.id)
         },
-        defaultDeviceName = profile.connection?.deviceName ?: DeviceName.default(Build.MODEL),
+        defaultDeviceName = profile.connection?.deviceName ?: DeviceName.default(Build.MODEL, container.settings.deviceTag),
         state = state,
         leftover = leftovers[profile.id],
         onPair = { code, name -> tasks.pair(profile.id, code, name) },
@@ -164,7 +164,7 @@ fun PairScreen(
                 val (title, body) = describe(failure, custom)
                 AcBanner(R.drawable.ic_info, title, modifier = Modifier.announced(), tone = Tone.BAD, body = body)
             }
-            if (leftover != null && !busy) LeftoverNote(leftover, profile, credentialLost = true, otherWorks, onLeftoverChecked)
+            if (leftover != null && !busy) LeftoverNote(leftover, profile, otherWorks, onLeftoverChecked)
             Text(stringResource(if (custom) R.string.pair_intro_custom else R.string.pair_intro_platform), style = AcTheme.type.small)
             AcField(
                 label = stringResource(R.string.pair_code),
@@ -255,30 +255,36 @@ internal fun otherWorks(profile: Profile, leftover: Leftover?): Boolean {
 
 /** The dashboard may list a Device of this phone that nothing here uses: why, and which one to revoke ([Leftover]). */
 @Composable
-internal fun LeftoverNote(leftover: Leftover, profile: Profile, credentialLost: Boolean, otherWorks: Boolean, onChecked: () -> Unit) {
+internal fun LeftoverNote(leftover: Leftover, profile: Profile, otherWorks: Boolean, onChecked: () -> Unit) {
     val why = stringResource(if (leftover.answerLost) R.string.leftover_answer_lost else R.string.leftover_replaced)
-    val advice = stringResource(
-        when (leftover.advice(profile, credentialLost, otherWorks)) {
-            Leftover.Advice.SPARE_OTHERS -> R.string.leftover_spare_others
-            Leftover.Advice.REVOKE_ANY -> R.string.leftover_revoke_any
-            Leftover.Advice.KEEP_NEWEST -> R.string.leftover_keep_newest
-            Leftover.Advice.REVOKE_NEWER -> R.string.leftover_revoke_newer
-        },
-    )
     // Lost before the Profile got another service: that one's dashboard is meant.
     val service = if (leftover.service == profile.target.baseUrl) null else stringResource(R.string.leftover_service, "\u2066${hostOf(leftover.service)}\u2069")
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        AcBanner(R.drawable.ic_info, stringResource(R.string.leftover_title), body = listOfNotNull(why, advice, service).joinToString(" "))
+        AcBanner(R.drawable.ic_info, stringResource(R.string.leftover_title), body = listOfNotNull(why, whichToRevoke(leftover.names, otherWorks), service).joinToString(" "))
         AcButton(stringResource(R.string.leftover_checked), onChecked, kind = ButtonKind.TEXT)
     }
 }
 
+/**
+ * How to recognise the extra Device, without ever leading to another phone's (T4.56): by its name and by its
+ * last contact, which goes on only for a Device in use; and when unsure, revoke nothing.
+ */
+@Composable
+private fun whichToRevoke(names: Set<String>, otherWorks: Boolean): String {
+    // LRI..PDI: a Latin name keeps its order in the Persian sentence.
+    val name = names.filter { it.isNotBlank() }.joinToString(stringResource(R.string.leftover_or)) { "«\u2068$it\u2069»" }.ifEmpty { stringResource(R.string.leftover_this_phone) }
+    return listOfNotNull(
+        stringResource(R.string.leftover_which, name),
+        if (otherWorks) stringResource(R.string.leftover_others) else null,
+        stringResource(R.string.leftover_unsure),
+    ).joinToString(" ")
+}
+
 /** The same for a [service] none of whose Profiles tells of it; [keepOne]: one of them does use a Device there. */
 @Composable
-internal fun ElsewhereDialog(service: String, keepOne: Boolean, onRead: () -> Unit) {
+internal fun ElsewhereDialog(service: String, names: Set<String>, keepOne: Boolean, onRead: () -> Unit) {
     val body = stringResource(R.string.elsewhere_body, "\u2066${hostOf(service)}\u2069")
-    val keep = if (keepOne) stringResource(R.string.elsewhere_keep) else null
-    Told(stringResource(R.string.leftover_title), listOfNotNull(body, keep).joinToString(" "), mustRead = true, onRead = onRead)
+    Told(stringResource(R.string.leftover_title), body + " " + whichToRevoke(names, keepOne), mustRead = true, onRead = onRead)
 }
 
 /** The host of a service's base URL, as the user knows it. */
@@ -297,7 +303,7 @@ fun ConnectedScreen(profile: Profile, connection: Connection, leftover: Leftover
                 Text(stringResource(R.string.connected_title), style = AcTheme.type.display, modifier = Modifier.semantics { heading() }.announced())
                 Text(stringResource(R.string.connected_body, connection.shop.name), style = AcTheme.type.small, color = c.muted, textAlign = TextAlign.Center)
             }
-            if (leftover != null) LeftoverNote(leftover, profile, credentialLost = false, otherWorks, onLeftoverChecked)
+            if (leftover != null) LeftoverNote(leftover, profile, otherWorks, onLeftoverChecked)
             AcCard {
                 KeyValues(
                     stringResource(R.string.kv_profile) to profile.name,

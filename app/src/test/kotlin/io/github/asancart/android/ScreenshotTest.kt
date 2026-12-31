@@ -193,13 +193,13 @@ class ScreenshotTest {
 
     @Test fun setupCodeBusy() = shoots("setup-code-busy") { Pair(unpaired, "K7QM-2XP4", PairState.Running) }
 
-    @Test fun setupCodeLost() = shoots("setup-code-lost") { Pair(custom, "K7QM-2XP4", PairState.Failed(PairFailure.AnswerLost), leftover = Leftover(custom.target.baseUrl, null, answerLost = true)) }
+    @Test fun setupCodeLost() = shoots("setup-code-lost") { Pair(custom, "K7QM-2XP4", PairState.Failed(PairFailure.AnswerLost), leftover = Leftover(custom.target.baseUrl, setOf("SM-A546E K7QM"), answerLost = true)) }
 
     @Test fun setupCodeLimit() = shoots("setup-code-limit") { Pair(unpaired, "K7QM-2XP4", PairState.Failed(PairFailure.DeviceLimit)) }
 
     @Test fun setupConnected() = shoots("setup-connected") { ConnectedScreen(paired, connection, null, {}, {}) }
 
-    @Test fun setupConnectedNoCards() = shoots("setup-connected-no-cards") { ConnectedScreen(paired, connection.copy(cards = emptyList()), Leftover(paired.target.baseUrl, null, answerLost = true), {}, {}) }
+    @Test fun setupConnectedNoCards() = shoots("setup-connected-no-cards") { ConnectedScreen(paired, connection.copy(cards = emptyList()), Leftover(paired.target.baseUrl, setOf("SM-A546E K7QM"), answerLost = true), {}, {}) }
 
     @Test fun profileUnpaired() = shoots("profile-unpaired") { OneProfile(unpaired) }
 
@@ -211,21 +211,19 @@ class ScreenshotTest {
 
     @Test fun profileLost() = shoots("profile-lost") { OneProfile(paired, card(paired, lost = true)) }
 
-    @Test fun profileReplaced() = shoots("profile-replaced") { OneProfile(paired, leftover = Leftover(paired.target.baseUrl, "old", answerLost = false, replaced = true)) }
+    @Test fun profileReplaced() = shoots("profile-replaced") { OneProfile(paired, leftover = Leftover(paired.target.baseUrl, setOf("SM-A546E K7QM"), answerLost = false, replaced = true)) }
 
     @Test fun setupSpareOthers() = shoots("setup-spare-others") {
-        PairScreen(unpaired, "", {}, "SM-A546E", null, Leftover(unpaired.target.baseUrl, null, answerLost = true), { _, _ -> }, {}, {}, otherWorks = true)
+        PairScreen(unpaired, "", {}, "SM-A546E K7QM", null, Leftover(unpaired.target.baseUrl, setOf("SM-A546E K7QM"), answerLost = true), { _, _ -> }, {}, {}, otherWorks = true)
     }
 
-    @Test fun profileOldStillWorks() = shoots("profile-old-works") { OneProfile(paired, leftover = Leftover(paired.target.baseUrl, connection.deviceId, answerLost = true)) }
-
-    @Test fun setupOtherServiceBefore() = shoots("setup-other-before") { Pair(custom, "", null, leftover = Leftover("https://api.asancart.org", null, answerLost = true)) }
+    @Test fun setupOtherServiceBefore() = shoots("setup-other-before") { Pair(custom, "", null, leftover = Leftover("https://api.asancart.org", setOf("SM-A546E K7QM"), answerLost = true)) }
 
     @Test fun setupPhoneFull() = shoots("setup-phone-full") { Pair(unpaired, "K7QM-2XP4", PairState.Failed(PairFailure.PhoneStorage)) }
 
     @Test fun setupRenamePairing() = shoots("setup-rename-pairing") { Target(unpaired, fixed = true, why = R.string.setup_fixed_pairing) }
 
-    @Test fun elsewhere() = shoots("elsewhere") { ElsewhereDialog("https://pay.example.com:8443", keepOne = true) {} }
+    @Test fun elsewhere() = shoots("elsewhere") { ElsewhereDialog("https://pay.example.com:8443", setOf("SM-A546E K7QM", "گوشی صندوق"), keepOne = true) {} }
 
     @Test fun homeProfiles() = shoots("home-profiles") {
         HomeScreen(HomeUiState(listOf(card(paired, enabled = true), card(paired.copy(id = "r", name = "شعبه دو"), revoked = true), card(custom.copy(id = "c")))), 0, HomeActions(), { _, _ -> }, now = now)

@@ -143,6 +143,20 @@ class ProfileConnections(
         }
     }
 
+    /**
+     * Unpair for [profile]'s present pairing, to be called once a new Pair has replaced it; null when it
+     * isn't revoked or has no usable credential. After a `401` that was the target's own fault its Device
+     * is still active, and nothing on the phone could unpair it any more (qa-91). The answer changes nothing.
+     */
+    fun oldPairing(profile: Profile): (suspend () -> Unit)? {
+        if (!profile.revoked) return null
+        val credential = (read(profile) as? CredentialRead.Present)?.value?.takeIf(DeviceCredential::isValid) ?: return null
+        return {
+            val r = withContext(io) { unpair(profile.target, credential) }
+            events.event("old_pairing_unpaired", "profile_id" to profile.id, "done" to (r is ApiResult.Ok), "http" to (r as? ApiResult.Error)?.httpStatus)
+        }
+    }
+
     /** The target paired but the credential couldn't be stored: Unpair with it, so no Device is left listed for nothing. */
     private suspend fun undoPair(profile: Profile, credential: String): ApiResult<Profile> {
         val undone = when (val u = unpair(profile.target, credential)) {

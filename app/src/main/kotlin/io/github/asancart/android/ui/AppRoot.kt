@@ -369,9 +369,9 @@ private fun ElsewhereNote() {
     val container = LocalAppContainer.current
     val services by container.profileTasks.elsewhere.collectAsStateWithLifecycle()
     val profiles by container.profiles.profiles.collectAsStateWithLifecycle()
-    val service = services.firstOrNull() ?: return
+    val (service, names) = services.entries.firstOrNull() ?: return
     // Its Device has the same name there: that one must stay.
-    ElsewhereDialog(service, keepOne = profiles.worksAt(service)) { container.profileTasks.elsewhereRead(service) }
+    ElsewhereDialog(service, names, keepOne = profiles.worksAt(service)) { container.profileTasks.elsewhereRead(service) }
 }
 
 /**

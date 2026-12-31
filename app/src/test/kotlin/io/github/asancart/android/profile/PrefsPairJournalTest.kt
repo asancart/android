@@ -19,10 +19,10 @@ class PrefsPairJournalTest {
     fun entriesAreReadBack() {
         val url = "https://pay.example.com:8443/shop"
         val entries = mapOf(
-            "p1" to PairJournal.Entry(url, running = PairJournal.Running(null, credentialLost = false)),
-            "p2" to PairJournal.Entry(url, Leftover("https://api.example.test", "dev-1", answerLost = true), PairJournal.Running("1", credentialLost = true)),
-            "p3" to PairJournal.Entry(url, Leftover(url, null, answerLost = false, replaced = true)),
-            "elsewhere:$url" to PairJournal.Entry(url),
+            "p1" to PairJournal.Entry(url, running = PairJournal.Running(null, credentialLost = false, "Galaxy")),
+            "p2" to PairJournal.Entry(url, Leftover("https://api.example.test", setOf("گوشی صندوق", "SM-A546E K7QM"), answerLost = true), PairJournal.Running("1", credentialLost = true, "Galaxy", oldName = "Old")),
+            "p3" to PairJournal.Entry(url, Leftover(url, emptySet(), answerLost = false, replaced = true)),
+            "elsewhere:$url" to PairJournal.Entry(url, Leftover(url, setOf("Galaxy"), answerLost = false)),
         )
         for ((id, e) in entries) assertTrue(journal().put(id, e))
         assertEquals(entries, journal().all())

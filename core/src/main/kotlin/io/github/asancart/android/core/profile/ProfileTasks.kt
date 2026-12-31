@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
 import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
@@ -27,6 +28,9 @@ import java.util.concurrent.ConcurrentHashMap
  *
  * The note doesn't depend on the Profile: when that is removed, or gets another service, it goes on in
  * [elsewhere] until the user has read it, also after a restart (qa-91 S1).
+ *
+ * **A credential that a new Pair replaces** (T4.56): the target refused it, by a revoke or by a fault. If it
+ * was a fault, its Device is still active; Unpair with it is tried once, whatever comes of it.
  */
 class ProfileTasks(
     private val scope: CoroutineScope,
@@ -42,7 +46,10 @@ class ProfileTasks(
 
     /** By Profile id: the only code whose answers were lost, in memory only. If it works later, nothing had used it up. */
     private val lostCodes = ConcurrentHashMap<String, String>()
-    private val away = MutableStateFlow<Set<String>>(emptySet())
+
+    /** By Profile id: the name of the Device this process paired last. A removal can wait for that Pair. */
+    private val pairedAs = ConcurrentHashMap<String, String>()
+    private val away = MutableStateFlow<Map<String, Set<String>>>(emptyMap())
     private val left = MutableStateFlow(cutShort())
 
     val pairing: StateFlow<Map<String, PairState>> = pairs.asStateFlow()
@@ -52,8 +59,8 @@ class ProfileTasks(
     /** By Profile id: its service may list a Device of this phone that nothing here uses. */
     val leftovers: StateFlow<Map<String, Leftover>> = left.asStateFlow()
 
-    /** The same for services (their base URLs) that no Profile's [leftovers] tell of any more. */
-    val elsewhere: StateFlow<Set<String>> = away.asStateFlow()
+    /** The same for services that no Profile's [leftovers] tell of any more: base URL to the Devices' names. */
+    val elsewhere: StateFlow<Map<String, Set<String>>> = away.asStateFlow()
 
     /** Starts a Pair ([ProfileConnections.pair]); false when one is already running for this Profile. */
     fun pair(profileId: String, code: String, deviceName: String): Boolean {
@@ -67,11 +74,12 @@ class ProfileTasks(
             val service = profile.target.baseUrl
             // A note about the service this Profile had before goes its own way.
             left.value[profileId]?.takeIf { it.service != service }?.let {
-                setElsewhere(it.service, true)
+                addElsewhere(it.service, it.names)
                 setLeftover(profileId, null)
             }
             val before = left.value[profileId]
-            val running = PairJournal.Running(profile.connection?.deviceId, connections.credentialLost(profileId))
+            val running = PairJournal.Running(profile.connection?.deviceId, connections.credentialLost(profileId), deviceName, profile.connection?.deviceName)
+            val unpairOld = connections.oldPairing(profile)
             var sent = false
             val result = try {
                 sent = journal.put(profileId, PairJournal.Entry(service, before, running))
@@ -90,6 +98,7 @@ class ProfileTasks(
                 is ApiResult.Ok -> PairState.Done
                 else -> PairState.Failed(PairFailure.of(result, lostBefore = before?.answerLost == true))
             }
+            if (state == PairState.Done) pairedAs[profileId] = deviceName
             val why = (state as? PairState.Failed)?.why
             val note = when {
                 why?.mayBeListed == true -> running.lostAnswer(service, before)
@@ -106,8 +115,21 @@ class ProfileTasks(
             // What an earlier refresh said was about the old pairing.
             if (state == PairState.Done) refreshes.update { if (it[profileId] == RefreshState.Running) it else it - profileId }
             pairs.update { it + (profileId to state) }
+            if (state == PairState.Done) {
+                // The user doesn't wait for these. The new Device has been heard of then: the extra one hasn't.
+                quietly(profileId) { unpairOld?.invoke() }
+                if (note != null) quietly(profileId) { connections.refreshCards(profileId) }
+            }
         }
         return true
+    }
+
+    private suspend fun quietly(profileId: String, block: suspend () -> Unit) = try {
+        block()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        events.event("after_pair_failed", "profile_id" to profileId, "reason" to e.javaClass.simpleName)
     }
 
     /** The screen has shown the last Pair's result, or the user changed the code. A running one stays. */
@@ -119,7 +141,10 @@ class ProfileTasks(
     }
 
     /** The user has read the note about [service] in [elsewhere]. */
-    fun elsewhereRead(service: String) = setElsewhere(service, false)
+    fun elsewhereRead(service: String) {
+        journal.remove(ELSEWHERE + service)
+        away.update { it - service }
+    }
 
     /** Starts a Cards refresh (REQ-APP-040); false when one is running for this Profile. */
     fun refresh(profileId: String): Boolean {
@@ -147,15 +172,16 @@ class ProfileTasks(
     fun remove(profileId: String, evenIfUnpairFails: Boolean): Boolean {
         if (!removals.begin(profileId, RemoveState.Running)) return false
         scope.launch {
-            val service = find(profileId)?.target?.baseUrl
+            val before = find(profileId)
             val state = try {
                 when (val r = connections.remove(profileId, evenIfUnpairFails)) {
                     is Removal.Removed -> {
                         // It may have waited for a Pair: only that one's end says if an answer was lost (qa-91 S1).
                         pairs.first { it[profileId] != PairState.Running }
-                        val extra = left.value[profileId]?.service
+                        val extra = left.value[profileId]
                         // The new notes before the Profile's goes, should the process end in between.
-                        for (at in setOfNotNull(service.takeIf { r.deviceStillListed }, extra)) setElsewhere(at, true)
+                        if (before != null && r.deviceStillListed) addElsewhere(before.target.baseUrl, setOfNotNull(pairedAs[profileId] ?: before.connection?.deviceName))
+                        if (extra != null) addElsewhere(extra.service, extra.names)
                         RemoveState.Removed(r.deviceStillListed || extra != null)
                     }
                     Removal.AlreadyRemoved -> RemoveState.Removed(deviceStillListed = false)
@@ -199,9 +225,9 @@ class ProfileTasks(
         left.update { if (note != null) it + (profileId to note) else it - profileId }
     }
 
-    private fun setElsewhere(service: String, on: Boolean) {
-        if (on) journal.put(ELSEWHERE + service, PairJournal.Entry(service)) else journal.remove(ELSEWHERE + service)
-        away.update { if (on) it + service else it - service }
+    private fun addElsewhere(service: String, names: Set<String>) {
+        val all = away.updateAndGet { it + (service to it[service].orEmpty() + names) }.getValue(service)
+        journal.put(ELSEWHERE + service, PairJournal.Entry(service, Leftover(service, all, answerLost = false)))
     }
 
     private fun find(profileId: String): Profile? = profiles.profiles.value.firstOrNull { it.id == profileId }
@@ -210,12 +236,13 @@ class ProfileTasks(
     private fun cutShort(): Map<String, Leftover> = buildMap {
         for ((id, entry) in journal.all()) {
             if (id.startsWith(ELSEWHERE)) {
-                away.update { it + entry.service }
+                away.update { it + (entry.service to entry.left?.names.orEmpty()) }
                 continue
             }
             val profile = find(id)
             if (profile == null) {
-                setElsewhere(entry.service, true)
+                val note = entry.running?.lostAnswer(entry.service, entry.left) ?: entry.left
+                addElsewhere(entry.service, note?.names.orEmpty())
                 journal.remove(id)
                 continue
             }
@@ -240,39 +267,15 @@ class ProfileTasks(
 }
 
 /**
- * The service at [service] (its base URL) may list a Device of this phone that nothing here uses. [deviceId]:
- * the Profile's own pairing when that happened. [answerLost]: the answer to a Pair never came. [replaced]:
- * it is that old pairing itself, whose credential the phone had lost, and a new one took its place (qa-91 S2).
+ * The service at [service] (its base URL) may list a Device of this phone that nothing here uses, under
+ * one of [names]. [answerLost]: the answer to a Pair never came. [replaced]: the credential of the old
+ * pairing was lost, and a new one took its place (qa-91 S2).
+ *
+ * The phone can't ask which Devices are listed, and another phone may have the same name. So the user is
+ * told how to recognise the extra one (it hears nothing more from it), never to revoke by name or age
+ * alone (T4.56).
  */
-data class Leftover(val service: String, val deviceId: String?, val answerLost: Boolean, val replaced: Boolean = false) {
-    /**
-     * Which Device the user should revoke in the dashboard, where all have this phone's name (qa-91 S5).
-     * [otherWorks]: another Profile [works at][worksAt] this service, with a Device that must stay.
-     */
-    fun advice(profile: Profile, credentialLost: Boolean, otherWorks: Boolean = false): Advice {
-        val connection = profile.connection
-        return when {
-            otherWorks -> Advice.SPARE_OTHERS
-            connection == null || profile.revoked || credentialLost || profile.target.baseUrl != service -> Advice.REVOKE_ANY
-            connection.deviceId == deviceId -> Advice.REVOKE_NEWER
-            else -> Advice.KEEP_NEWEST
-        }
-    }
-
-    enum class Advice {
-        /** Neither "any" nor "all but the newest": one of them is another Profile's. */
-        SPARE_OTHERS,
-
-        /** This Profile works with none of them. */
-        REVOKE_ANY,
-
-        /** Paired since: the newest is this Profile's. */
-        KEEP_NEWEST,
-
-        /** The answer was lost while pairing again, and the old pairing turned out to work (REQ-APP-030 "try again"). */
-        REVOKE_NEWER,
-    }
-}
+data class Leftover(val service: String, val names: Set<String>, val answerLost: Boolean, val replaced: Boolean = false)
 
 /** Whether a Profile other than [exceptId] has a Device in use at [service] (a base URL). */
 fun List<Profile>.worksAt(service: String, exceptId: String? = null): Boolean =
@@ -286,13 +289,17 @@ interface PairJournal {
     /** [left]: what was to be told of already; [running]: a Pair is on its way. */
     data class Entry(val service: String, val left: Leftover? = null, val running: Running? = null)
 
-    /** The Profile's pairing before this Pair, and whether its credential was lost (REQ-APP-030a). */
-    data class Running(val deviceId: String?, val credentialLost: Boolean) {
+    /**
+     * The Profile's pairing before this Pair ([deviceId], [oldName]), whether its credential was lost
+     * (REQ-APP-030a), and the name this Pair was sent with ([newName]).
+     */
+    data class Running(val deviceId: String?, val credentialLost: Boolean, val newName: String, val oldName: String? = null) {
         /** The note when this Pair's answer was lost, [before] being the one there was. */
-        fun lostAnswer(service: String, before: Leftover?) = Leftover(service, deviceId, answerLost = true, replaced = before?.replaced == true)
+        fun lostAnswer(service: String, before: Leftover?) = Leftover(service, before?.names.orEmpty() + newName, answerLost = true, replaced = before?.replaced == true)
 
         /** The note when this Pair worked. */
-        fun paired(service: String, before: Leftover?) = if (credentialLost) Leftover(service, deviceId, answerLost = before?.answerLost == true, replaced = true) else before
+        fun paired(service: String, before: Leftover?) =
+            if (credentialLost) Leftover(service, before?.names.orEmpty() + setOfNotNull(oldName), answerLost = before?.answerLost == true, replaced = true) else before
     }
 
     fun all(): Map<String, Entry>

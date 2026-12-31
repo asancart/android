@@ -1,5 +1,9 @@
 package io.github.asancart.android.core.profile
 
+import java.security.SecureRandom
+import kotlin.random.Random
+import kotlin.random.asKotlinRandom
+
 /**
  * What a Persian keyboard makes of text that must be Latin (a pairing code, an address): Persian and
  * Arabic-Indic digits and full-width characters become ASCII, any dash becomes `-`, and invisible
@@ -100,6 +104,17 @@ object DeviceName {
         return name.takeIf { n -> n.codePoints().anyMatch(Character::isLetter) }
     }
 
-    /** The name offered first: the phone's model (REQ-APP-023), or `Android` in front of one with no letter. */
-    fun default(model: String?): String = clean(model.orEmpty()) ?: clean("Android ${model.orEmpty()}") ?: "Android"
+    /**
+     * The name offered first: the phone's model (REQ-APP-023), or `Android` in front of one with no letter,
+     * and this phone's [tag], so two phones of one model differ in the dashboard (T4.56).
+     */
+    fun default(model: String?, tag: String): String {
+        val name = clean(model.orEmpty()) ?: clean("Android ${model.orEmpty()}") ?: "Android"
+        return name.take(MAX - 1 - tag.length).trim() + " " + tag
+    }
+
+    /** A new tag: four letters and digits that aren't easily mistaken for each other. */
+    fun newTag(random: Random = SecureRandom().asKotlinRandom()): String = (1..4).map { TAG[random.nextInt(TAG.length)] }.joinToString("")
+
+    private const val TAG = "ACDEFHJKLMNPQRTUVWXY34679"
 }
