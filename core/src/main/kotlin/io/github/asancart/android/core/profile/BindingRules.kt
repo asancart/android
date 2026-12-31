@@ -62,6 +62,9 @@ enum class BindingRepair {
 
     /** One of its Cards isn't in the target's last Cards answer. */
     CARD_GONE,
+
+    /** Its template isn't on the phone: withdrawn, or none has arrived. Another one may still read its SMS. */
+    NO_TEMPLATE,
 }
 
 object BindingRules {
@@ -91,15 +94,16 @@ object BindingRules {
         }
     }
 
-    /** [profile]'s Card Bindings that a Cards or template refresh, or pairing again, made wrong. */
-    fun repairs(profile: Profile, templates: List<StoredTemplate>): Map<CardBinding, BindingRepair> {
+    /** [profile]'s Card Bindings that a Cards or template refresh, or pairing again, made wrong. [templates] null: not read yet. */
+    fun repairs(profile: Profile, templates: List<StoredTemplate>?): Map<CardBinding, BindingRepair> {
         val connection = profile.connection ?: return emptyMap()
         val current = connection.cards.map { it.cardKey }.toSet()
         return buildMap {
             for (b in profile.cardBindings) {
-                val bank = templates.firstOrNull { it.name == b.templateName }?.bankId
+                val template = templates?.firstOrNull { it.name == b.templateName }
                 if (b.cardKeys.any { it !in current }) put(b, BindingRepair.CARD_GONE)
-                else if (connection.bankFit(b.cardKeys, bank) == BankFit.WRONG) put(b, BindingRepair.OTHER_BANK)
+                else if (connection.bankFit(b.cardKeys, template?.bankId) == BankFit.WRONG) put(b, BindingRepair.OTHER_BANK)
+                else if (templates != null && template == null) put(b, BindingRepair.NO_TEMPLATE)
             }
         }
     }

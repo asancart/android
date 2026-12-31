@@ -60,6 +60,7 @@ fun ListenerList(connection: Connection, bindings: List<CardBinding>, repairs: M
                 note = when (repair) {
                     BindingRepair.OTHER_BANK -> stringResource(R.string.listener_repair_bank)
                     BindingRepair.CARD_GONE -> stringResource(R.string.listener_repair_gone)
+                    BindingRepair.NO_TEMPLATE -> stringResource(R.string.listener_repair_template)
                     null -> null
                 },
                 divider = i > 0,

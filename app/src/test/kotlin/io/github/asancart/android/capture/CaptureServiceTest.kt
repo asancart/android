@@ -16,7 +16,11 @@ import io.github.asancart.android.core.profile.CardBinding
 import io.github.asancart.android.core.profile.Connection
 import io.github.asancart.android.core.profile.InMemoryProfileRepository
 import io.github.asancart.android.core.profile.Profile
+import io.github.asancart.android.core.profile.SendAccess
+import io.github.asancart.android.core.queue.ReportSender
+import io.github.asancart.android.core.queue.TransferReport
 import io.github.asancart.android.core.sms.IncomingSms
+import io.github.asancart.android.core.template.Direction
 import io.github.asancart.android.core.template.TemplateSchema
 import io.github.asancart.android.log.AppLog
 import io.github.asancart.android.ui.templates.text
@@ -24,8 +28,10 @@ import java.time.Duration
 import java.time.Instant
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -273,7 +279,7 @@ class CaptureServiceTest {
         assertEquals(UnparsedReason.NO_TEMPLATES, other.reason)
         s.sync { reread() }
         assertEquals(UnparsedReason.NO_TEMPLATE_MATCHED, s.unparsed.value.single().reason)
-        s.sync { dismiss(other.id) }
+        s.sync { dismiss(other) }
         assertTrue(s.unparsed.value.isEmpty())
     }
 
@@ -382,6 +388,35 @@ class CaptureServiceTest {
         }
     }
 
+    /** The phone had no doubt and the target refuses: the SMS is there to read again once the cause is corrected (REQ-APP-007). */
+    @Test
+    fun aRefusedReportBringsItsSmsIntoTheList() {
+        val store = CaptureStore(context, null)
+        val s = service(store)
+        s.sync { start() }
+        s.sync { onReceived(listOf(IncomingSms("700717", deposit, t0.plusSeconds(5)))) }
+        assertTrue(s.unparsed.value.isEmpty())
+        val first = store.pending("p1").single().clientReportId
+        s.sync { reread() }
+        assertEquals("not read again while it waits", first, store.pending("p1").single().clientReportId)
+        store.answer(ReportResult.Outcome.REJECTED)
+        s.sync { refreshQueueSizes() }
+        assertEquals(UnparsedReason.REFUSED, s.unparsed.value.single().reason)
+        assertEquals(setOf("p1"), s.refused.value)
+
+        s.sync { reread() }
+        assertTrue(s.unparsed.value.isEmpty())
+        val again = store.pending("p1").single()
+        assertEquals(t0.plusSeconds(5), again.smsTime)
+        assertTrue(again.clientReportId != first)
+        store.settle("p1", listOf(again to ReportResult(again.clientReportId, ReportResult.Outcome.ACCEPTED, null)), t0.plusSeconds(60))
+        s.sync { refreshQueueSizes() }
+        assertTrue(s.unparsed.value.isEmpty())
+        assertTrue(s.refused.value.isEmpty())
+        // Accepted: nothing of the SMS stays on the phone.
+        assertEquals(0, store.readableDatabase.rawQuery("SELECT COUNT(*) FROM unparsed", null).use { it.moveToFirst(); it.getInt(0) })
+    }
+
     @Test
     fun aRereadSendsItAgainOnlyOnceTheBindingIsRight() {
         bindToSaman()
@@ -414,6 +449,87 @@ class CaptureServiceTest {
         profiles.update("p1") { it.copy(cardBindings = listOf(CardBinding("700717", "sample-melli", listOf("ck_melli")))) }
         s.sync { reread() }
         assertEquals(listOf(listOf("ck_melli")), store.pending("p1").map { it.cardKeys })
+    }
+
+    private val sample get() = profiles.profiles.value.single()
+
+    /** What the target gets of the queue, with [answer] to it. */
+    private fun CaptureStore.send(answer: suspend (List<TransferReport>) -> ApiResult<List<ReportResult>>) = runBlocking {
+        val api = object : DeviceApi by StubDeviceApi() {
+            override suspend fun submitReports(reports: List<TransferReport>) = answer(reports)
+        }
+        ReportSender(this@send, { SendAccess.Ready(api, sample.connection!!.deviceId, revoked = false) }, { _, _ -> }, clock = { t0 }).flush("p1")
+    }
+
+    private fun accepted(reports: List<TransferReport>) = ApiResult.Ok(reports.map { ReportResult(it.clientReportId, ReportResult.Outcome.ACCEPTED, null) })
+
+    /** "No deposit, delete it" and a re-read that a template ignores: neither leaves the report in the queue. */
+    @Test
+    fun whatIsNoDepositIsNotReportedAnyMore() {
+        for (byHand in listOf(true, false)) {
+            bindToSaman()
+            val api = Templates()
+            val store = CaptureStore(context, null)
+            val s = service(store, api)
+            s.sync { start() }
+            s.sync { onReceived(listOf(IncomingSms("700717", deposit, t0.plusSeconds(5)))) }
+            // Refused for now: it didn't get there, so it can still be held back.
+            store.send { ApiResult.Error(503, "HTTP_ERROR", "") }
+            assertEquals(1, store.pending("p1").size)
+            if (byHand) {
+                s.sync { dismiss(unparsed.value.single()) }
+            } else {
+                store.replaceTemplates(store.templates().map { it.copy(template = it.template.copy(direction = Direction.Fixed(deposit = false))) })
+                api.ready = false
+                s.sync { reread() }
+            }
+            assertTrue(s.unparsed.value.isEmpty())
+            assertTrue("by hand: $byHand", store.pending("p1").isEmpty())
+            assertEquals(null, s.queueSizes.value["p1"]?.takeIf { it > 0 })
+            assertFalse(s.tooLate.value)
+            store.send { fail("nothing to send"); accepted(it) }
+            store.close()
+        }
+    }
+
+    /** The report was on its way, or may have got there before: the app says so, and Activity shows the answer. */
+    @Test
+    fun aReportThatMayHaveArrivedIsNotCalledHeldBack() {
+        bindToSaman()
+        val store = CaptureStore(context, null)
+        val s = service(store)
+        s.sync { start() }
+        s.sync { onReceived(listOf(IncomingSms("700717", deposit, t0.plusSeconds(5)))) }
+        store.send { batch ->
+            s.sync { dismiss(unparsed.value.single()) }
+            accepted(batch)
+        }
+        assertTrue(s.tooLate.value)
+        assertEquals(ReportResult.Outcome.ACCEPTED, store.sent().single().result)
+        s.tooLateTold()
+
+        // No answer came: nobody knows.
+        s.sync { onReceived(listOf(IncomingSms("700717", deposit, t0.plusSeconds(2000)))) }
+        store.send { ApiResult.Unreachable("timeout") }
+        store.send { ApiResult.Error(503, "HTTP_ERROR", "") }
+        s.sync { dismiss(unparsed.value.single()) }
+        assertTrue(s.tooLate.value)
+        assertTrue(store.pending("p1").isEmpty())
+        s.tooLateTold()
+
+        // Accepted while the detail was open.
+        s.sync { onReceived(listOf(IncomingSms("700717", deposit, t0.plusSeconds(4000)))) }
+        val shown = s.unparsed.value.single()
+        store.send(::accepted)
+        s.sync { dismiss(shown) }
+        assertTrue(s.tooLate.value)
+        s.tooLateTold()
+
+        // Refused by the target: it counts for nothing there.
+        s.sync { onReceived(listOf(IncomingSms("700717", deposit, t0.plusSeconds(6000)))) }
+        store.answer(ReportResult.Outcome.REJECTED)
+        s.sync { dismiss(unparsed.value.single()) }
+        assertFalse(s.tooLate.value)
     }
 
     @Test

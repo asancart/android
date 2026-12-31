@@ -17,6 +17,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import io.github.asancart.android.AsancartApp
 import io.github.asancart.android.MainActivity
 import io.github.asancart.android.R
@@ -180,6 +181,34 @@ class ListenerFlowTest {
         tap(R.string.listener_save)
         await(R.string.listener_ready)
         assertEquals("melli-account", profile.cardBindings.single().templateName)
+    }
+
+    /** The editor's state goes with it: one that was saved, or left, isn't there again the next time. */
+    @Test
+    fun aListenerCanBeEditedAgainAndAgain() {
+        toChecklist()
+        container.profiles.update(profile.id) { it.copy(cardBindings = listOf(CardBinding("9870", "melli-account", listOf("ck_melli_4821")))) }
+        tap(R.string.listener_ready)
+        tap("\u2066+98700717\u2069")
+        tap(R.string.listener_save)
+        rule.waitUntil(10_000) { profile.cardBindings.single().sender == "+98700717" }
+        tap(R.string.listener_ready)
+        tap(R.string.listener_sender_other)
+        rule.onNodeWithContentDescription(text(R.string.listener_sender_field)).performScrollTo().performTextReplacement("9870")
+        tap(R.string.listener_save)
+        rule.waitUntil(10_000) { profile.cardBindings.single().sender == "9870" }
+        // Left without saving: nothing of it stays, in the list or in the editor.
+        tap(R.string.listener_ready)
+        tap("\u2066+98700717\u2069")
+        rule.onNode(hasText("\u2066+98700717\u2069") and SemanticsMatcher.expectValue(SemanticsProperties.Selected, true)).assertExists()
+        rule.activityRule.scenario.recreate()
+        await(R.string.listener_title)
+        rule.onNode(hasText("\u2066+98700717\u2069") and SemanticsMatcher.expectValue(SemanticsProperties.Selected, true)).assertExists()
+        back()
+        tap(R.string.listener_ready)
+        await(R.string.listener_title)
+        rule.waitUntil(10_000) { rule.onAllNodes(hasText("\u20669870\u2069") and SemanticsMatcher.expectValue(SemanticsProperties.Selected, true)).fetchSemanticsNodes().isNotEmpty() }
+        assertEquals("9870", profile.cardBindings.single().sender)
     }
 
     @Test
