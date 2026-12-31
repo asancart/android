@@ -21,6 +21,11 @@ class MainActivity : ComponentActivity() {
         super.attachBaseContext(AppLocale.wrap(newBase))
     }
 
+    override fun onStart() {
+        super.onStart()
+        (application as AsancartApp).container.capture.refreshTemplatesIfDue()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()

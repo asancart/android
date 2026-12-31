@@ -1,6 +1,5 @@
 package io.github.asancart.android.capture
 
-import io.github.asancart.android.R
 import io.github.asancart.android.core.capture.UnparsedReason
 import io.github.asancart.android.core.deviceapi.ApiResult
 import io.github.asancart.android.core.deviceapi.Bank
@@ -19,7 +18,6 @@ import io.github.asancart.android.core.profile.Profile
 import io.github.asancart.android.core.sms.IncomingSms
 import io.github.asancart.android.core.template.TemplateSchema
 import io.github.asancart.android.log.AppLog
-import io.github.asancart.android.ui.templates.text
 import java.time.Duration
 import java.time.Instant
 import kotlinx.coroutines.runBlocking
@@ -445,15 +443,71 @@ class CaptureServiceTest {
     }
 
     @Test
-    fun aCustomTemplateOverTheLimitIsRefusedInPersian() = runBlocking<Unit> {
+    fun aCustomTemplateIsStoredOnlyWhenItIsRightAndItsNameIsFree() = runBlocking<Unit> {
         val store = CaptureStore(context, null)
         val s = service(store)
         fun body(units: Int) = """{"schema_version":1,"name":"mine","sender_patterns":["1000"],"pattern":"^${"x".repeat(units - 13)}(?<amount>.+)$","direction":{"mode":"fixed","value":"in"},"priority":10}"""
-        assertTrue(s.saveCustomTemplate(body(2_000 - 3)) is TemplateSchema.Result.Valid)
+        assertEquals(TemplateSaved.Ok, s.saveCustomTemplate(body(2_000 - 3)))
         assertEquals(listOf("mine"), store.templates().filter { it.custom }.map { it.name })
-        val refused = s.saveCustomTemplate(body(2_100).replace("mine", "long")) as TemplateSchema.Result.Invalid
-        assertEquals(context.getString(R.string.template_error_too_long), context.getString(refused.errors.single().text()))
+        val refused = s.saveCustomTemplate(body(2_100).replace("mine", "long")) as TemplateSaved.Invalid
+        assertEquals(TemplateSchema.Code.TOO_LONG, refused.errors.single().code)
         assertEquals(listOf("mine"), store.templates().filter { it.custom }.map { it.name })
+
+        // Card Bindings know a template by its name: a second one with it would take its place unasked.
+        s.sync { refreshTemplates() }
+        assertEquals(TemplateSaved.NameTaken, s.saveCustomTemplate(body(100)))
+        assertEquals(TemplateSaved.NameTaken, s.saveCustomTemplate(body(100).replace("mine", "sample-melli"), replacing = "sample-melli"))
+        assertEquals(TemplateSaved.Ok, s.saveCustomTemplate(body(100), replacing = "mine"))
+        assertEquals(listOf(null to 102), store.templates().filter { it.custom }.map { it.bankId to it.template.pattern.length })
+
+        profiles.update("p1") { it.copy(cardBindings = it.cardBindings + CardBinding("1000", "mine", listOf("ck_melli"))) }
+        assertEquals(TemplateDeleted.InUse(listOf("p")), s.deleteCustomTemplate("mine"))
+        profiles.update("p1") { it.copy(cardBindings = it.cardBindings.dropLast(1)) }
+        assertEquals(TemplateDeleted.Ok, s.deleteCustomTemplate("mine"))
+        s.deleteCustomTemplate("sample-melli")
+        assertEquals(listOf("sample-melli"), store.templates().map { it.name })
+    }
+
+    /** REQ-APP-003: a bank's new layout reaches the phone without anyone asking for it. */
+    @Test
+    fun officialTemplatesRefreshByThemselvesOnceADay() {
+        val store = CaptureStore(context, null)
+        var now = t0
+        var calls = 0
+        var up = true
+        val api = object : DeviceApi by StubDeviceApi() {
+            override suspend fun parserTemplates(since: Instant?): ApiResult<ParserTemplatesResponse> {
+                calls++
+                return if (up) Templates().parserTemplates(since) else ApiResult.Unreachable("x")
+            }
+        }
+        val s = service(store, api, AppLog.forBuild(false)) { now }
+        s.sync { start() }
+        assertEquals(1, calls)
+        assertEquals(TemplatesCheck(t0), s.templatesCheck.value)
+        now = t0.plusSeconds(23 * 3600)
+        s.sync { refreshTemplatesIfDue() }
+        assertEquals(1, calls)
+        now = t0.plusSeconds(24 * 3600)
+        up = false
+        s.sync { refreshTemplatesIfDue(); refreshTemplatesIfDue() }
+        assertEquals("tried once", 2, calls)
+        assertEquals(TemplatesCheck(t0, failed = true), s.templatesCheck.value)
+        assertEquals("what the phone had stays", 1, store.templates().size)
+        up = true
+        now = now.plusSeconds(3600)
+        s.sync { refreshTemplatesIfDue() }
+        assertEquals(3, calls)
+        assertEquals(TemplatesCheck(now), s.templatesCheck.value)
+
+        // Another start of the app: not again before the day is over, or when the clock was set back.
+        val again = service(store, api, AppLog.forBuild(false)) { now }
+        again.sync { start() }
+        assertEquals(3, calls)
+        assertEquals(TemplatesCheck(now), again.templatesCheck.value)
+        now = t0
+        again.sync { refreshTemplatesIfDue() }
+        assertEquals(4, calls)
     }
 
     @Test

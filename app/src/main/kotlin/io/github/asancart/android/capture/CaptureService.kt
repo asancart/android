@@ -26,6 +26,7 @@ import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.security.MessageDigest
@@ -77,6 +78,14 @@ class CaptureService(
     /** The Parser Templates on the phone, official ones first (REQ-APP-003). */
     val templates: StateFlow<List<StoredTemplate>> = templatesState.asStateFlow()
 
+    private val checkState = MutableStateFlow(TemplatesCheck())
+
+    /** How the last refresh of the official templates went (T4.51). */
+    val templatesCheck: StateFlow<TemplatesCheck> = checkState.asStateFlow()
+
+    /** When a refresh was last tried, whatever came of it. */
+    private var templatesTriedAt: Instant? = null
+
     /** Called after a Transfer Report was queued, so sending starts at once (T4.4, REQ-APP-013). */
     @Volatile
     var onQueued: () -> Unit = {}
@@ -88,12 +97,17 @@ class CaptureService(
     @Volatile
     var queueing: (write: () -> Unit) -> Unit = { it() }
 
-    /** App start: templates if there are none yet, then the inbox re-scan (REQ-APP-011). */
+    /**
+     * App start: templates if there are none yet, then the inbox re-scan (REQ-APP-011), then new templates
+     * if it is time for them (REQ-APP-003).
+     */
     fun start(): Job = scope.launch {
         dropOrphans()
+        checkState.update { it.copy(at = checkedAt()) }
         publish()
-        if (store.templates().isEmpty()) refreshTemplatesNow()
+        if (store.templates().none { !it.custom }) refreshTemplatesNow()
         rescanNow()
+        refreshIfDue()
     }
 
     /** The process can end after a removal is stored and before [forgetProfile] ran (REQ-APP-040, T4.55). */
@@ -168,19 +182,42 @@ class CaptureService(
     }
 
     /**
-     * Stores a custom Parser Template made on the phone (DEC-014) from its schema v1 [body], replacing
-     * one with the same name; one with errors (REQ-DEV-043) is refused and not stored. The template
-     * editor (and REQ-APP-015's offer to re-read after saving) builds on this.
+     * Stores a custom Parser Template made on the phone (DEC-014) from its schema v1 [body]; one with
+     * errors (REQ-DEV-043) is refused and not stored. [replacing]: the name of the custom template being
+     * edited, which keeps it. Any other template with the name refuses it: Card Bindings and the unparsed
+     * list know a template by its name.
      */
-    suspend fun saveCustomTemplate(body: String): TemplateSchema.Result = withContext(dispatcher) {
-        val result = TemplateSchema.parse(body)
-        if (result is TemplateSchema.Result.Valid) {
-            val id = "custom/" + result.template.name
-            val others = store.templates().filterNot { it.id == id }
-            store.replaceTemplates(others + StoredTemplate(id, bankId = null, version = 1, custom = true, template = result.template))
-            publish()
+    suspend fun saveCustomTemplate(body: String, replacing: String? = null): TemplateSaved = withContext(dispatcher) {
+        val template = when (val r = TemplateSchema.parse(body)) {
+            is TemplateSchema.Result.Valid -> r.template
+            is TemplateSchema.Result.Invalid -> return@withContext TemplateSaved.Invalid(r.errors)
         }
-        result
+        val all = store.templates()
+        if (all.any { it.name == template.name && !(it.custom && it.name == replacing) }) return@withContext TemplateSaved.NameTaken
+        val new = StoredTemplate("custom/" + template.name, bankId = null, version = 1, custom = true, template = template)
+        val at = all.indexOfFirst { it.id == new.id }
+        if (!stored(if (at < 0) all + new else all.toMutableList().also { it[at] = new })) return@withContext TemplateSaved.NotStored
+        log.info("custom_template_saved", "template" to template.name, "new" to (at < 0))
+        TemplateSaved.Ok
+    }
+
+    /** Deletes the custom template [name], unless a Card Binding was set up with it: that one would read nothing any more. */
+    suspend fun deleteCustomTemplate(name: String): TemplateDeleted = withContext(dispatcher) {
+        val users = profiles.profiles.value.filter { p -> p.cardBindings.any { it.templateName == name } }
+        if (users.isNotEmpty()) return@withContext TemplateDeleted.InUse(users.map { it.name })
+        if (!stored(store.templates().filterNot { it.custom && it.name == name })) return@withContext TemplateDeleted.NotStored
+        log.info("custom_template_deleted", "template" to name)
+        TemplateDeleted.Ok
+    }
+
+    private fun stored(templates: List<StoredTemplate>): Boolean = try {
+        store.replaceTemplates(templates)
+        publish()
+        true
+    } catch (e: RuntimeException) {
+        // SQLite's own message holds no value.
+        log.error("templates_not_stored", e)
+        false
     }
 
     /** What a report for [sms] would be if [binding] were the only one; stores and sends nothing (REQ-APP-025). */
@@ -196,6 +233,14 @@ class CaptureService(
     fun refreshTemplates(): Job = scope.launch {
         refreshTemplatesNow()
         publish()
+    }
+
+    /**
+     * REQ-APP-003: new official templates by themselves, once a day. Asked whenever the app wakes: at its
+     * start, when it is opened, and in each send job.
+     */
+    fun refreshTemplatesIfDue(): Job = scope.launch {
+        if (refreshIfDue()) publish()
     }
 
     /** «واریز نیست، حذفش کن»: the user says it isn't a deposit. */
@@ -219,7 +264,31 @@ class CaptureService(
     /** Waits until everything queued before this call is done. */
     suspend fun idle() = withContext(dispatcher) {}
 
+    private suspend fun refreshIfDue(): Boolean {
+        val now = clock()
+        // One in the future: the phone's clock was set back since.
+        fun older(at: Instant?, than: Duration) = at == null || at.isAfter(now) || Duration.between(at, now) >= than
+        if (checkState.value.running || !older(checkState.value.at, TEMPLATES_EVERY) || !older(templatesTriedAt, TEMPLATES_RETRY)) return false
+        refreshTemplatesNow()
+        return true
+    }
+
     private suspend fun refreshTemplatesNow() {
+        templatesTriedAt = clock()
+        checkState.update { it.copy(running = true) }
+        var done = false
+        try {
+            done = fetchTemplates()
+        } finally {
+            if (done) store.setMeta(CaptureStore.KEY_TEMPLATES_CHECKED, clock().toEpochMilli().toString())
+            checkState.value = TemplatesCheck(checkedAt(), running = false, failed = !done)
+        }
+    }
+
+    private fun checkedAt(): Instant? = store.meta(CaptureStore.KEY_TEMPLATES_CHECKED)?.toLongOrNull()?.let(Instant::ofEpochMilli)
+
+    /** False: no answer that could be used. */
+    private suspend fun fetchTemplates(): Boolean {
         val since = store.meta(CaptureStore.KEY_TEMPLATES_SINCE)?.let(Instant::parse)
         when (val r = deviceApi.parserTemplates(since)) {
             is ApiResult.Ok -> {
@@ -227,12 +296,14 @@ class CaptureService(
                 store.replaceTemplates(applied.templates)
                 store.setMeta(CaptureStore.KEY_TEMPLATES_SINCE, applied.since.toString())
                 log.info("templates_refreshed", "items" to r.value.items.size, "stored" to applied.templates.size, "rejected" to applied.rejected.size)
+                return true
             }
             is ApiResult.Error -> log.warn("templates_refresh_failed", "http" to r.httpStatus, "code" to r.code)
             is ApiResult.Unreachable -> log.warn("templates_refresh_failed", "reason" to "unreachable")
             // Parser Templates take no credential (REQ-DEV-004); only a DeviceApi that asks for one gets here.
             ApiResult.NoCredential -> log.warn("templates_refresh_failed", "reason" to "no_credential")
         }
+        return false
     }
 
     private fun rescanNow() {
@@ -329,10 +400,37 @@ class CaptureService(
 
         private val RECENT: Duration = Duration.ofDays(30)
 
+        private val TEMPLATES_EVERY: Duration = Duration.ofDays(1)
+
+        /** After a refresh that failed. */
+        private val TEMPLATES_RETRY: Duration = Duration.ofHours(1)
+
         /** SHA-256 of the normalized sender and the text; the text itself is not stored for it. */
         fun fingerprint(sms: IncomingSms): String {
             val d = MessageDigest.getInstance("SHA-256").digest((Normalizer.normalizeSender(sms.sender) + "\n" + sms.body).toByteArray())
             return d.joinToString("") { "%02x".format(it) }
         }
     }
+}
+
+/** The official templates' last refresh: [at] the last one that got an answer, [failed] whether the last try did not. */
+data class TemplatesCheck(val at: Instant? = null, val running: Boolean = false, val failed: Boolean = false)
+
+sealed interface TemplateSaved {
+    data object Ok : TemplateSaved
+
+    data class Invalid(val errors: List<TemplateSchema.Error>) : TemplateSaved
+
+    data object NameTaken : TemplateSaved
+
+    data object NotStored : TemplateSaved
+}
+
+sealed interface TemplateDeleted {
+    data object Ok : TemplateDeleted
+
+    /** [profiles]: the names of those whose Card Bindings were set up with it. */
+    data class InUse(val profiles: List<String>) : TemplateDeleted
+
+    data object NotStored : TemplateDeleted
 }

@@ -63,7 +63,15 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.unit.LayoutDirection
 import io.github.asancart.android.core.capture.UnparsedReason
 import io.github.asancart.android.core.capture.UnparsedSms
+import io.github.asancart.android.capture.TemplateSaved
+import io.github.asancart.android.capture.TemplatesCheck
+import io.github.asancart.android.core.template.CustomTemplateForm
 import io.github.asancart.android.ui.MainShell
+import io.github.asancart.android.ui.templates.RereadOffer
+import io.github.asancart.android.ui.templates.TemplateEditActions
+import io.github.asancart.android.ui.templates.TemplateEditScreen
+import io.github.asancart.android.ui.templates.TemplateTrial
+import io.github.asancart.android.ui.templates.TemplatesScreen
 import io.github.asancart.android.ui.activity.ActivityScreen
 import io.github.asancart.android.ui.activity.ActivityTab
 import io.github.asancart.android.ui.activity.UnparsedDetailScreen
@@ -281,6 +289,31 @@ class ScreenshotTest {
         val p = card(listening, enabled = true, queue = 2, error = SendError.Answer(503, "HTTP_ERROR", ""))
         HomeScreen(HomeUiState(listOf(p, card(listening.copy(id = "2", name = "شعبه دو"), enabled = true, repairs = mapOf(listen to BindingRepair.CARD_GONE)).copy(signalError = SendError.Answer(503, "HTTP_ERROR", "")))), 0, HomeActions(), { _, _ -> }, now = now)
     }
+
+    // T4.51: the Templates tab and the editor of custom templates.
+    private val mine = StoredTemplate("custom/my-melli-transfer", null, 1, true, ParserTemplate(name = "my-melli-transfer", senderPatterns = listOf("700717", "+98700717"), pattern = "^بانک ملی ایران\\nانتقال:(?<amount>[\\d,]+)\\+\\nحساب:\\d+\\nمانده:[\\d,]+\\n\\d+-\\d+:\\d+$", direction = Direction.Fixed(true), priority = 50))
+
+    @Composable
+    private fun Edit(form: CustomTemplateForm, tries: Int = 0, closed: Boolean = false, refused: TemplateSaved? = null) =
+        TemplateEditScreen(isNew = tries > 0, form, TemplateTrial.of(form, if (closed) emptyList() else listOf(bankSms, samples[0].sms), null), tries, closed, refused, false, TemplateEditActions())
+
+    @Test @Config(qualifiers = "fa-rIR-ldrtl-w360dp-h1100dp-port-xhdpi")
+    fun templatesOwnBank() = shoots("templates-own") {
+        TemplatesScreen(templates + official("saderat-account", "saderat", "x") + mine, TemplatesCheck(now.minusSeconds(3600)), listOf(paired.copy(connection = connection.copy(cards = connection.cards.take(1)))), {}, {}, {}, now)
+    }
+
+    @Test @Config(qualifiers = "fa-rIR-ldrtl-w360dp-h1100dp-port-xhdpi")
+    fun templatesNoCards() = shoots("templates-failed") { TemplatesScreen(templates, TemplatesCheck(now.minusSeconds(26 * 3600), failed = true), listOf(unpaired), {}, {}, {}, now) }
+
+    @Test @Config(qualifiers = "fa-rIR-ldrtl-w360dp-h2300dp-port-xhdpi")
+    fun templateEdit() = shoots("template-edit") { Edit(CustomTemplateForm.of(mine.template)) }
+
+    @Test @Config(qualifiers = "fa-rIR-ldrtl-w360dp-h2300dp-port-xhdpi")
+    fun templateErrors() = shoots("template-errors") { Edit(CustomTemplateForm.from("700717", bankSms.body).copy(mode = CustomTemplateForm.Mode.KEYWORD, priority = "x"), tries = 1) }
+
+    @Test fun templateTop() = shoots("template-top") { Edit(CustomTemplateForm.from("700717", bankSms.body).copy(name = "melli-account"), tries = 1, closed = true, refused = TemplateSaved.NameTaken) }
+
+    @Test fun templateReread() = shoots("template-reread") { RereadOffer(3, {}, {}) }
 
     @Test fun unparsedOtherBank() = shoots("unparsed-other-bank") { UnparsedDetailScreen(samples[0].copy(reason = UnparsedReason.OTHER_BANK, reportId = "r"), {}, {}, {}) }
 

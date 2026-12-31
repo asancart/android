@@ -394,7 +394,7 @@ class CaptureStore(context: Context, name: String? = "capture.db") : SQLiteOpenH
         try {
             db.delete("templates", null, null)
             list.forEachIndexed { i, t ->
-                db.insert("templates", null, ContentValues().apply {
+                db.insertOrThrow("templates", null, ContentValues().apply {
                     put("id", t.id)
                     put("position", i)
                     put("bank_id", t.bankId)
@@ -445,6 +445,9 @@ class CaptureStore(context: Context, name: String? = "capture.db") : SQLiteOpenH
         /** Followed by the Profile's id: the revoked time the user was notified of (T4.49). */
         const val KEY_REVOKED_TOLD = "revoked_told:"
         const val KEY_TEMPLATES_SINCE = "templates_since"
+
+        /** The phone's time of the last answer; [KEY_TEMPLATES_SINCE] is the target's. */
+        const val KEY_TEMPLATES_CHECKED = "templates_checked"
     }
 }
 

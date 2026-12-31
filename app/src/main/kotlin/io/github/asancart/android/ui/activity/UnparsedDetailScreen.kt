@@ -39,11 +39,11 @@ import io.github.asancart.android.ui.theme.Tone
 
 /**
  * Unparsed SMS (design screen 13, C10): the text, which stays on the phone, the reason in plain
- * words, the templates tried, and what to do. Re-read and dismiss are REQ-APP-015; making a custom
- * template from the SMS comes with the template editor.
+ * words, the templates tried, and what to do: re-read and dismiss (REQ-APP-015), or a custom template
+ * made from it (DEC-014).
  */
 @Composable
-fun UnparsedDetailScreen(u: UnparsedSms, onBack: () -> Unit, onReread: () -> Unit, onDismiss: () -> Unit) {
+fun UnparsedDetailScreen(u: UnparsedSms, onBack: () -> Unit, onReread: () -> Unit, onDismiss: () -> Unit, onMakeTemplate: () -> Unit = {}) {
     // The SMS with its balance: not in the app switcher, not in a screenshot.
     SecureScreen()
     val c = AcTheme.colors
@@ -82,6 +82,8 @@ fun UnparsedDetailScreen(u: UnparsedSms, onBack: () -> Unit, onReread: () -> Uni
             SectionTitle(stringResource(R.string.unparsed_what_now))
             ListGroup {
                 Action(R.drawable.ic_refresh, Tone.NEUTRAL, stringResource(R.string.unparsed_reread), stringResource(R.string.unparsed_reread_sub), divider = false, onClick = onReread)
+                // Read already, only by a bank's template that isn't the Card's: another template is no help.
+                if (u.reportId == null) Action(R.drawable.ic_doc, Tone.NEUTRAL, stringResource(R.string.unparsed_make_template), stringResource(R.string.unparsed_make_template_sub), divider = true, onClick = onMakeTemplate)
                 Action(R.drawable.ic_trash, Tone.BAD, stringResource(R.string.unparsed_dismiss), null, divider = true, onClick = onDismiss)
             }
         }
