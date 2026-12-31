@@ -162,7 +162,7 @@ class ReportSenderTest {
         sender(q, SendAccess.Ready(t.api, "dev1", revoked = false)).flush("p")
         assertEquals(listOf(listOf(report(1).clientReportId)), t.batches)
 
-        for ((status, tries) in listOf(429 to 0, 503 to 0, 401 to 0, 500 to 1, 502 to 1, 0 to 1)) {
+        for ((status, tries) in listOf(401 to 0, 422 to 0, 429 to 1, 408 to 1, 500 to 1, 502 to 1, 503 to 1, 0 to 1)) {
             val m = MemoryQueue().apply { items["p"] = mutableListOf(report(1)) }
             val answer: ApiResult<List<ReportResult>> = if (status == 0) ApiResult.Unreachable("timeout") else ApiResult.Error(status, "X", "")
             sender(m, SendAccess.Ready(Target({ answer }).api, "dev1", revoked = false)).flush("p")

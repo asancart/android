@@ -114,8 +114,7 @@ class ReportSender(
                     }
                 }
                 is ApiResult.Error -> {
-                    // A 5xx other than 503 can come after the target took them.
-                    if (r.httpStatus in 400..499 || r.httpStatus == 503) attempt { store.notTaken(batch) }
+                    if (r.httpStatus in NOT_TAKEN) attempt { store.notTaken(batch) }
                     if (r.unauthorized) {
                         onUnauthorized(profileId, a.deviceId)
                         return stopped(profileId, Flush.Stop.REVOKED, sent)
@@ -147,6 +146,13 @@ class ReportSender(
     }
 
     companion object {
+        /**
+         * Answers that refuse the whole request, so nothing of it was taken. Not a 429: a target that cuts a
+         * long batch answers it after it stored the first items (REQ-DEV-036). Nor a 408 or 5xx, which a proxy
+         * can send while the target goes on.
+         */
+        private val NOT_TAKEN = setOf(400, 401, 403, 404, 413, 415, 422)
+
         /** REQ-DEV-002: 1..100 items a request. */
         const val BATCH = 100
 
