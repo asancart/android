@@ -13,6 +13,8 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -21,6 +23,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -140,8 +143,13 @@ private fun Viewfinder(target: ApiTarget, camera: QrCamera, onFailed: () -> Unit
     var wrong by remember { mutableStateOf<PairingQr.Result?>(null) }
     var done by remember { mutableStateOf(false) }
     val about = stringResource(R.string.scan_about)
+    // On a small phone the picture ends below the edge, and the message under it starts there.
+    val picture = remember { BringIntoViewRequester() }
+    val message = remember { BringIntoViewRequester() }
+    LaunchedEffect(Unit) { picture.show() }
+    LaunchedEffect(wrong) { if (wrong != null) message.show() }
     Box(
-        Modifier.widthIn(max = 320.dp).fillMaxWidth().aspectRatio(1f).clip(AcShapes.lg).background(c.surface2).semantics { contentDescription = about },
+        Modifier.bringIntoViewRequester(picture).widthIn(max = 320.dp).fillMaxWidth().aspectRatio(1f).clip(AcShapes.lg).background(c.surface2).semantics { contentDescription = about },
     ) {
         camera(
             Modifier.fillMaxSize(),
@@ -168,8 +176,14 @@ private fun Viewfinder(target: ApiTarget, camera: QrCamera, onFailed: () -> Unit
     if (hint == null) {
         Text(stringResource(R.string.scan_hint), style = AcTheme.type.small, color = c.muted, textAlign = TextAlign.Center)
     } else {
-        AcBanner(R.drawable.ic_info, stringResource(R.string.scan_wrong), Modifier.announced(), tone = Tone.WARN, body = hint)
+        AcBanner(R.drawable.ic_info, stringResource(R.string.scan_wrong), Modifier.bringIntoViewRequester(message).announced(), tone = Tone.WARN, body = hint)
     }
+}
+
+/** Scrolls only as far as needed; not at all when it is in view. A new part of the screen has its place after one frame. */
+private suspend fun BringIntoViewRequester.show() {
+    withFrameNanos { }
+    bringIntoView()
 }
 
 /** `.vf .frame`: the four corners the code goes between. */

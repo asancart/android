@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -36,6 +37,8 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import kotlin.math.roundToInt
 
 /** T4.21: pairing by the dashboard's QR code (REQ-APP-023). The camera is a stand-in; PairingQrTest reads real pictures. */
 @RunWith(RobolectricTestRunner::class)
@@ -152,6 +155,39 @@ class QrScanTest {
         rule.runOnUiThread { see!!(payload()) }
         rule.waitUntil(10_000) { paired == 1 }
         assertEquals(1, pairs.size)
+    }
+
+    /** How much of it is out of view, in pixels. */
+    private fun SemanticsNodeInteraction.hidden() = fetchSemanticsNode().let { it.size.height - it.boundsInRoot.height.roundToInt() }
+
+    private val picture get() = rule.onNodeWithContentDescription(text(R.string.scan_about))
+    private val message get() = rule.onNodeWithText(text(R.string.scan_not_pairing))
+
+    /** T4.66. 320 x 533 dp, less the bars of the system, which a test doesn't have. */
+    @Test @Config(qualifiers = "fa-rIR-ldrtl-w320dp-h485dp-port-hdpi")
+    fun onASmallPhoneThePictureAndThenTheMessageComeIntoView() {
+        open(granted = true)
+        rule.onNodeWithText(text(R.string.scan_button)).performScrollTo().performClick()
+        await(R.string.scan_hint)
+        rule.waitUntil(5_000) { picture.hidden() == 0 }
+        rule.runOnUiThread { see!!("https://example.org") }
+        await(R.string.scan_not_pairing)
+        rule.waitUntil(5_000) { message.hidden() == 0 }
+    }
+
+    @Test @Config(qualifiers = "fa-rIR-ldrtl-w360dp-h640dp-port-xhdpi")
+    fun whereAllOfItFitsNothingMoves() {
+        open(granted = true)
+        val top = { rule.onNodeWithText(text(R.string.pair_intro_platform_scan)).fetchSemanticsNode().positionInRoot }
+        val before = top()
+        tap(R.string.scan_button)
+        await(R.string.scan_hint)
+        rule.waitForIdle()
+        rule.runOnUiThread { see!!("https://example.org") }
+        await(R.string.scan_not_pairing)
+        rule.waitForIdle()
+        assertEquals(listOf(0, 0), listOf(picture.hidden(), message.hidden()))
+        assertEquals(before, top())
     }
 
     @Test
