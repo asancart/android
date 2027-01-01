@@ -248,8 +248,7 @@ class CaptureServiceTest {
         )
         profiles.update("p1") { moved }
         api.ready = true
-        s.sync { }
-        s.sync { }
+        s.sync { refreshQueueSizes() }
         val id = s.unparsed.value.single().id
         assertEquals(UnparsedReason.OTHER_SHOP to false, s.unparsed.value.single().let { it.reason to it.waits })
         s.sync { reread(id) }
@@ -267,8 +266,7 @@ class CaptureServiceTest {
         assertEquals(1, store.pending("p1").size)
 
         profiles.update("p1") { first }
-        s.sync { }
-        s.sync { }
+        s.sync { refreshQueueSizes() }
         assertTrue("the reason it had is back", s.unparsed.value.any { it.id == id && it.reason == reason })
         s.sync { reread(id) }
         assertEquals(listOf(first.cardBindings.first().cardKeys), store.pending("p1").map { it.cardKeys })
