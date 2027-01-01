@@ -39,6 +39,8 @@ class ProfileTasks(
     private val journal: PairJournal,
     private val events: EventSink = EventSink { _, _ -> },
     private val clock: () -> Instant = Instant::now,
+    /** Before a Profile is paired again: what waits is noted for the Shop it has now. False: the phone can't store that, and nothing is sent. */
+    private val beforePair: (Profile) -> Boolean = { true },
 ) {
     private val pairs = MutableStateFlow<Map<String, PairState>>(emptyMap())
     private val removals = MutableStateFlow<Map<String, RemoveState>>(emptyMap())
@@ -82,7 +84,7 @@ class ProfileTasks(
             val unpairOld = connections.oldPairing(profile)
             var sent = false
             val result = try {
-                sent = journal.put(profileId, PairJournal.Entry(service, before, running))
+                sent = beforePair(profile) && journal.put(profileId, PairJournal.Entry(service, before, running))
                 // Without the note on disk, a lost answer could be forgotten: nothing is sent (qa-91 S3).
                 if (sent) connections.pair(profileId, code, deviceName) else null
             } catch (e: CancellationException) {

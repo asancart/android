@@ -93,8 +93,10 @@ class ProfileConnections(
     /**
      * Pairs [profileId] with its target using the one-time [pairingCode] (REQ-DEV-001). On success the
      * credential is stored, the Profile gets its Shop, Cards and Banks, and a revoked Profile is no
-     * longer revoked: pairing again in the same Profile keeps its Card Bindings (REQ-APP-030). On any
-     * failure the Profile is left as it was.
+     * longer revoked: pairing again with the same Shop keeps its Card Bindings (REQ-APP-030). Those of
+     * another Shop name Cards the new one doesn't have, and would report each deposit to the wrong one:
+     * they go, and the Profile is off until it has one again (REQ-APP-027). On any failure the Profile is
+     * left as it was.
      *
      * No Pair is sent while the credential store can't save ([ErrorCode.CREDENTIAL_STORE_UNAVAILABLE],
      * status [ApiResult.Error.NO_REQUEST]). When storing still fails after the target paired, the new
@@ -119,7 +121,7 @@ class ProfileConnections(
                 if (!put(profile, paired.deviceId, paired.deviceCredential)) return@locked undoPair(profile, paired.deviceCredential)
                 val connection = Connection(paired.deviceId, deviceName, paired.shop, paired.cards, paired.banks)
                 val updated = try {
-                    profiles.update(profileId) { it.copy(connection = connection) }
+                    profiles.update(profileId) { it.pairedWith(connection) }
                 } catch (e: Exception) {
                     // Storage full (T4.22). A Pair needs a Profile without a working credential, so none is lost here.
                     events.event("profile_not_stored", "profile_id" to profileId, "reason" to e.javaClass.simpleName)
@@ -143,6 +145,16 @@ class ProfileConnections(
                 ApiResult.NoCredential
             }
         }
+    }
+
+    private fun Profile.pairedWith(new: Connection): Profile {
+        val before = connection
+        if (before == null || before.shop.id == new.shop.id) return copy(connection = new)
+        val here = new.cards.map { it.cardKey }.toSet()
+        val left = cardBindings.mapNotNull { b -> b.cardKeys.filter { it in here }.ifEmpty { null }?.let { b.copy(cardKeys = it) } }
+        events.event("paired_with_another_shop", "profile_id" to id, "bindings_dropped" to cardBindings.size - left.size)
+        val on = enabled && left.isNotEmpty()
+        return copy(connection = new, cardBindings = left, enabled = on, enabledAt = enabledAt.takeIf { on })
     }
 
     /**

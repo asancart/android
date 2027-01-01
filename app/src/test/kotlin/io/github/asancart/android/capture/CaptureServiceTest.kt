@@ -198,6 +198,35 @@ class CaptureServiceTest {
         assertEquals(setOf("p1", "p3"), s.queueSizes.value.keys)
     }
 
+    /** A report waits for the Shop it was read for; paired with another one, its SMS is in the list, says so, and isn't read again for the new one. */
+    @Test
+    fun aDepositThatWaitsForAnotherShopIsListedAndNotReadAgain() {
+        val store = CaptureStore(context, null, shopOf = { id -> profiles.profiles.value.firstOrNull { it.id == id }?.connection?.shop?.id })
+        val s = service(store)
+        s.sync { start(); onReceived(listOf(IncomingSms("700717", deposit, t0), IncomingSms("700717", unknown, t0))) }
+        val own = profiles.profiles.value.single().connection!!.shop
+        val report = store.pending("p1").single()
+        assertEquals(listOf(UnparsedReason.NO_TEMPLATE_MATCHED), s.unparsed.value.map { it.reason })
+        profiles.update("p1") { it.copy(connection = it.connection!!.copy(shop = ShopRef("other", "another"))) }
+        s.sync { }
+        s.sync { }
+        val held = s.unparsed.value.single { it.reason == UnparsedReason.OTHER_SHOP }
+        assertEquals(deposit to own.name, held.body to held.shop)
+        assertEquals(mapOf("p1" to listOf(own.name to 1)), s.waiting.value)
+        s.sync { reread(held.id) }
+        s.sync { reread() }
+        assertEquals("nothing for the new Shop", emptyList<Any>(), store.pending("p1"))
+        profiles.update("p1") { it.copy(connection = it.connection!!.copy(shop = own)) }
+        s.sync { }
+        s.sync { }
+        assertEquals("the same one, under its own id", listOf(report), store.pending("p1"))
+        assertTrue(s.unparsed.value.none { it.reason == UnparsedReason.OTHER_SHOP })
+        // The user can take it off the list, and its report with it.
+        profiles.update("p1") { it.copy(connection = it.connection!!.copy(shop = ShopRef("other", "another"))) }
+        s.sync { dismiss(held) }
+        assertEquals(emptyMap<String, Any>(), store.waitingByShop())
+    }
+
     /** T4.68: the file is all that says whom a waiting deposit was for. */
     @Test
     fun aProfileFileThatCouldNotBeReadGoesOnlyWhenNothingWaitsForItsProfiles() {
@@ -603,7 +632,7 @@ class CaptureServiceTest {
         val api = object : DeviceApi by StubDeviceApi() {
             override suspend fun submitReports(reports: List<TransferReport>) = answer(reports)
         }
-        ReportSender(this@send, { SendAccess.Ready(api, sample.connection!!.deviceId, revoked = false) }, { _, _ -> }, clock = { t0 }).flush("p1")
+        ReportSender(this@send, { SendAccess.Ready(api, sample.connection!!.deviceId, revoked = false, shopId = sample.connection!!.shop.id) }, { _, _ -> }, clock = { t0 }).flush("p1")
     }
 
     private fun accepted(reports: List<TransferReport>) = ApiResult.Ok(reports.map { ReportResult(it.clientReportId, ReportResult.Outcome.ACCEPTED, null) })

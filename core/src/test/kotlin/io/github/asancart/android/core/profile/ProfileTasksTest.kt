@@ -134,6 +134,23 @@ class ProfileTasksTest {
     }
 
     @Test
+    fun `what waits is noted for its Shop before the Pair, and without that none is sent`() = runTest {
+        val p = repo.ensureDefaultProfile("main")
+        val asked = mutableListOf<Profile>()
+        var ok = false
+        val t = ProfileTasks(CoroutineScope(StandardTestDispatcher(testScheduler) + Job()), repo, connections(), journal, clock = { now }, beforePair = { asked += it; ok })
+        t.pair(p.id, "K7QM-2XP4", "Galaxy")
+        advanceUntilIdle()
+        assertEquals(PairFailure.PhoneStorage, t.failure(p.id))
+        assertFalse(repo.profiles.value.single().paired)
+        ok = true
+        t.pair(p.id, "K7QM-2XP4", "Galaxy")
+        advanceUntilIdle()
+        assertTrue(repo.profiles.value.single().paired)
+        assertEquals(listOf(false, false), asked.map { it.paired })
+    }
+
+    @Test
     fun `an answer that never came leaves a Device the user is told of, until paired and checked`() = runTest {
         val p = repo.ensureDefaultProfile("main")
         val t = tasks()

@@ -19,6 +19,8 @@ data class UnparsedSms(
     val templatesTried: List<String>,
     /** The Transfer Report that went out for it all the same ([CaptureDecision.Report.doubt]), if any. */
     val reportId: String? = null,
+    /** The name of the Shop its report waits for ([UnparsedReason.OTHER_SHOP]). */
+    val shop: String? = null,
 ) {
     val sms: IncomingSms get() = IncomingSms(sender, body, receivedAt)
 

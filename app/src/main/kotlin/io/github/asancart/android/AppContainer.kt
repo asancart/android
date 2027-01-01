@@ -77,7 +77,7 @@ class AppContainer(
      * SMS capture: receiver, inbox re-scan, unparsed list, outgoing queue (REQ-APP-010..017). The
      * official Parser Templates come from the Platform (REQ-DEV-004, no credential).
      */
-    val captureStore = CaptureStore(app)
+    val captureStore = CaptureStore(app, shopOf = { id -> profileFile.profiles.value.firstOrNull { it.id == id }?.connection?.shop?.id })
 
     val capture = CaptureService(captureStore, profiles, inbox ?: AndroidInbox(app, smsPermissions), this.deviceApiFor(platform, null), log)
 
@@ -108,6 +108,15 @@ class AppContainer(
         connections = connections,
         journal = PrefsPairJournal.of(app),
         events = { name, fields -> log.info(name, *fields) },
+        beforePair = { p ->
+            try {
+                p.connection?.let { captureStore.noteShop(p.id, it.shop) }
+                true
+            } catch (e: RuntimeException) {
+                log.error("shops_not_noted", e)
+                false
+            }
+        },
     )
 
     private val revokeNotifier = RevokeNotifier(app)

@@ -2,6 +2,8 @@ package io.github.asancart.android.sending
 
 import io.github.asancart.android.capture.CaptureStore
 import io.github.asancart.android.capture.ProfileSendState
+import io.github.asancart.android.core.capture.UnparsedReason
+import io.github.asancart.android.core.capture.UnparsedSms
 import io.github.asancart.android.core.deviceapi.ApiResult
 import io.github.asancart.android.core.deviceapi.Bank
 import io.github.asancart.android.core.deviceapi.Card
@@ -595,7 +597,7 @@ class SendingServiceTest {
         service(store).runDue()
         assertEquals(listOf(listOf(report(1).clientReportId, report(2).clientReportId)), api.batches)
         assertEquals(setOf(report(1).clientReportId, report(2).clientReportId), store.sent().map { it.clientReportId }.toSet())
-        assertEquals(7, store.readableDatabase.version)
+        assertEquals(8, store.readableDatabase.version)
         store.close()
         context.deleteDatabase("t44-v2a.db")
     }
@@ -613,7 +615,7 @@ class SendingServiceTest {
 
         api.reportsAnswer = null
         val again = CaptureStore(context, "t44-v2b.db")
-        assertEquals(7, again.readableDatabase.version)
+        assertEquals(8, again.readableDatabase.version)
         assertEquals(waiting, again.profileStates()["p1"])
         val s = service(again)
         pass(29)
@@ -1222,7 +1224,7 @@ class SendingServiceTest {
         assertEquals(io.github.asancart.android.capture.Arrival.KNOWN, store.arrival("fp", now, 1000, 5))
         assertEquals(3 to now, store.profileStates()["p1"]!!.let { it.queue.failures to it.lastSmsAt })
         assertEquals("5", store.meta(CaptureStore.KEY_INBOX_LAST_ID))
-        assertEquals(7, store.readableDatabase.version)
+        assertEquals(8, store.readableDatabase.version)
         val s = service(store)
         s.run()
         assertEquals(listOf(full[0]), api.reports)
@@ -1233,5 +1235,153 @@ class SendingServiceTest {
         assertEquals(2, store.sent().size)
         store.close()
         context.deleteDatabase("t473-v6.db")
+    }
+
+    // A deposit that waits is for the Shop it was read for, whomever the Profile is paired with later
+
+    private val first = ShopRef("s", "shop")
+    private val second = ShopRef("s2", "another")
+
+    private fun shopStore(name: String? = null) = CaptureStore(context, name, shopOf = { id -> profiles.profiles.value.firstOrNull { it.id == id }?.connection?.shop?.id })
+
+    /** A report as the capture queues it, with its SMS. */
+    private fun CaptureStore.capture(i: Int, shop: ShopRef? = first, profile: String = "p1") = inTransaction {
+        enqueue(profile, report(i), now, shop)
+        insertUnparsed(UnparsedSms("sms-$profile-$i", profile, "700717", "text $i", now, UnparsedReason.REFUSED, "melli-account", emptyList(), report(i).clientReportId))
+    }
+
+    /** Paired again, as a new Device. */
+    private fun pairedWith(shop: ShopRef, device: String) {
+        profiles.update("p1") { it.copy(connection = it.connection!!.copy(deviceId = device, shop = shop, revokedAt = null)) }
+        credentials.put("p1", target.baseUrl, device, "dvc_$device")
+    }
+
+    private fun CaptureStore.listed() = unparsed().map { Triple(it.id, it.reason, it.shop) }
+
+    @Test
+    fun aWaitingDepositGoesToItsOwnShopOnly() = runBlocking<Unit> {
+        context.deleteDatabase("wait.db")
+        var store = shopStore("wait.db")
+        store.capture(1)
+        api.reportsAnswer = { ApiResult.Error(503, ErrorCode.HTTP_ERROR, "") }
+        service(store).run()
+        assertEquals(emptyList<Any>(), store.listed())
+        api.batches.clear()
+        api.reportsAnswer = accept
+
+        pairedWith(second, "dev2")
+        pass(3600)
+        service(store).run()
+        // And after a restart.
+        store.close()
+        store = shopStore("wait.db")
+        pass(3600)
+        var s = service(store)
+        s.run()
+        assertEquals(emptyList<Any>(), api.batches)
+        assertEquals(listOf(Triple("sms-p1-1", UnparsedReason.OTHER_SHOP, "shop")), store.listed())
+        assertEquals("it isn't in this Shop's queue", 0 to emptyMap<String, Int>(), store.pendingCount("p1") to store.pendingCounts())
+        assertEquals(emptyList<Any>(), s.queued.value)
+        assertTrue("nothing wakes the app for it again and again", jobs.wakes.last()!! > SendingService.GUARD)
+        assertEquals(mapOf("p1" to listOf("shop" to 1)), store.waitingByShop())
+        // The new Shop's own go as always.
+        store.capture(2, second)
+        s.run()
+        assertEquals(listOf(ids(2)), api.batches)
+        assertEquals(0, api.beats.last().queueLength)
+        assertEquals(1, store.listed().size)
+
+        // Back with the first one, again as a new Device: it goes, once, and its SMS with it.
+        api.batches.clear()
+        pairedWith(first, "dev3")
+        s = service(store)
+        s.run()
+        s.run()
+        assertEquals(listOf(ids(1)), api.batches)
+        assertEquals(emptyList<Any>(), store.listed())
+        assertEquals(emptyMap<String, Any>(), store.waitingByShop())
+        store.close()
+        context.deleteDatabase("wait.db")
+    }
+
+    @Test
+    fun pairedAgainWithTheSameShopNothingChanges() = runBlocking<Unit> {
+        val store = shopStore()
+        store.capture(1)
+        api.reportsAnswer = { ApiResult.Error(401, ErrorCode.UNAUTHORIZED, "") }
+        val s = service(store)
+        s.run()
+        assertEquals(1, store.pendingCount("p1"))
+        api.batches.clear()
+        api.reportsAnswer = accept
+        // The Shop may have got another name meanwhile.
+        pairedWith(first.copy(name = "renamed"), "dev2")
+        assertEquals(emptyList<Any>(), store.listed())
+        s.run()
+        assertEquals(listOf(ids(1)), api.batches)
+        assertEquals(0, store.pendingCount("p1"))
+    }
+
+    @Test
+    fun aFullDiskSendsAWaitingDepositToNoOtherShopEither() = runBlocking<Unit> {
+        val store = shopStore()
+        store.capture(1)
+        for (on in listOf("UPDATE", "DELETE")) store.writableDatabase.execSQL("CREATE TRIGGER full_$on BEFORE $on ON outgoing BEGIN SELECT RAISE(ABORT, 'full'); END")
+        pairedWith(second, "dev2")
+        // The last guard by itself, as if the Profile changed between the query and the call.
+        assertEquals(emptyList<Any>(), store.trying(listOf(report(1)), second.id))
+        assertEquals(listOf(report(1)), store.trying(listOf(report(1)), first.id))
+        val s = service(store)
+        s.run()
+        assertEquals(emptyList<Any>(), api.batches)
+        pairedWith(first, "dev3")
+        s.run()
+        assertEquals(listOf(ids(1)), api.batches)
+    }
+
+    @Test
+    fun anotherProfileOfTheFirstShopIsNotTouchedAndTakesNothingOver() = runBlocking<Unit> {
+        val store = shopStore()
+        profiles.save(profiles.profiles.value.single().copy(id = "p2", name = "p2"))
+        credentials.put("p2", target.baseUrl, "dev1", "dvc_two")
+        store.capture(1)
+        store.capture(2, profile = "p2")
+        pairedWith(second, "dev2")
+        service(store).run()
+        assertEquals(listOf(ids(2)), api.batches)
+        assertEquals(listOf("sms-p1-1"), store.unparsed().map { it.id })
+    }
+
+    /** Version 7 didn't note the Shop: what waits counts as for the one the Profile has at the update. */
+    @Test
+    fun whatWaitedBeforeTheUpdateIsForTheShopOfThen() = runBlocking<Unit> {
+        context.deleteDatabase("wait-v7.db")
+        val old = CaptureStore(context, "wait-v7.db")
+        old.capture(1, shop = null)
+        old.writableDatabase.execSQL("CREATE TABLE o7 AS SELECT client_report_id, profile_id, card_keys, amount, sms_time, reference, created_at, bank_id, tries, again_shop FROM outgoing")
+        old.writableDatabase.execSQL("DROP TABLE outgoing")
+        old.writableDatabase.execSQL(
+            "CREATE TABLE outgoing (client_report_id TEXT PRIMARY KEY, profile_id TEXT NOT NULL, card_keys TEXT NOT NULL, amount INTEGER NOT NULL, sms_time INTEGER NOT NULL, " +
+                "reference TEXT, created_at INTEGER NOT NULL, bank_id TEXT, tries INTEGER NOT NULL DEFAULT 0, again_shop TEXT)",
+        )
+        old.writableDatabase.execSQL("INSERT INTO outgoing SELECT * FROM o7")
+        old.writableDatabase.execSQL("DROP TABLE o7")
+        old.writableDatabase.version = 7
+        old.close()
+
+        val store = shopStore("wait-v7.db")
+        api.reportsAnswer = { ApiResult.Unreachable("x") }
+        service(store).run()
+        assertEquals(8, store.readableDatabase.version)
+        assertEquals(mapOf("p1" to listOf("shop" to 1)), store.waitingByShop())
+        api.batches.clear()
+        api.reportsAnswer = accept
+        pairedWith(second, "dev2")
+        pass(3600)
+        service(store).run()
+        assertEquals(emptyList<Any>(), api.batches)
+        assertEquals(listOf(Triple("sms-p1-1", UnparsedReason.OTHER_SHOP, "shop")), store.listed())
+        store.close()
+        context.deleteDatabase("wait-v7.db")
     }
 }

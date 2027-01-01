@@ -512,6 +512,21 @@ class SetupFlowTest {
         rule.onAllNodes(arrived).assertCountEquals(0)
     }
 
+    /** Whom a code is of is known only once it is used, so the page says beforehand what becomes of the deposits that wait. */
+    @Test
+    fun pairingAgainSaysFirstWhatWaitsForWhichShop() {
+        pairedOnProfileScreen()
+        val shop = profile.connection!!.shop
+        container.captureStore.enqueue(profile.id, io.github.asancart.android.core.queue.TransferReport("00000000-0000-4000-8000-000000000001", listOf("k"), 5_000, java.time.Instant.now()), java.time.Instant.now(), shop)
+        container.connections.markRevoked(profile.id)
+        container.capture.refreshQueueSizes()
+        await(R.string.profile_revoked_title)
+        back()
+        tap(R.string.profile_reconnect)
+        await(R.string.pair_waiting_title, "۱", "\u2068${shop.name}\u2069")
+        await(R.string.pair_waiting_body)
+    }
+
     @Test
     fun aRevokedProfileIsConnectedAgainFromHome() {
         pairedOnProfileScreen()
