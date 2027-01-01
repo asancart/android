@@ -5,7 +5,7 @@ import androidx.compose.ui.graphics.Color
 
 /**
  * Asancart colour tokens (C1 "Saffron & Plum"). Values are copied from asancart/frontend
- * `packages/tokens/tokens.json` (commit c381d66); that file is the source of truth (design/brand.md), so
+ * `packages/tokens/tokens.json` (commit 6d3366f); that file is the source of truth (design/brand.md), so
  * update both together. Screens use these tokens only, never literal colours (REQ-BRAND-001).
  *
  * Brand-coloured text uses [primaryText]; [primary] is for fills with [onPrimary] text (REQ-BRAND-002).
@@ -18,6 +18,8 @@ data class AcColors(
     val ink: Color,
     val muted: Color,
     val line: Color,
+    /** The edge of something to type in or press: 3:1 on every background, which [line] isn't (WCAG 1.4.11). */
+    val control: Color,
     val primary: Color,
     val primaryHover: Color,
     val onPrimary: Color,
@@ -41,6 +43,7 @@ val LightAcColors = AcColors(
     ink = Color(0xFF2A1A12),
     muted = Color(0xFF715D54),
     line = Color(0xFFECDFD7),
+    control = Color(0xFF968278),
     primary = Color(0xFFC84C0A),
     primaryHover = Color(0xFFA63E07),
     onPrimary = Color(0xFFFFFFFF),
@@ -65,6 +68,7 @@ val DarkAcColors = AcColors(
     ink = Color(0xFFF7EBE3),
     muted = Color(0xFFB39A8D),
     line = Color(0xFF3E2B21),
+    control = Color(0xFF806859),
     primary = Color(0xFFFF8A3D),
     primaryHover = Color(0xFFFF9D5C),
     onPrimary = Color(0xFF2A1103),

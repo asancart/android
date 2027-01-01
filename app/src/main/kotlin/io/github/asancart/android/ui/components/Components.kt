@@ -47,6 +47,7 @@ import io.github.asancart.android.ui.theme.AcShapes
 import io.github.asancart.android.ui.theme.AcTheme
 import io.github.asancart.android.ui.theme.Tone
 import io.github.asancart.android.ui.theme.mix
+import io.github.asancart.android.ui.theme.pillFill
 import io.github.asancart.android.ui.theme.toneColor
 import io.github.asancart.android.ui.theme.toneFill
 
@@ -95,7 +96,7 @@ fun AcPill(text: String, tone: Tone = Tone.NEUTRAL, dot: Boolean = true) {
     val c = AcTheme.colors
     val fg = c.toneColor(tone)
     Row(
-        modifier = Modifier.heightIn(min = 24.dp).clip(AcShapes.pill).background(c.toneFill(tone)).padding(horizontal = 9.dp),
+        modifier = Modifier.heightIn(min = 24.dp).clip(AcShapes.pill).background(c.pillFill(tone)).padding(horizontal = 9.dp),
         horizontalArrangement = Arrangement.spacedBy(5.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -235,7 +236,7 @@ fun AcButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, k
         ButtonKind.DANGER -> c.bad
     }
     val border = when (kind) {
-        ButtonKind.OUTLINE -> BorderStroke(1.5.dp, c.line)
+        ButtonKind.OUTLINE -> BorderStroke(1.5.dp, c.control)
         ButtonKind.DANGER -> BorderStroke(1.5.dp, c.bad.copy(alpha = 0.4f))
         ButtonKind.TONAL, ButtonKind.TEXT -> null
     }

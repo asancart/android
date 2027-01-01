@@ -75,7 +75,7 @@ fun AcField(
     val colors = OutlinedTextFieldDefaults.colors(
         focusedTextColor = c.ink, unfocusedTextColor = c.ink, errorTextColor = c.ink, disabledTextColor = c.muted,
         focusedContainerColor = c.surface, unfocusedContainerColor = c.surface, errorContainerColor = c.surface, disabledContainerColor = c.surface2,
-        focusedBorderColor = c.primary, unfocusedBorderColor = c.muted.copy(alpha = 0.55f), errorBorderColor = c.bad, disabledBorderColor = c.line,
+        focusedBorderColor = c.primary, unfocusedBorderColor = c.control, errorBorderColor = c.bad, disabledBorderColor = c.line,
         cursorColor = c.primary, errorCursorColor = c.bad,
     )
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(5.dp)) {
