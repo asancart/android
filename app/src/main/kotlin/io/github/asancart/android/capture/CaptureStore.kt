@@ -380,6 +380,10 @@ class CaptureStore(context: Context, name: String? = "capture.db") : SQLiteOpenH
             null,
         ).use { c -> buildSet { while (c.moveToNext()) add(c.getString(0)) } }
 
+    /** Every Profile with a report that wasn't sent or an SMS that wasn't read: what may still become a report. */
+    fun waitingProfileIds(): Set<String> =
+        readableDatabase.rawQuery("SELECT profile_id FROM outgoing UNION SELECT profile_id FROM unparsed", null).use { c -> buildSet { while (c.moveToNext()) add(c.getString(0)) } }
+
     /**
      * A removed Profile's queue and unparsed SMS (REQ-APP-030, REQ-APP-040: the queue goes after the
      * warning). Both in one transaction.

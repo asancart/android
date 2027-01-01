@@ -454,7 +454,7 @@
     <string name="template_senders">فرستنده‌ها</string>
     <string name="template_senders_help">شماره یا نام فرستنده پیامک. چند فرستنده را با ویرگول جدا کنید.</string>
     <string name="template_pattern">الگو (regex)</string>
-    <string name="template_pattern_help">برای کل متن پیامک، از ⁦^⁩ تا ⁦$⁩. به جای رفتن به خط بعد ⁦\\n⁩ بنویسید و مبلغ را در ⁦(?&lt;amount>[\\d,]+)⁩ بگذارید.</string>
+    <string name="template_pattern_help">برای کل متن پیامک، از ⁦^⁩ تا ⁦$⁩. به جای رفتن به خط بعد ⁦\\n⁩ بنویسید و مبلغ را در ⁦(?&lt;amount>[\\d,]+)⁩ بگذارید. کد پیگیری، اگر پیامک دارد، در ⁦(?&lt;reference>\\d+)⁩ می‌آید و باید برای هر واریز تازه باشد.</string>
     <string name="template_direction">تشخیص واریز</string>
     <string name="template_mode_fixed">همیشه واریز</string>
     <string name="template_mode_fixed_sub">هر پیامکی که با الگو جور شود واریز است. متن برداشت نباید با الگو جور شود.</string>
@@ -495,6 +495,10 @@
     <string name="template_reread_yes">دوباره بخوان</string>
     <string name="template_reread_no">فعلاً نه</string>
     <string name="template_delete">حذف قالب</string>
+    <string name="template_leave_ask">بدون ذخیره برمی‌گردید؟</string>
+    <string name="template_leave_body">آنچه در این قالب نوشته یا عوض کرده‌اید ذخیره نشده است و از بین می‌رود.</string>
+    <string name="template_leave_yes">برگشت بدون ذخیره</string>
+    <string name="template_leave_no">ادامه ویرایش</string>
     <string name="template_delete_ask">این قالب حذف شود؟</string>
     <string name="template_delete_body">پیامک‌هایی که فقط این قالب می‌خواند، از این پس به فهرست «شناخته‌نشده» می‌روند و گزارش نمی‌شوند.</string>
     <string name="template_in_use_title">این قالب در حال استفاده است</string>
@@ -508,6 +512,7 @@
     <string name="template_error_regex">الگو درست نوشته نشده است. پرانتزها، کروشه‌ها و آکولادها را بررسی کنید.</string>
     <string name="template_error_amount">معلوم نیست مبلغ کدام عدد است. آن را در ⁦(?&lt;amount>[\\d,]+)⁩ بگذارید.</string>
     <string name="template_error_too_slow">خواندن پیامک با این الگو بیش از اندازه طول می‌کشد و نمی‌شود ذخیره‌اش کرد. الگو را کوتاه‌تر و ساده‌تر کنید.</string>
+    <string name="template_error_reference_repeats">این الگو برای دو واریز جدا یک کد پیگیری خوانده است و نمی‌شود ذخیره‌اش کرد. کد پیگیری باید برای هر واریز تازه باشد؛ وگرنه واریزهای بعدی تکراری به حساب می‌آیند و ثبت نمی‌شوند. اگر پیامک چنین کدی ندارد، گروه ⁦(?&lt;reference>…)⁩ را از الگو بردارید.</string>
     <string name="template_error_unknown_group">نام %1$s در الگو پذیرفته نیست. نام‌های مجاز: %2$s</string>
     <string name="template_error_sign">علامت در الگو مشخص نشده است. آن را در ⁦(?&lt;sign>[+-])⁩ بگذارید.</string>
     <string name="template_error_kind">کلمه نوع تراکنش در الگو مشخص نشده است. آن را در ⁦(?&lt;kind>…)⁩ بگذارید.</string>

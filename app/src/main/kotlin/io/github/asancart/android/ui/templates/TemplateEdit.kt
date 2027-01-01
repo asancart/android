@@ -6,6 +6,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import io.github.asancart.android.capture.CaptureService
 import io.github.asancart.android.capture.TemplateDeleted
 import io.github.asancart.android.capture.TemplateSaved
 import io.github.asancart.android.core.sms.IncomingSms
@@ -19,6 +20,7 @@ import io.github.asancart.android.core.template.TemplateResult
 import io.github.asancart.android.core.template.TemplateSchema
 import io.github.asancart.android.core.template.TemplateStatus
 import kotlinx.coroutines.launch
+import java.time.Duration
 
 /**
  * The form's errors, and what the template does with the phone's own SMS of its senders. Nothing of it
@@ -35,8 +37,16 @@ class TemplateTrial(
     val tooSlow: Boolean,
     private val inbox: List<IncomingSms>?,
 ) {
+    /**
+     * Two deposits of [sms] have one reference, such as a card number: it can't be saved. The service takes them for
+     * one deposit whatever their amounts are (REQ-PT-008), and every deposit after the first would be lost silently.
+     */
+    val referenceRepeats: Boolean = sms.zip(results).filter { (_, r) -> r.status == TemplateStatus.DEPOSIT && r.reference != null }
+        .groupBy({ (_, r) -> r.reference!!.trim() }, { (s, _) -> s }).values
+        .any { same -> same.sortedBy { it.receivedAt }.zipWithNext().any { (a, b) -> !a.same(b) } }
+
     /** It ended, on [form] and [inbox] as they are, and the template can be saved. */
-    fun allows(form: CustomTemplateForm, inbox: List<IncomingSms>?): Boolean = !tooSlow && inbox != null && this.form == form && this.inbox === inbox
+    fun allows(form: CustomTemplateForm, inbox: List<IncomingSms>?): Boolean = !tooSlow && !referenceRepeats && inbox != null && this.form == form && this.inbox === inbox
 
     val deposits: Int get() = results.count { it.status == TemplateStatus.DEPOSIT }
 
@@ -70,8 +80,12 @@ class TemplateTrial(
             return TemplateTrial(form, emptyList(), sms, results, tooSlow, inbox)
         }
 
-        /** The receiver's copy and the inbox's of one SMS differ in time by seconds. */
-        private fun IncomingSms.same(other: IncomingSms?) = other != null && body == other.body && Normalizer.senderMatches(listOf(sender), other.sender)
+        /**
+         * One SMS, delivered twice or as the receiver's copy and the inbox's, by the rule the capture has: the same text of
+         * one sender within 15 minutes. The same text later may be another deposit, as not every SMS has a balance or a date.
+         */
+        private fun IncomingSms.same(other: IncomingSms?) = other != null && body == other.body && Normalizer.senderMatches(listOf(sender), other.sender) &&
+            Duration.between(receivedAt, other.receivedAt).abs() <= CaptureService.SAME_SMS_WINDOW
     }
 }
 
@@ -84,8 +98,12 @@ class TemplateEditModel(
     private val store: suspend (body: String, replacing: String?) -> TemplateSaved,
     private val remove: suspend (name: String) -> TemplateDeleted,
 ) : ViewModel() {
-    var form by mutableStateOf(edited?.let(CustomTemplateForm::of) ?: madeFrom?.let { CustomTemplateForm.from(it.sender, it.body) } ?: CustomTemplateForm())
+    private val first = edited?.let(CustomTemplateForm::of) ?: madeFrom?.let { CustomTemplateForm.from(it.sender, it.body) } ?: CustomTemplateForm()
+    var form by mutableStateOf(first)
         private set
+
+    /** The user typed or chose something that isn't saved. */
+    val unsaved: Boolean get() = form != first && !saved && !deleted
 
     /** Null until it was read. */
     var inbox by mutableStateOf<List<IncomingSms>?>(null)

@@ -320,7 +320,7 @@ internal const val MESSAGE_MAX = 300
 
 /** A question with a dangerous yes. [retry]: a third way, first in line. */
 @Composable
-internal fun Ask(title: String, body: String, yes: String, onYes: () -> Unit, onNo: () -> Unit, retry: (() -> Unit)? = null) {
+internal fun Ask(title: String, body: String, yes: String, onYes: () -> Unit, onNo: () -> Unit, retry: (() -> Unit)? = null, no: String = stringResource(R.string.cancel)) {
     AlertDialog(
         onDismissRequest = onNo,
         title = { Text(title, style = AcTheme.type.title) },
@@ -329,7 +329,7 @@ internal fun Ask(title: String, body: String, yes: String, onYes: () -> Unit, on
             Column(horizontalAlignment = Alignment.End) {
                 if (retry != null) TextButton(onClick = retry) { Text(stringResource(R.string.profile_try_again), color = AcTheme.colors.primaryText) }
                 TextButton(onClick = onYes) { Text(yes, color = AcTheme.colors.bad) }
-                TextButton(onClick = onNo) { Text(stringResource(R.string.cancel), color = AcTheme.colors.muted) }
+                TextButton(onClick = onNo) { Text(no, color = AcTheme.colors.muted) }
             }
         },
         containerColor = AcTheme.colors.surface,

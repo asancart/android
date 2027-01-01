@@ -17,6 +17,12 @@ interface ProfileRepository {
     val removed: Set<String>
 
     /**
+     * Deletes a stored form that couldn't be read and was set aside. True when there was one. The caller makes sure
+     * that nothing waits for a Profile that is only in there.
+     */
+    fun deleteSetAside(): Boolean = false
+
+    /**
      * REQ-APP-021: the app never opens empty. Creates the default Profile (the Platform target,
      * preselected per REQ-APP-022) when there is none, and returns the first Profile.
      */

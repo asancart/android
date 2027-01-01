@@ -198,6 +198,34 @@ class CaptureServiceTest {
         assertEquals(setOf("p1", "p3"), s.queueSizes.value.keys)
     }
 
+    /** T4.68: the file is all that says whom a waiting deposit was for. */
+    @Test
+    fun aProfileFileThatCouldNotBeReadGoesOnlyWhenNothingWaitsForItsProfiles() {
+        val store = CaptureStore(context, null)
+        val p1 = profiles.profiles.value.single()
+        service(store).sync { start(); onReceived(listOf(IncomingSms("700717", deposit, t0), IncomingSms("700717", unknown, t0))) }
+        val queued = store.pending("p1").single()
+        var there = true
+        fun startWith(vararg now: Profile): Boolean {
+            val left = object : ListProfileRepository(ApiTarget.platform("http://10.0.2.2:8080"), { "new" }, now.toList()) {
+                override fun persist(profiles: List<Profile>, removed: Set<String>) = Unit
+
+                override fun deleteSetAside() = there.also { there = false }
+            }
+            CaptureService(store, left, inbox, Templates(), AppLog.forBuild(false), clock = { t0 }).sync { start() }
+            return there
+        }
+        val new = p1.copy(id = "new")
+        assertTrue("a report and an SMS wait", startWith(new))
+        store.settle("p1", listOf(queued to ReportResult(queued.clientReportId, ReportResult.Outcome.ACCEPTED)), t0)
+        assertTrue("an SMS waits", startWith(new))
+        store.unparsed().forEach { store.deleteUnparsed(it.id) }
+        assertEquals("what was sent before doesn't wait", setOf("p1"), store.profileIds())
+        assertTrue("no Profile is paired", startWith(new.copy(connection = null)))
+        assertTrue("the only one was revoked", startWith(new.copy(connection = new.connection!!.copy(revokedAt = t0))))
+        assertFalse(startWith(new))
+    }
+
     @Test
     fun theReceiverAndTheRescanNeverHandleOneSmsTwice() {
         val store = CaptureStore(context, null)

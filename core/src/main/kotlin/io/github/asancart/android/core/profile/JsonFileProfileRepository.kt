@@ -34,8 +34,8 @@ import java.util.UUID
  * Each change is written to a temporary file, synced and renamed over the old one, so a crash
  * leaves the old or the new list, never half of one. The Platform target's address is not stored:
  * it is the build's (REQ-APP-022, REQ-INF-007), read again on every start. A file that can't be read
- * is kept as `<name>.bad` and the app starts with no Profiles ([onUnreadable]), then creates its
- * default one (REQ-APP-021).
+ * is kept as `<name>.bad` ([deleteSetAside]) and the app starts with no Profiles ([onUnreadable]), then
+ * creates its default one (REQ-APP-021).
  */
 class JsonFileProfileRepository private constructor(
     private val file: File,
@@ -60,13 +60,17 @@ class JsonFileProfileRepository private constructor(
         if (!tmp.renameTo(file)) throw IOException("could not replace ${file.name}")
     }
 
+    override fun deleteSetAside(): Boolean = setAside(file).let { it.isFile && it.delete() }
+
     private companion object {
+        fun setAside(file: File) = File(file.path + ".bad")
+
         fun load(file: File, platform: ApiTarget, onUnreadable: (Exception) -> Unit): ProfileJson.Stored {
             if (!file.exists()) return ProfileJson.Stored()
             return try {
                 ProfileJson.decode(file.readText(Charsets.UTF_8), platform)
             } catch (e: Exception) {
-                file.renameTo(File(file.path + ".bad"))
+                file.renameTo(setAside(file))
                 onUnreadable(e)
                 ProfileJson.Stored()
             }

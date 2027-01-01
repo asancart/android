@@ -1,5 +1,6 @@
 package io.github.asancart.android.ui.templates
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -86,6 +87,8 @@ fun TemplateEditRoute(name: String?, smsId: String?, onClose: () -> Unit, onOpen
     LaunchedEffect(model.deleted, gone) { if (model.deleted || gone) onClose() }
     if (gone) return
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { model.loadInbox() }
+    var askLeave by rememberSaveable { mutableStateOf(false) }
+    BackHandler(enabled = model.unsaved) { askLeave = true }
     val form = model.form
     val inbox = model.inbox
     // Off the main thread, and not for every letter: it runs the pattern on real SMS.
@@ -102,8 +105,19 @@ fun TemplateEditRoute(name: String?, smsId: String?, onClose: () -> Unit, onOpen
         refused = model.refused,
         busy = model.busy,
         canSave = trial.allows(form, inbox),
-        actions = TemplateEditActions(onClose, model::change, { model.save(trial) }, model::delete, onOpenPermissions),
+        actions = TemplateEditActions({ if (model.unsaved) askLeave = true else onClose() }, model::change, { model.save(trial) }, model::delete, onOpenPermissions),
     )
+    // Saved meanwhile: nothing to lose any more.
+    if (askLeave && model.unsaved) {
+        Ask(
+            title = stringResource(R.string.template_leave_ask),
+            body = stringResource(R.string.template_leave_body),
+            yes = stringResource(R.string.template_leave_yes),
+            no = stringResource(R.string.template_leave_no),
+            onYes = onClose,
+            onNo = { askLeave = false },
+        )
+    }
     when (val r = model.notDeleted) {
         is TemplateDeleted.InUse -> Told(
             stringResource(R.string.template_in_use_title),
@@ -155,7 +169,7 @@ fun TemplateEditScreen(
     inboxClosed: Boolean,
     refused: TemplateSaved?,
     busy: Boolean,
-    /** The trial of the form as it stands has ended, and the pattern didn't take too long. */
+    /** The trial of the form as it stands has ended, and found nothing against it ([TemplateTrial.allows]). */
     canSave: Boolean,
     actions: TemplateEditActions,
 ) {
@@ -207,7 +221,11 @@ fun TemplateEditScreen(
                 onValue = { actions.onChange(form.copy(pattern = it)) },
                 help = stringResource(R.string.template_pattern_help),
                 // At once: save is closed meanwhile, and this says why.
-                error = if (refused == TemplateSaved.TooSlow || (trial.tooSlow && trial.form.pattern == form.pattern)) stringResource(R.string.template_error_too_slow) else wrong("pattern"),
+                error = when {
+                    refused == TemplateSaved.TooSlow || (trial.tooSlow && trial.form.pattern == form.pattern) -> stringResource(R.string.template_error_too_slow)
+                    trial.referenceRepeats && trial.form.pattern == form.pattern && trial.form.senders == form.senders -> stringResource(R.string.template_error_reference_repeats)
+                    else -> wrong("pattern")
+                },
                 ltr = true,
                 lines = 4,
                 enabled = !busy,
