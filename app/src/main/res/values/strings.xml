@@ -212,6 +212,22 @@
     <string name="pair_title">اتصال به فروشگاه</string>
     <string name="pair_intro_platform">در داشبورد آسان‌کارت، صفحه «دستگاه‌ها»، «افزودن دستگاه» را بزنید و «کد اتصال» را اینجا بنویسید.</string>
     <string name="pair_intro_custom">کد اتصال را از سرویس خود بگیرید و اینجا بنویسید.</string>
+    <!-- T4.21: the QR scan -->
+    <string name="pair_intro_platform_scan">در داشبورد آسان‌کارت، صفحه «دستگاه‌ها»، «افزودن دستگاه» را بزنید. کد QR را اسکن کنید یا «کد اتصال» را بنویسید.</string>
+    <string name="pair_intro_custom_scan">کد QR یا کد اتصال را از سرویس خود بگیرید و اینجا اسکن کنید یا بنویسید.</string>
+    <string name="scan_button">اسکن کد QR</string>
+    <string name="scan_about">تصویر دوربین برای اسکن کد QR</string>
+    <string name="scan_hint">کد QR را داخل کادر بگیرید.</string>
+    <string name="scan_close">بستن دوربین</string>
+    <string name="scan_wrong">این کد به کار این اتصال نمی‌آید</string>
+    <string name="scan_not_pairing">این کد QR برای اتصال گوشی نیست. کدی را اسکن کنید که بعد از «افزودن دستگاه» می‌بینید.</string>
+    <string name="scan_other_service">این کد برای %1$s است، ولی این پروفایل به %2$s وصل می‌شود.</string>
+    <string name="scan_newer">این نسخه برنامه این کد QR را نمی‌شناسد. برنامه را به‌روز کنید یا کد اتصال را بنویسید.</string>
+    <string name="scan_denied">دسترسی دوربین داده نشد</string>
+    <string name="scan_denied_body">بدون آن هم می‌شود وصل شد: کد اتصال را پایین‌تر بنویسید.</string>
+    <string name="scan_locked_body">کد اتصال را پایین‌تر بنویسید، یا در صفحه اطلاعات برنامه، بخش «مجوزها»، دوربین را مجاز کنید.</string>
+    <string name="scan_failed">دوربین برای اسکن آماده نشد</string>
+    <string name="scan_failed_body">کد اتصال را پایین‌تر بنویسید. اگر برنامه دیگری از دوربین استفاده می‌کند، آن را ببندید و دوباره امتحان کنید.</string>
     <string name="pair_code">کد اتصال</string>
     <string name="pair_code_help">یک بار مصرف است و فقط چند دقیقه اعتبار دارد.</string>
     <string name="pair_code_blank">کد اتصال را بنویسید.</string>
@@ -315,6 +331,9 @@
     <string name="reason_bank_unknown">بانک کارت این شنونده روی گوشی معلوم نیست. واریز فرستاده شد. اگر سرویس آن را بپذیرد، پیامک از این فهرست می‌رود؛ وگرنه شنونده را اصلاح کنید و پیامک را دوباره بخوانید.</string>
     <string name="reason_refused">این واریز فرستاده شد، ولی سرویس آن را نپذیرفت؛ دلیلش در «فعالیت»، بخش «ارسال‌شده» آمده است. در صفحه پروفایل «به‌روزرسانی کارت‌ها» را بزنید، شنونده را اصلاح کنید و پیامک را دوباره بخوانید.</string>
     <string name="reason_card_gone">کارت این شنونده در آخرین فهرست کارت‌های فروشگاه نیست، مثلاً چون غیرفعال شده است. واریز فرستاده شد. اگر سرویس آن را بپذیرد، پیامک از این فهرست می‌رود.</string>
+    <!-- The same text twice (T4.58). -->
+    <string name="reason_short_repeated">همین متن دو بار رسید</string>
+    <string name="reason_repeated">کمی پیش‌تر پیامکی با همین متن رسیده بود و در متن مانده حساب نیست. شاید واریز دیگری باشد، شاید هم همان پیامک دو بار رسیده باشد؛ برای همین این یکی فرستاده نشد. در حساب بانکی ببینید چند واریز رسیده است. اگر این هم واریز جداگانه‌ای است، پیامک را دوباره بخوانید؛ وگرنه حذفش کنید.</string>
     <string name="unparsed_why_kept">چرا اینجاست؟</string>
     <string name="rejected_wrong_bank">پیامک از بانک این کارت نیست؛ شنونده کارت را اصلاح کنید</string>
 

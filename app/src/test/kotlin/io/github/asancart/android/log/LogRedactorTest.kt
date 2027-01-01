@@ -43,6 +43,30 @@ class LogRedactorTest {
         assertTrue(LogRedactor.redact("Bearer dvc_abc:tailpart next").endsWith(" next"))
     }
 
+    /** T4.58: the word after the key can be a secret word itself; the secret is the one behind it. */
+    @Test
+    fun theValueBehindTwoSecretWordsIsMasked() {
+        for (line in listOf(
+            "Token : token s3cr3t next",
+            "credential = Bearer\ns3cr3t next",
+            "credential = Bearer s3cr3t next",
+            "Token Token: Basic = s3cr3t next",
+        )) {
+            val r = LogRedactor.redact(line)
+            leaks("s3cr3t", r)
+            assertTrue(r, r.endsWith(" next"))
+        }
+        assertEquals("credential <redacted>", LogRedactor.redact("credential = Bearer"))
+    }
+
+    /** T4.58: the filter also runs on a crash trace; one that ends the stack would lose the log and the app with it. */
+    @Test
+    fun veryManyGroupsDoNotEndTheStack() {
+        val n = 200_000
+        assertEquals("<number>", LogRedactor.redact("12 ".repeat(n).trim()))
+        for (unit in listOf("1 ", "12:30 ", "token ", "token : ", "a=1 ", "IR 1 ", "\u0645 ", "x1-", "1,", "2026-11-12 ", "1.")) LogRedactor.redact(unit.repeat(n))
+    }
+
     @Test
     fun pairingCodesAndCredentialsInPlainTextAreRemoved() {
         // QA's cases: secrets that are not written as key=value.

@@ -22,6 +22,8 @@ acra = "5.14.2"
 # FileProvider for the log export (REQ-OPS-012); also comes transitively.
 androidxCore = "1.19.1"
 robolectric = "4.17"
+# Reads the pairing QR code without Google Play Services (REQ-APP-023, REQ-APP-041). Pure Java, no dependencies.
+zxing = "3.6.0"
 
 [libraries]
 kotlinx-coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "coroutines" }
@@ -44,6 +46,7 @@ lifecycle-viewmodel-compose = { module = "androidx.lifecycle:lifecycle-viewmodel
 startup-runtime = { module = "androidx.startup:startup-runtime", version.ref = "startup" }
 
 desugar-jdk-libs = { module = "com.android.tools:desugar_jdk_libs", version.ref = "desugarJdkLibs" }
+zxing-core = { module = "com.google.zxing:core", version.ref = "zxing" }
 junit = { module = "junit:junit", version.ref = "junit" }
 androidx-test-runner = { module = "androidx.test:runner", version.ref = "androidxTest" }
 androidx-test-rules = { module = "androidx.test:rules", version.ref = "androidxTest" }

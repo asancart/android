@@ -243,7 +243,7 @@ private fun RowButton(@StringRes text: Int, primary: Boolean, onClick: () -> Uni
     }
 }
 
-private fun Context.openAppInfo() {
+internal fun Context.openAppInfo() {
     startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
 }
 

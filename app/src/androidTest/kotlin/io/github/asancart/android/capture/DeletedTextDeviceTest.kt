@@ -95,7 +95,7 @@ class DeletedTextDeviceTest {
             s.inTransaction {
                 s.insertUnparsed(sms(n * 7 + 1, "p1", "r$n"))
                 s.enqueue("p1", report(n), t0)
-                s.markSeen("f$n", t0)
+                s.markSeen("f$n", t0, null)
             }
             s.settle("p1", listOf(report(n) to ReportResult("r$n", ReportResult.Outcome.ACCEPTED)), t0)
             return (SystemClock.elapsedRealtimeNanos() - start) / 1e6

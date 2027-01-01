@@ -69,6 +69,9 @@ class CaptureService(
     private val onFailure = CoroutineExceptionHandler { _, e -> log.error("capture_failed", e) }
     private val scope = CoroutineScope(SupervisorJob() + dispatcher + onFailure)
 
+    /** For what never ends; [idle] waits for the jobs of [scope]. */
+    private val watching = CoroutineScope(SupervisorJob() + dispatcher + onFailure)
+
     /** One re-scan at a time. */
     private val rescanning = Mutex()
 
@@ -119,13 +122,25 @@ class CaptureService(
      * App start: templates if there are none yet, then the inbox re-scan (REQ-APP-011), then new templates
      * if it is time for them (REQ-APP-003).
      */
-    fun start(): Job = scope.launch {
-        dropOrphans()
-        checkState.update { it.copy(at = checkedAt()) }
-        publish()
-        if (store.templates().none { !it.custom }) refreshTemplatesNow()
-        rescanNow()
-        refreshIfDue()
+    fun start(): Job {
+        val job = scope.launch {
+            dropOrphans()
+            checkState.update { it.copy(at = checkedAt()) }
+            publish()
+            if (store.templates().none { !it.custom }) refreshTemplatesNow()
+            rescanNow()
+            refreshIfDue()
+        }
+        watching.launch {
+            var on: Set<Pair<String, Instant>>? = null
+            profiles.profiles.collect { list ->
+                val now = list.filter { it.enabled }.mapNotNull { p -> p.enabledAt?.let { p.id to it } }.toSet()
+                val before = on
+                on = now
+                if (before != null && (now - before).isNotEmpty()) scope.launch { rescanNow(switchedOn = true) }
+            }
+        }
+        return job
     }
 
     /**
@@ -160,11 +175,12 @@ class CaptureService(
 
     /**
      * REQ-APP-015 re-read, on the user's request only: refresh the templates, then evaluate one
-     * unparsed SMS ([id]) or the whole list again.
+     * unparsed SMS ([id]) or the whole list again. One that may be a copy ([UnparsedReason.REPEATED]) only by
+     * itself: the user has to say of each that it is another deposit.
      */
     fun reread(id: String? = null): Job = scope.launch {
         refreshTemplatesNow()
-        val ids = store.unparsed().map { it.id }.filter { id == null || it == id }
+        val ids = store.unparsed().filter { if (id == null) it.reason != UnparsedReason.REPEATED else it.id == id }.map { it.id }
         var queued = false
         for (entry in ids) {
             yield()
@@ -309,7 +325,11 @@ class CaptureService(
     fun refreshQueueSizes(): Job = scope.launch { publish() }
 
     /** Waits until everything started before this call is done. */
-    suspend fun idle() = scope.coroutineContext.job.children.toList().joinAll()
+    suspend fun idle() {
+        // First what [watching] starts for a change that was just made.
+        withContext(dispatcher) {}
+        scope.coroutineContext.job.children.toList().joinAll()
+    }
 
     private suspend fun refreshIfDue(): Boolean {
         val now = clock()
@@ -356,8 +376,12 @@ class CaptureService(
     /**
      * An SMS that arrives meanwhile goes first, and so does what the user does: after each row the thread is free
      * for what waits. A long inbox and slow templates hold up a new deposit by one SMS at most (T4.51).
+     *
+     * [switchedOn]: a Profile was turned on just now. Everything in the inbox is from before, whatever its date,
+     * and what comes later has a higher row id: so an SMS with an early date is known as one that came while the
+     * phone's clock was behind ([received]).
      */
-    private suspend fun rescanNow() = rescanning.withLock {
+    private suspend fun rescanNow(switchedOn: Boolean = false) = rescanning.withLock {
         val now = clock()
         val checkpoint = store.meta(CaptureStore.KEY_INBOX_CHECKPOINT)?.toLongOrNull()
         if (checkpoint == null) {
@@ -373,17 +397,30 @@ class CaptureService(
         var queued = false
         for (row in rows) {
             yield()
-            val h = handleOnce(IncomingSms(row.address, row.body, Instant.ofEpochMilli(row.dateMillis)))
+            val h = handleOnce(IncomingSms(row.address, row.body, received(row, checkpoint, now)), Instant.ofEpochMilli(row.dateMillis), row.id)
             if (h != Handled.SEEN) handled++
             if (h == Handled.QUEUED) queued = true
         }
         // Never back: a clock set back would bring SMS handled long ago in again.
-        rows.maxOfOrNull { it.dateMillis }?.let { store.setMeta(CaptureStore.KEY_INBOX_CHECKPOINT, maxOf(checkpoint, it).toString()) }
+        val upTo = maxOf(checkpoint, rows.maxOfOrNull { it.dateMillis } ?: checkpoint, if (switchedOn && lastId != null) now.toEpochMilli() else checkpoint)
+        if (upTo != checkpoint) store.setMeta(CaptureStore.KEY_INBOX_CHECKPOINT, upTo.toString())
         if (lastId != null) store.setMeta(CaptureStore.KEY_INBOX_LAST_ID, maxOf(lastId, rows.maxOfOrNull { it.id } ?: 0).toString())
         store.pruneSeen()
         if (rows.isNotEmpty()) log.info("inbox_rescan", "rows" to rows.size, "handled" to handled)
         publish()
         if (queued) onQueued()
+    }
+
+    /**
+     * When [row] came. An SMS that is new in the inbox with a date from before the [checkpoint] came while the
+     * phone's clock was behind. The network's own time is taken for it when that is later than the checkpoint:
+     * else a Profile turned on since would drop it as an old one, or it would be reported with a time that fits
+     * no Session (T4.58). SMS restored from a backup have an old time there too and stay old. While the clock is
+     * still behind, the date stays: the target corrects it with the phone's time (REQ-MATCH-041).
+     */
+    private fun received(row: InboxSms, checkpoint: Long, now: Instant): Instant {
+        val behind = row.dateMillis <= checkpoint && row.sentMillis > checkpoint && row.sentMillis <= now.toEpochMilli()
+        return Instant.ofEpochMilli(if (behind) row.sentMillis else row.dateMillis)
     }
 
     /** This entry, kept beside the report [d] that went out for it. */
@@ -392,12 +429,18 @@ class CaptureService(
 
     private enum class Handled { SEEN, DONE, QUEUED }
 
-    /** Handles [sms] unless the receiver or an earlier re-scan already did ([Handled.SEEN]). */
-    private fun handleOnce(sms: IncomingSms): Handled {
+    /**
+     * Handles [sms] unless the receiver or an earlier re-scan already did ([Handled.SEEN]). [date]: its time by the
+     * phone's clock; [inboxId]: its row, null from the receiver.
+     */
+    private fun handleOnce(sms: IncomingSms, date: Instant = sms.receivedAt, inboxId: Long? = null): Handled {
         val fp = fingerprint(sms)
-        if (store.seenNear(fp, sms.receivedAt, SAME_SMS_WINDOW.toMillis())) return Handled.SEEN
+        val arrival = store.arrival(fp, date, SAME_SMS_WINDOW.toMillis(), inboxId)
+        if (arrival == Arrival.KNOWN) return Handled.SEEN
         val templates = store.templates()
-        val decisions = processor.process(sms, capturing(), templates)
+        val read = processor.process(sms, capturing(), templates)
+        val decisions = if (arrival == Arrival.REPEATED) read.mapNotNull { processor.repeated(sms, it) } else read
+        if (arrival == Arrival.REPEATED && decisions.size < read.size) log.info("sms_repeated", "dropped" to read.size - decisions.size)
         // One transaction: a crash before the SMS is marked seen leaves no queued report either, so
         // the next re-scan (REQ-APP-011) queues it once, not again under a new client_report_id.
         val write = {
@@ -414,7 +457,7 @@ class CaptureService(
                         is CaptureDecision.Unparsed -> store.insertUnparsed(kept(d.reason, d.templateName, d.templatesTried))
                     }
                 }
-                store.markSeen(fp, sms.receivedAt)
+                store.markSeen(fp, date, inboxId)
                 // REQ-APP-029 "time since last SMS": an SMS on one of the Profile's bound senders.
                 for (d in decisions) store.setLastSmsAt(d.profileId, sms.receivedAt)
             }

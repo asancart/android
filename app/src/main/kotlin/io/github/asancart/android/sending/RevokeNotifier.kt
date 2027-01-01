@@ -28,13 +28,16 @@ class RevokeNotifier(private val context: Context) {
         posted.retainAll(revoked)
     }
 
-    fun notify(profile: Profile) {
-        val manager = context.getSystemService(NotificationManager::class.java) ?: return
-        if (!manager.areNotificationsEnabled()) return
+    /** False: notifications aren't allowed, so nobody was told. */
+    fun notify(profile: Profile): Boolean {
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return false
+        if (!manager.areNotificationsEnabled()) return false
         if (Build.VERSION.SDK_INT >= 26) {
             manager.createNotificationChannel(
                 NotificationChannel(CHANNEL, context.getString(R.string.notify_channel_connection), NotificationManager.IMPORTANCE_DEFAULT),
             )
+            // The user can turn off this one kind.
+            if (manager.getNotificationChannel(CHANNEL)?.importance == NotificationManager.IMPORTANCE_NONE) return false
         }
         val open = PendingIntent.getActivity(
             context,
@@ -52,11 +55,13 @@ class RevokeNotifier(private val context: Context) {
             .setContentIntent(open)
             .setAutoCancel(true)
             .build()
-        try {
+        return try {
             manager.notify(profile.id, ID, n)
             posted += profile.id
+            true
         } catch (e: SecurityException) {
             // POST_NOTIFICATIONS withdrawn in between: the Home banner still says it.
+            false
         }
     }
 

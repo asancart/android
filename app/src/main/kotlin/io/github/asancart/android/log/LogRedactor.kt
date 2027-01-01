@@ -33,9 +33,10 @@ object LogRedactor {
     /**
      * `Bearer …`, `Token …`, `credential …`: the word, then the secret, up to the next space or line
      * break, so a credential with characters a token can't have is masked whole too (qa-40 (b)).
-     * A `:` or `=` between them is not the secret.
+     * A `:` or `=` between them is not the secret, and neither is another of these words (`Token : token …`,
+     * `credential = Bearer` and a new line): the value behind the last one is.
      */
-    private val BEARER = Regex("(?i)\\b(Bearer|Basic|Token|credential)\\s+(?:[:=]\\s*)?\\S+")
+    private val BEARER = Regex("(?i)\\b(Bearer|Basic|Token|credential)\\s+(?:[:=]\\s*)?(?:(?:Bearer|Basic|Token|credential)\\b[\\s:=]++)*+(?:\\S+|$)")
 
     /** A JSON `"code"`, e.g. the pairing code in the dashboard QR payload (dashboard-api.md Devices). */
     private val JSON_CODE = Regex("(?i)(\"code\"\\s*:\\s*\")([^\"]*)(\")")
@@ -90,8 +91,9 @@ object LogRedactor {
     /**
      * Digit groups joined by any run of [SEP] characters (`0105-1234-5678-01`, `0105 -  1234`). A
      * group followed by `:` starts a time and is left out. Runs of 10 or more digits become `<number>`.
+     * Nothing is given back (`++`): with a way back for each group, some ten thousand of them end the stack.
      */
-    private val GROUPED = Regex("(?<![\\d])\\d+(?:$SEP+\\d+)+(?![\\d:])")
+    private val GROUPED = Regex("(?<![\\d])\\d++(?:$SEP++\\d++(?!:))++")
     private val LONG_NUMBER = Regex("(?<![\\d])\\d[\\d,\\u066C]{4,}\\d(?![\\d])")
 
     fun redact(text: String): String {

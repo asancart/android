@@ -41,6 +41,7 @@ tasks.test { jvmArgs("-Xss32m") }
 dependencies {
     api(libs.kotlinx.coroutines.core)
     implementation(libs.kotlinx.serialization.json)
+    implementation(libs.zxing.core)
     testFixturesImplementation(libs.kotlinx.serialization.json)
 
     testImplementation(kotlin("test-junit"))

@@ -306,6 +306,24 @@ class SmsProcessorTest {
     }
 
     @Test
+    fun `the same text again is a copy when it has a balance, else the user decides (T4_58)`() {
+        val bare = deposit.copy(name = "bare", pattern = "^\u0648\u0627\u0631\u06CC\u0632(?<amount>[\\d,]+)$", direction = Direction.Fixed(deposit = true))
+        val t = listOf(custom(bare), official(deposit))
+        fun again(text: String): CaptureDecision.Unparsed? {
+            val s = sms(text)
+            return processor.process(s, listOf(profile()), t).single().let { processor.repeated(s, it) }
+        }
+        assertNull(again(depositText))
+        // No template reads it, but its balance says enough.
+        assertNull(again(depositText + "\nx"))
+        val kept = again("\u0648\u0627\u0631\u06CC\u06322,750,000")!!
+        assertEquals(UnparsedReason.REPEATED to "bare", kept.reason to kept.templateName)
+        assertEquals(UnparsedReason.REPEATED, again("\u0648\u0627\u0631\u06CC\u0632 2 x")!!.reason)
+        assertEquals(UnparsedReason.REPEATED, again("\u0648\u0627\u0631\u06CC\u06322,750,000\n\u0645\u0627\u0646\u062F\u0647: ***\n14:20")!!.reason)
+        assertNull(processor.repeated(sms("\u0631\u0645\u0632 1"), CaptureDecision.Ignored("p1", "mellat-otp")))
+    }
+
+    @Test
     fun `the live check reads with the Binding being made only`() {
         val p = profile(cards = listOf(mellat, saman), bindings = emptyList(), enabled = false)
         assertNull(report(processor.preview(sms(depositText), p, bind("ck_mellat"), templates)!!).doubt)
