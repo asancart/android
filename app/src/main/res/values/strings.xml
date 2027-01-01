@@ -360,6 +360,14 @@
     <string name="listener_card_absent">در فهرست کارت‌های فروشگاه نیست</string>
     <string name="listener_sender">پیامک‌های این کارت از کدام فرستنده می‌آید؟</string>
     <string name="listener_sender_hint">بر اساس قالب رسمی بانک و پیامک‌های همین گوشی پیشنهاد شد.</string>
+    <string name="listener_sender_by_hand">برنامه نمی‌داند کدام درست است. همان شماره یا نامی را انتخاب کنید که بالای پیامک‌های بانک نوشته شده است.</string>
+    <string name="listener_ask_title">اول دسترسی پیامک را بدهید</string>
+    <string name="listener_ask_body">با آن، برنامه فرستنده درست را از روی پیامک‌های همین گوشی پیشنهاد می‌کند.</string>
+    <string name="listener_ask_locked">اندروید این دسترسی را بسته است. راه باز کردنش در «دسترسی‌ها» آمده است؛ بدون آن هم می‌توانید فرستنده را خودتان انتخاب کنید.</string>
+    <string name="listener_by_hand">خودم فرستنده را انتخاب می‌کنم</string>
+    <string name="listener_foot_sender">فرستنده پیامک‌ها: %1$s</string>
+    <string name="listener_foot_none">فرستنده پیامک‌ها انتخاب نشده است</string>
+    <string name="listener_more_cards">انتخاب کارت‌های دیگر (%1$s)</string>
     <string name="listener_sender_suggested">پیشنهادی</string>
     <string name="listener_sender_count">%1$s پیامک در ۳۰ روز گذشته</string>
     <string name="listener_sender_count_none">در ۳۰ روز گذشته پیامکی از این فرستنده نرسیده است</string>
@@ -367,7 +375,6 @@
     <string name="listener_sender_field">شماره یا نام فرستنده</string>
     <string name="listener_sender_field_help">همان‌طور که بالای پیامک‌های بانک نوشته شده است.</string>
     <string name="listener_no_read_title">پیامک‌های گوشی خوانده نمی‌شود</string>
-    <string name="listener_no_read_body">بدون این دسترسی، برنامه نمی‌تواند فرستنده را پیشنهاد کند و شنونده را روی پیامک واقعی آزمایش کند.</string>
     <string name="listener_template">قالب خواندن پیامک</string>
     <string name="listener_template_official">رسمی · خودکار انتخاب شد</string>
     <string name="listener_template_official_chosen">رسمی</string>

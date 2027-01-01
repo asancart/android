@@ -289,10 +289,10 @@ class ScreenshotTest {
     private val bankSms = IncomingSms("700717", "بانک ملی ایران\nانتقال:25,000,000+\nحساب:10000\nمانده:198,088,329\n0820-14:21", now.minusSeconds(3600))
 
     @Composable
-    private fun Listener(p: Profile, input: ListenerInput, inbox: List<IncomingSms>? = listOf(bankSms), problem: BindingProblem? = null, typing: Boolean = false) {
+    private fun Listener(p: Profile, input: ListenerInput, inbox: List<IncomingSms>? = listOf(bankSms), problem: BindingProblem? = null, typing: Boolean = false, byHand: Boolean = true, locked: Boolean = false) {
         val processor = SmsProcessor(DefaultTemplateEngine())
         val view = ListenerView.of(input, p, templates, inbox.orEmpty()) { sms, b -> processor.preview(sms, p, b, templates) }
-        ListenerScreen(p.connection!!, isNew = p.cardBindings.isEmpty(), isLast = false, view, true, input, typing, inbox == null, problem, false, ListenerActions())
+        ListenerScreen(p.connection!!, isNew = p.cardBindings.isEmpty(), isLast = false, view, true, input, typing, inbox == null, locked, byHand, problem, false, ListenerActions())
     }
 
     @Test fun listener() = shoots("listener") { Listener(paired, ListenerInput(listOf("k1"))) }
@@ -307,6 +307,23 @@ class ScreenshotTest {
     fun listenerOtherBank() = shoots("listener-other-bank") {
         Listener(paired, ListenerInput(listOf("k2"), "700717", "melli-account"), problem = BindingProblem.OtherBank("melli", setOf("mellat")))
     }
+
+    private val many get() = paired.copy(connection = connection.copy(cards = (1..12).map { connection.cards.first().copy(cardId = "m$it", cardKey = "m$it", maskedNumber = "6037********${3340 + it}") }))
+
+    @Test fun listenerAsk() = shoots("listener-ask") { Listener(paired, ListenerInput(listOf("k1")), inbox = null, byHand = false) }
+
+    @Test @Config(qualifiers = "fa-rIR-ldrtl-w320dp-h533dp-port-hdpi")
+    fun listenerAskSmall() = shoots("listener-ask-320") { Listener(many, ListenerInput(listOf("m5")), inbox = null, byHand = false) }
+
+    @Test fun listenerLocked() = shoots("listener-locked") { Listener(paired, ListenerInput(listOf("k1")), inbox = null, locked = true) }
+
+    @Test @Config(qualifiers = "fa-rIR-ldrtl-w360dp-h1100dp-port-xhdpi")
+    fun listenerByHand() = shoots("listener-by-hand") { Listener(paired, ListenerInput(listOf("k1")), inbox = null) }
+
+    @Test fun listenerMany() = shoots("listener-many") { Listener(many, ListenerInput(listOf("m5"))) }
+
+    @Test @Config(qualifiers = "fa-rIR-ldrtl-w320dp-h533dp-port-hdpi")
+    fun listenerManySmall() = shoots("listener-many-320") { Listener(many, ListenerInput(listOf("m5"))) }
 
     @Test fun checklistStart() = shoots("checklist-start") { SetupScreen(paired, connection, card(paired, setOf(ActivationBlocker.NO_CARD_BINDING, ActivationBlocker.SMS_PERMISSION_MISSING)), 3, null, ProfileActions(), {}) }
 

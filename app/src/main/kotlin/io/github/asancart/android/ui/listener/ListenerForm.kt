@@ -17,13 +17,15 @@ import io.github.asancart.android.core.template.StoredTemplate
 import io.github.asancart.android.core.template.byRef
 import kotlinx.coroutines.launch
 
-/** What the user chose; null: what setup suggests. */
+/** What the user chose; null: what setup suggests, or nothing when it has nothing to go by. */
 data class ListenerInput(val cardKeys: List<String>, val sender: String? = null, val templateName: String? = null)
 
 /** The form as it stands for [input]: the suggestions, the Card Binding it would save, and what that would do with a real SMS. */
 class ListenerView(
     val input: ListenerInput,
     val senders: List<SenderSuggestion>,
+    /** The one of [senders] that the phone has SMS of. Without any the app can't tell which is right, so none is marked or chosen (T4.76). */
+    val suggested: String?,
     val sender: String?,
     val templates: List<StoredTemplate>,
     val template: StoredTemplate?,
@@ -45,7 +47,8 @@ class ListenerView(
         ): ListenerView {
             val cards = input.cardKeys.mapNotNull { profile.connection?.knownCard(it) }
             val senders = setup.senders(cards, templates, inbox)
-            val sender = (input.sender ?: senders.firstOrNull()?.sender)?.trim()?.ifEmpty { null }
+            val suggested = senders.firstOrNull()?.takeIf { it.count > 0 }?.sender
+            val sender = (input.sender ?: suggested)?.trim()?.ifEmpty { null }
             val fromSender = if (sender == null) emptyList() else inbox.filter { Normalizer.senderMatches(listOf(sender), it.sender) }
             // A Binding's own template stays in the list, also when it isn't its bank's any more.
             val choices = setup.templates(cards, sender.orEmpty(), templates).let { list ->
@@ -56,7 +59,7 @@ class ListenerView(
             val binding = if (input.cardKeys.isEmpty() || sender == null || template == null) null else CardBinding(sender, template.ref, input.cardKeys)
             val read = if (binding == null) emptyList() else fromSender.take(CHECKED).map { it to preview(it, binding) }
             val shown = read.firstOrNull { it.second !is CaptureDecision.Ignored } ?: read.firstOrNull()
-            return ListenerView(input, senders, sender, choices, template, binding, shown?.first ?: fromSender.firstOrNull(), shown?.second)
+            return ListenerView(input, senders, suggested, sender, choices, template, binding, shown?.first ?: fromSender.firstOrNull(), shown?.second)
         }
 
         /** The newest SMS of a sender that are read to find one to show. */
@@ -85,6 +88,13 @@ class ListenerModel(
         private set
     var inboxClosed by mutableStateOf(false)
         private set
+
+    /** Without the permission: the user chooses the sender all the same. An existing Binding has one already. */
+    var byHand by mutableStateOf(replaced != null)
+        private set
+
+    /** The inbox was read, or can't be: before that nothing can be said of the senders. */
+    val loaded: Boolean get() = inbox != null || inboxClosed
     var problem by mutableStateOf<BindingProblem?>(null)
         private set
     var busy by mutableStateOf(false)
@@ -117,6 +127,10 @@ class ListenerModel(
                 else -> input.copy(cardKeys = keys + key)
             },
         )
+    }
+
+    fun chooseByHand() {
+        byHand = true
     }
 
     fun chooseSender(sender: String) {
