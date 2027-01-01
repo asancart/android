@@ -32,6 +32,16 @@ import java.util.concurrent.ConcurrentHashMap
  * [name] null keeps the database in memory (tests).
  */
 class CaptureStore(context: Context, name: String? = "capture.db") : SQLiteOpenHelper(context, name, null, VERSION), QueueStore {
+    /**
+     * What was deleted is gone from the files too (T4.67): SQLite writes zeros over it, and the journal, which has the
+     * pages as they were before, is emptied after each transaction. Newer Android versions do both by themselves; on
+     * Android 7 an SMS stayed readable in the files until something else was written over it.
+     */
+    override fun onConfigure(db: SQLiteDatabase) {
+        // Each answers with a row, so execSQL refuses them.
+        for (pragma in listOf("secure_delete = ON", "journal_mode = TRUNCATE")) db.rawQuery("PRAGMA $pragma", null).use { it.moveToFirst() }
+    }
+
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
             "CREATE TABLE unparsed (id TEXT PRIMARY KEY, profile_id TEXT NOT NULL, sender TEXT NOT NULL, body TEXT NOT NULL, " +
