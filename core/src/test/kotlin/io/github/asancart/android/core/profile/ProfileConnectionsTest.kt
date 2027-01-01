@@ -108,7 +108,9 @@ class ProfileConnectionsTest {
         onRemoved = { removed += it },
         events = { name, fields -> events += name + fields.joinToString(prefix = " ") { "${it.first}=${it.second}" } },
         clock = { now },
+        onCards = { id, shop, from -> askedFor += Triple(id, shop, from) },
     )
+    private val askedFor = mutableListOf<Triple<String, String, Instant?>>()
 
     @Test
     fun `pairing the Platform Profile stores the credential and the Shop's Cards (REQ-DEV-001, REQ-APP-023)`() = runTest {
@@ -158,6 +160,21 @@ class ProfileConnectionsTest {
         assertEquals(listOf(card2), r.connection!!.cards)
         assertEquals(listOf(mellat), r.connection!!.banks)
         assertEquals("cards cred=${cred(platform.baseUrl)}", target(platform.baseUrl).calls.last())
+    }
+
+    @Test
+    fun `what Cards ask for is passed on with the Shop that asked, and nothing when they fail (T4_73)`() = runTest {
+        val p = repo.ensureDefaultProfile("main")
+        connections.pair(p.id, "K7QM-2XPA", "n")
+        val shop = repo.profiles.value.single().connection!!.shop.id
+        val t = target(platform.baseUrl)
+        connections.refreshCards(p.id)
+        t.cardsAnswer = ApiResult.Ok(CardsResponse(listOf(card2), listOf(mellat), now))
+        connections.refreshCards(p.id)
+        t.cardsAnswer = ApiResult.Error(503, ErrorCode.HTTP_ERROR, "")
+        connections.refreshCards(p.id)
+        assertEquals(listOf(Triple(p.id, shop, null), Triple(p.id, shop, now)), askedFor)
+        assertEquals(shop, assertIs<SendAccess.Ready>(connections.sendAccess(p.id)).shopId)
     }
 
     @Test
@@ -657,8 +674,9 @@ class ProfileConnectionsTest {
 
     @Test
     fun `a late answer for the old pairing doesn't replace the new pairing's Cards (T4_28)`() = runTest {
-        val r = staleAnswer(ApiResult.Ok(CardsResponse(listOf(card2), listOf(mellat))))
+        val r = staleAnswer(ApiResult.Ok(CardsResponse(listOf(card2), listOf(mellat), now)))
         assertEquals("dev-2", r.connection!!.deviceId)
+        assertTrue(askedFor.isEmpty(), "the old Shop gets nothing any more")
         assertEquals(listOf(card1), repo.profiles.value.single().connection!!.cards)
     }
 

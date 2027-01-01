@@ -156,7 +156,12 @@ data class Card(
 /** DEC-011: [requiredFields] lists Transfer Report fields the bank needs, e.g. `reference`. */
 data class Bank(val id: String, val name: String, val requiredFields: List<String>)
 
-data class CardsResponse(val cards: List<Card>, val banks: List<Bank>)
+data class CardsResponse(
+    val cards: List<Card>,
+    val banks: List<Bank>,
+    /** `resend_accepted_from` (REQ-DEV-008): the target lost reports it had answered since then, and asks for them again. */
+    val resendAcceptedFrom: Instant? = null,
+)
 
 data class ReportResult(val clientReportId: String, val result: Outcome, val reason: String? = null) {
     /** REQ-DEV-011: every outcome removes the item from the queue. */

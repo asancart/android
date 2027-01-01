@@ -32,11 +32,11 @@ class ReportSenderTest {
 
         val tries = mutableMapOf<String, Int>()
 
-        override fun trying(batch: List<TransferReport>) = batch.filter { r -> items.values.any { r in it } }.onEach { tries.merge(it.clientReportId, 1, Int::plus) }
+        override fun trying(batch: List<TransferReport>, shopId: String?) = batch.filter { r -> items.values.any { r in it } }.onEach { tries.merge(it.clientReportId, 1, Int::plus) }
 
         override fun notTaken(batch: List<TransferReport>) = batch.forEach { tries.merge(it.clientReportId, -1, Int::plus) }
 
-        override fun settle(profileId: String, results: List<Pair<TransferReport, ReportResult>>, at: Instant) {
+        override fun settle(profileId: String, results: List<Pair<TransferReport, ReportResult>>, at: Instant, shopId: String?) {
             for (r in results) if (items[profileId]?.remove(r.first) == true) sent += r
         }
     }
@@ -175,13 +175,26 @@ class ReportSenderTest {
         val stuck = object : QueueStore {
             override fun pending(profileId: String, limit: Int) = listOf(report(1))
             override fun pendingCount(profileId: String) = 1
-            override fun trying(batch: List<TransferReport>) = batch
+            override fun trying(batch: List<TransferReport>, shopId: String?) = batch
             override fun notTaken(batch: List<TransferReport>) = Unit
-            override fun settle(profileId: String, results: List<Pair<TransferReport, ReportResult>>, at: Instant) = Unit
+            override fun settle(profileId: String, results: List<Pair<TransferReport, ReportResult>>, at: Instant, shopId: String?) = Unit
         }
         val t = Target(accept, accept)
         assertEquals(Flush.Retry(SendError.Answer(0, ReportSender.QUEUE_NOT_SETTLED, ""), 1), sender(stuck, SendAccess.Ready(t.api, "dev1", revoked = false)).flush("p"))
         assertEquals(1, t.batches.size)
+    }
+
+    @Test
+    fun `reports that may not go and can't be taken off don't loop, and the Shop is told to the store (T4_73)`() = runTest {
+        val shops = mutableListOf<String?>()
+        val q = MemoryQueue().apply { items["p"] = mutableListOf(report(1)) }
+        val refusing = object : QueueStore by q {
+            override fun trying(batch: List<TransferReport>, shopId: String?) = emptyList<TransferReport>().also { shops += shopId }
+        }
+        val t = Target(accept)
+        assertEquals(Flush.Retry(SendError.Answer(0, ReportSender.QUEUE_NOT_SETTLED, ""), 0), sender(refusing, SendAccess.Ready(t.api, "dev1", revoked = false, shopId = "s")).flush("p"))
+        assertEquals(listOf<String?>("s", "s"), shops)
+        assertTrue(t.batches.isEmpty())
     }
 
     @Test
@@ -277,9 +290,9 @@ class ReportSenderTest {
         val full = object : QueueStore {
             override fun pending(profileId: String, limit: Int) = listOf(report(1))
             override fun pendingCount(profileId: String) = 1
-            override fun trying(batch: List<TransferReport>): List<TransferReport> = throw IllegalStateException("disk full")
+            override fun trying(batch: List<TransferReport>, shopId: String?): List<TransferReport> = throw IllegalStateException("disk full")
             override fun notTaken(batch: List<TransferReport>) = Unit
-            override fun settle(profileId: String, results: List<Pair<TransferReport, ReportResult>>, at: Instant): Unit = throw IllegalStateException("disk full")
+            override fun settle(profileId: String, results: List<Pair<TransferReport, ReportResult>>, at: Instant, shopId: String?): Unit = throw IllegalStateException("disk full")
         }
         val t = Target(accept, accept)
         assertEquals(Flush.Retry(SendError.Answer(0, ReportSender.QUEUE_NOT_SETTLED, ""), 0), sender(full, SendAccess.Ready(t.api, "dev1", revoked = false)).flush("p"))

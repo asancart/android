@@ -24,9 +24,10 @@ interface QueueStore {
 
     /**
      * Right before [batch] goes out: returns those of it still in the queue, the only ones to send, and
-     * marks them as tried. From here on a report may have reached the target.
+     * marks them as tried. From here on a report may have reached the target. [shopId]: whom they go to. A
+     * report that is sent again goes to the Shop that had it before only (T4.73); one for another Shop is dropped.
      */
-    fun trying(batch: List<TransferReport>): List<TransferReport>
+    fun trying(batch: List<TransferReport>, shopId: String? = null): List<TransferReport>
 
     /** The target answered the last try of [batch] without taking it: that try's mark goes. */
     fun notTaken(batch: List<TransferReport>)
@@ -34,8 +35,9 @@ interface QueueStore {
     /**
      * REQ-DEV-011: every item with a result leaves the queue, in one transaction, and is recorded as
      * sent with its result (REJECTED ones show in Activity, REQ-APP-030). Items already gone are skipped.
+     * [shopId]: the Shop that answered; only it may get them again.
      */
-    fun settle(profileId: String, results: List<Pair<TransferReport, ReportResult>>, at: Instant)
+    fun settle(profileId: String, results: List<Pair<TransferReport, ReportResult>>, at: Instant, shopId: String? = null)
 }
 
 /**
@@ -62,6 +64,7 @@ class ReportSender(
     suspend fun flush(profileId: String): Flush {
         var sent = 0
         val settledIds = HashSet<String>()
+        var skipped = emptyList<TransferReport>()
         while (true) {
             val next = store.pending(profileId, BATCH)
             // A store that kept a settled item would make this loop forever; stop and try later instead.
@@ -79,9 +82,13 @@ class ReportSender(
                 SendAccess.StoreUnavailable -> return retry(profileId, SendError.Unreachable(STORE_UNAVAILABLE), sent)
             }
             // A phone that can't write the mark down still sends: a deposit must not wait for free space.
-            val batch = attempt { store.trying(next) } ?: next
-            // The user took them back meanwhile.
-            if (batch.isEmpty()) continue
+            val batch = attempt { store.trying(next, a.shopId) } ?: next
+            if (batch.isEmpty()) {
+                // The user took them back meanwhile; the same ones again can't be taken off the disk.
+                if (next == skipped) return retry(profileId, SendError.Answer(0, QUEUE_NOT_SETTLED, ""), sent)
+                skipped = next
+                continue
+            }
             when (val r = a.api.submitReports(batch)) {
                 is ApiResult.Ok -> {
                     val byId = r.value.associateBy { it.clientReportId }
@@ -91,7 +98,7 @@ class ReportSender(
                         return retry(profileId, SendError.Answer(200, ErrorCode.INVALID_RESPONSE, ""), sent)
                     }
                     try {
-                        store.settle(profileId, settled, clock())
+                        store.settle(profileId, settled, clock(), a.shopId)
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
@@ -185,6 +192,9 @@ sealed interface SendError {
 
     /** No answer: no network, the target down, a timeout, or the credential store out of service. */
     data class Unreachable(val reason: String) : SendError
+
+    /** The target was down or out of reach, not just unwilling. */
+    val outage: Boolean get() = this is Unreachable || this is Answer && httpStatus >= 500
 
     fun logFields(): Array<Pair<String, Any?>> = when (this) {
         is Answer -> arrayOf("http" to httpStatus, "code" to code)

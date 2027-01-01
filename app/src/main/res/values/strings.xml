@@ -36,6 +36,11 @@
     <string name="activity_tab_unparsed">شناخته‌نشده</string>
     <string name="activity_sent_empty">هنوز واریزی ارسال نشده است.</string>
     <string name="activity_queue_empty">صف خالی است.</string>
+    <string name="activity_send_again">گزارش‌های اخیر را دوباره بفرست</string>
+    <string name="activity_sending_again">گزارش‌های اخیر دوباره فرستاده می‌شوند…</string>
+    <string name="send_again_ask">گزارش‌های اخیر دوباره فرستاده شوند؟</string>
+    <string name="send_again_body">برنامه گزارش‌های اخیر را دوباره به سرویس می‌فرستد؛ فقط وقتی لازم است که واریزی اینجا «ثبت شد» دارد ولی در داشبورد نیست، و هیچ واریزی دو بار ثبت نمی‌شود.</string>
+    <string name="send_again_yes">دوباره بفرست</string>
     <string name="activity_unparsed_intro">این پیامک‌ها را ببینید: واریزشان ثبت نشده یا جای تردید دارد. دلیل هر کدام در خودش آمده است. متن پیامک‌ها فقط روی همین گوشی است.</string>
     <string name="activity_unparsed_empty">همه پیامک‌ها خوانده شدند.</string>
 
