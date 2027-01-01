@@ -56,6 +56,8 @@ class ProfileConnections(
     private val events: EventSink = EventSink { _, _ -> },
     private val clock: () -> Instant = Instant::now,
     private val io: CoroutineDispatcher = Dispatchers.IO,
+    /** The target answered Cards for the pairing with this Shop; [CardsResponse.resendAcceptedFrom] is the sending's to do. */
+    private val onCards: (profileId: String, shopId: String, resendFrom: Instant?) -> Unit = { _, _, _ -> },
 ) {
     private val mutex = Mutex()
 
@@ -219,6 +221,7 @@ class ProfileConnections(
                         p.copy(connection = p.connection?.refreshed(r.value, p.cardBindings))
                     } ?: now
                     events.event("cards_refreshed", "profile_id" to profileId, "cards" to r.value.cards.size)
+                    updated.connection?.let { onCards(profileId, it.shop.id, r.value.resendAcceptedFrom) }
                     ApiResult.Ok(updated)
                 }
                 is ApiResult.Error -> {
@@ -295,7 +298,7 @@ class ProfileConnections(
         val c = p.connection ?: return SendAccess.NotPaired
         return when (val r = read(p)) {
             is CredentialRead.Present ->
-                if (DeviceCredential.isValid(r.value)) SendAccess.Ready(apiFor(p.target, r.value), c.deviceId, c.revokedAt != null)
+                if (DeviceCredential.isValid(r.value)) SendAccess.Ready(apiFor(p.target, r.value), c.deviceId, c.revokedAt != null, c.shop.id)
                 else if (c.revokedAt != null) SendAccess.Revoked else SendAccess.CredentialLost
             CredentialRead.None -> if (c.revokedAt != null) SendAccess.Revoked else SendAccess.CredentialLost
             CredentialRead.Unavailable -> SendAccess.StoreUnavailable
@@ -439,7 +442,7 @@ class ProfileConnections(
 /** What [ProfileConnections.sendAccess] found for Transfer Reports and heartbeats (T4.4). */
 sealed interface SendAccess {
     /** Calls go to [api], with the credential of the pairing [deviceId]; [revoked]: a `401` revoked it (REQ-APP-030). */
-    class Ready(val api: DeviceApi, val deviceId: String, val revoked: Boolean) : SendAccess {
+    class Ready(val api: DeviceApi, val deviceId: String, val revoked: Boolean, val shopId: String? = null) : SendAccess {
         override fun toString(): String = "Ready(deviceId=$deviceId, revoked=$revoked)"
     }
 

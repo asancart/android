@@ -85,7 +85,7 @@ class AppContainer(
     val bindings = BindingEditor(profiles, captureStore::templates) { name, fields -> log.info(name, *fields) }
 
     /** Pair, Cards refresh, revoked state and removal with Unpair (T4.3). */
-    val connections = ProfileConnections(
+    val connections: ProfileConnections = ProfileConnections(
         profiles = profiles,
         credentials = this.credentials,
         apiFor = this.deviceApiFor,
@@ -98,6 +98,7 @@ class AppContainer(
         // The opt-in holds the address it was given for; the new target's credential must not go there.
         onTargetChanging = { id -> crashReports.forget(id) },
         events = { name, fields -> log.info(name, *fields) },
+        onCards = { id, shop, resendFrom -> sending.cardsAnswered(id, shop, resendFrom) },
     )
 
     /** Pair, Cards refresh and removal for the Profile screens (T4.22); they outlive a screen. */

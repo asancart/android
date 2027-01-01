@@ -215,6 +215,7 @@ fun MainShell(initialTab: Tab = Tab.HOME, initialActivityTab: ActivityTab = Acti
     val unparsed by container.capture.unparsed.collectAsStateWithLifecycle()
     val sentReports by container.sending.sent.collectAsStateWithLifecycle()
     val queuedReports by container.sending.queued.collectAsStateWithLifecycle()
+    val sendAgain by container.sending.again.collectAsStateWithLifecycle()
     var missingPermissions by remember { mutableStateOf(PermissionStatus.read(context, container.settings).requiredMissing) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { missingPermissions = PermissionStatus.read(context, container.settings).requiredMissing }
 
@@ -300,6 +301,8 @@ fun MainShell(initialTab: Tab = Tab.HOME, initialActivityTab: ActivityTab = Acti
                     onRereadAll = { container.capture.reread() },
                     sent = sentReports,
                     queued = queuedReports.map { it.second },
+                    again = sendAgain,
+                    onSendAgain = { container.sending.sendAgain() },
                 )
                 Tab.TEMPLATES -> {
                     val templates by container.capture.templates.collectAsStateWithLifecycle()

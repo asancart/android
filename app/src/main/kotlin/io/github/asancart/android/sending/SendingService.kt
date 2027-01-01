@@ -17,6 +17,7 @@ import io.github.asancart.android.core.queue.SendError
 import io.github.asancart.android.core.queue.TransferReport
 import io.github.asancart.android.core.time.DeviceClock
 import io.github.asancart.android.core.time.Moment
+import io.github.asancart.android.core.time.Wait
 import io.github.asancart.android.log.AppLog
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -24,6 +25,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.job
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -34,6 +37,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.time.Duration
+import java.time.Instant
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.random.Random
 
@@ -89,6 +93,7 @@ class SendingService(
     private val statesFlow = MutableStateFlow<Map<String, ProfileSendState>>(emptyMap())
     private val sentFlow = MutableStateFlow<List<SentReport>>(emptyList())
     private val queuedFlow = MutableStateFlow<List<Pair<String, TransferReport>>>(emptyList())
+    private val againFlow = MutableStateFlow(SendAgain.NOTHING)
 
     /** Per Profile id: retry state and last error, last SMS, last heartbeat (REQ-APP-014, REQ-APP-029). */
     val states: StateFlow<Map<String, ProfileSendState>> = statesFlow.asStateFlow()
@@ -98,6 +103,9 @@ class SendingService(
 
     /** Reports waiting, oldest first, with their Profile id (Activity). */
     val queued: StateFlow<List<Pair<String, TransferReport>>> = queuedFlow.asStateFlow()
+
+    /** Whether the user can have the last reports sent again (T4.73). */
+    val again: StateFlow<SendAgain> = againFlow.asStateFlow()
 
     private val reports = ReportSender(
         store = store,
@@ -215,12 +223,86 @@ class SendingService(
         runDue()
     }
 
+    /**
+     * REQ-DEV-008: the target answered Cards, asked for by whichever part of the app. [resendFrom]: it lost reports it
+     * had answered since then. They are queued again once for each time ([CaptureStore.sendAgain]), whoever runs the
+     * target; a time that isn't over yet is none. Never throws: the Cards are good whatever becomes of this.
+     */
+    fun cardsAnswered(profileId: String, shopId: String, resendFrom: Instant?) {
+        val now = clock.now()
+        sendStates.update(profileId) { it.copy(cards = Wait(now, CARDS_EVERY + spread(CARDS_SPREAD))) }
+        if (resendFrom == null || resendFrom > now.wall + CLOCK_MARGIN) return
+        val from = maxOf(resendFrom - CLOCK_MARGIN, now.wall - CaptureStore.AGAIN_KEEP)
+        if ((queueAgain(profileId, shopId, from, resendFrom, now.wall) ?: 0) == 0) return
+        scope.launch {
+            onQueueChanged()
+            runDue()
+        }
+    }
+
+    /** The user has every report sent again that is kept for it, of each Profile that is on and can send (T4.73). */
+    fun sendAgain(): Job = scope.launch {
+        val now = clock.now().wall
+        for ((id, shop) in againable()) queueAgain(id, shop, now - CaptureStore.AGAIN_KEEP, null, now)
+        publish()
+        onQueueChanged()
+        runDue()
+    }
+
+    private fun queueAgain(profileId: String, shopId: String, from: Instant, asked: Instant?, now: Instant): Int? = try {
+        var n: Int? = null
+        queueing { n = store.sendAgain(profileId, shopId, from, asked, now) }
+        n?.also { log.info("reports_queued_again", "profile_id" to profileId, "count" to it, "by" to if (asked == null) "user" else "target") }
+    } catch (e: RuntimeException) {
+        // A full disk. The target asks again with the next Cards.
+        log.error("reports_not_queued_again", e, "profile_id" to profileId)
+        null
+    }
+
+    /** Profile and Shop of each pairing that works and is on. */
+    private fun againable(): List<Pair<String, String>> =
+        profiles.profiles.value.filter { it.enabled && it.paired && !it.revoked }.map { it.id to it.connection!!.shop.id }
+
+    private fun spread(most: Duration): Duration = Duration.ofMillis((most.toMillis() * random.nextDouble()).toLong())
+
+    /**
+     * After a call that got through: when the target was down before it, its Cards are asked for soon and not in hours,
+     * as it may have lost reports (T4.73). Not within [CARDS_PAUSE] of the last answer, and not by all phones at once.
+     */
+    private fun targetBack(profileId: String, before: ProfileSendState) {
+        if (before.queue.lastError?.outage != true && before.heartbeat.error?.outage != true) return
+        val now = clock.now()
+        sendStates.update(profileId) {
+            val w = it.cards ?: return@update it
+            val passed = w.from.passed(now)
+            val left = (CARDS_PAUSE - passed).coerceAtLeast(Duration.ZERO) + spread(BACK_SPREAD)
+            if (w.remaining(now) <= left) it else it.copy(cards = Wait(w.from, passed + left))
+        }
+    }
+
+    /** Asks for the Cards when it is time: new ones, and whether the target wants reports again ([cardsAnswered]). */
+    private suspend fun cards(p: Profile) {
+        val now = clock.now()
+        val w = sendStates.get(p.id).cards
+        if (w?.over(now) == true) connections.refreshCards(p.id)
+        // No answer, or none noted yet: the app's start asks by itself.
+        if (w == null || w.over(now)) sendStates.update(p.id) {
+            if (it.cards != w) it else it.copy(cards = if (w == null) Wait(now, CARDS_RETRY) else Wait(w.from, w.from.passed(now) + CARDS_RETRY + spread(BACK_SPREAD)))
+        }
+    }
+
     suspend fun runDue() = mutex.withLock {
         try {
             schedule()
             val list = profiles.profiles.value
             sendStates.keepOnly(list.map { it.id }.toSet())
             for (p in list) {
+                try {
+                    store.pruneSent(p.id, clock.now().wall)
+                } catch (e: RuntimeException) {
+                    // A full disk. Sending doesn't wait for that.
+                    log.error("sent_not_pruned", e, "profile_id" to p.id)
+                }
                 try {
                     runProfile(p)
                 } catch (e: CancellationException) {
@@ -268,6 +350,7 @@ class SendingService(
             // A heartbeat that got through ended the queue's backoff: the queue goes now.
             if (!flushed && store.pendingCount(p.id) > 0 && sendStates.get(p.id).queue.retry == null) flushQueue()
         }
+        if (canSend(p.id)) cards(p)
     }
 
     /** One call for [p]; a failure on the phone itself backs off like one of the target's. */
@@ -283,14 +366,19 @@ class SendingService(
     }
 
     private suspend fun flush(p: Profile) {
+        val before = sendStates.get(p.id)
         val flush = reports.flush(p.id)
         sendStates.update(p.id) { it.copy(queue = it.queue.after(flush, clock.now(), random)) }
-        if (flush.sentCount() > 0) onQueueChanged()
+        if (flush.sentCount() > 0) {
+            targetBack(p.id, before)
+            onQueueChanged()
+        }
     }
 
     private fun ProfileSendState.inBootOf(now: Moment) = copy(
         queue = queue.copy(retry = queue.retry?.inBootOf(now)),
         heartbeat = heartbeat.copy(since = heartbeat.since?.inBootOf(now), retry = heartbeat.retry?.inBootOf(now)),
+        cards = cards?.inBootOf(now),
     )
 
     /** Calls can be made for [profileId] now, or are to be retried (the credential store out of service, T4.34). */
@@ -321,12 +409,16 @@ class SendingService(
      * A heartbeat that got through ends the queue's backoff ([QueueStatus.targetReached]), unless the
      * queue was tried in this same run ([queueTried]): its failure is the newer news.
      */
-    private fun record(p: Profile, beat: Beat, test: Boolean, queueTried: Boolean) = sendStates.update(p.id) {
-        val now = clock.now()
-        it.copy(
-            heartbeat = it.heartbeat.after(beat, test, p.heartbeat.intervalSec, now, random),
-            queue = if (beat is Beat.Sent && !queueTried) it.queue.targetReached(now) else it.queue,
-        )
+    private fun record(p: Profile, beat: Beat, test: Boolean, queueTried: Boolean) {
+        val before = sendStates.get(p.id)
+        sendStates.update(p.id) {
+            val now = clock.now()
+            it.copy(
+                heartbeat = it.heartbeat.after(beat, test, p.heartbeat.intervalSec, now, random),
+                queue = if (beat is Beat.Sent && !queueTried) it.queue.targetReached(now) else it.queue,
+            )
+        }
+        if (beat is Beat.Sent) targetBack(p.id, before)
     }
 
     /**
@@ -358,6 +450,7 @@ class SendingService(
             val s = states[p.id] ?: ProfileSendState()
             if (store.pendingCount(p.id) > 0) consider(s.queue.retry?.remaining(now) ?: Duration.ZERO)
             HeartbeatSender.untilDue(p, s.heartbeat, now)?.let(::consider)
+            s.cards?.let { consider(it.remaining(now)) }
         }
         return next
     }
@@ -375,6 +468,19 @@ class SendingService(
         statesFlow.value = sendStates.all()
         sentFlow.value = store.sent()
         queuedFlow.value = store.queued()
+        val here = againable()
+        val waiting = store.sendingAgain()
+        val kept = store.canSendAgain()
+        againFlow.value = when {
+            here.any { it.first in waiting } -> SendAgain.RUNNING
+            here.any { it in kept } -> SendAgain.POSSIBLE
+            else -> SendAgain.NOTHING
+        }
+    }
+
+    /** Waits until everything started before this call is done; for tests without [start]. */
+    suspend fun idle() {
+        while (true) scope.coroutineContext.job.children.filter { it != soon }.toList().ifEmpty { return }.joinAll()
     }
 
     /** The current [QueueStatus] of [profileId]; for tests. */
@@ -384,7 +490,24 @@ class SendingService(
         /** The wake-up that covers a run: if the process ends during it, sending goes on after this. */
         val GUARD: Duration = Duration.ofMinutes(1)
 
+        /** How often a Profile asks for its Cards: well inside the day for which a Session holds its amount (T4.73). */
+        val CARDS_EVERY: Duration = Duration.ofHours(6)
+
+        /** At least this between two times, also when the target was away. */
+        val CARDS_PAUSE: Duration = Duration.ofHours(1)
+        val CARDS_RETRY: Duration = Duration.ofMinutes(30)
+
+        /** The random parts: not every phone asks, and sends again, in the minute a target is back. */
+        val CARDS_SPREAD: Duration = Duration.ofMinutes(10)
+        val BACK_SPREAD: Duration = Duration.ofMinutes(5)
+
+        /** The phone's clock against the target's, both ways. */
+        val CLOCK_MARGIN: Duration = Duration.ofHours(1)
+
         /** Not a contract code: the phone itself failed around the call (its database, its Keystore). */
         private val FAILED_HERE = SendError.Answer(0, "FAILED_ON_PHONE", "")
     }
 }
+
+/** What [SendingService.sendAgain] can do now. */
+enum class SendAgain { NOTHING, POSSIBLE, RUNNING }

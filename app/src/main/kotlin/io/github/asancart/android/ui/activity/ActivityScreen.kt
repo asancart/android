@@ -8,10 +8,15 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -25,6 +30,7 @@ import io.github.asancart.android.capture.SentReport
 import io.github.asancart.android.core.capture.UnparsedSms
 import io.github.asancart.android.core.deviceapi.ReportResult
 import io.github.asancart.android.core.queue.TransferReport
+import io.github.asancart.android.sending.SendAgain
 import io.github.asancart.android.ui.capture.label
 import io.github.asancart.android.ui.components.AcIcon
 import io.github.asancart.android.ui.components.BigTopBar
@@ -35,6 +41,7 @@ import io.github.asancart.android.ui.components.ScreenBody
 import io.github.asancart.android.ui.components.UnderlineTabs
 import io.github.asancart.android.ui.format.PersianFormat
 import io.github.asancart.android.ui.format.TimeFormat
+import io.github.asancart.android.ui.profile.DialogText
 import io.github.asancart.android.ui.theme.AcTheme
 import io.github.asancart.android.ui.theme.Tone
 
@@ -53,7 +60,19 @@ fun ActivityScreen(
     onRereadAll: () -> Unit,
     sent: List<SentReport> = emptyList(),
     queued: List<TransferReport> = emptyList(),
+    again: SendAgain = SendAgain.NOTHING,
+    onSendAgain: () -> Unit = {},
 ) {
+    var ask by rememberSaveable { mutableStateOf(false) }
+    if (ask) {
+        SendAgainQuestion(
+            onYes = {
+                ask = false
+                onSendAgain()
+            },
+            onNo = { ask = false },
+        )
+    }
     Column(Modifier.fillMaxSize()) {
         BigTopBar(stringResource(R.string.activity_title))
         UnderlineTabs(
@@ -71,6 +90,11 @@ fun ActivityScreen(
                     if (sent.isEmpty()) {
                         Empty(stringResource(R.string.activity_sent_empty))
                     } else {
+                        // Above the list, which can have 200 rows.
+                        if (again != SendAgain.NOTHING) {
+                            val running = again == SendAgain.RUNNING
+                            ListAction(stringResource(if (running) R.string.activity_sending_again else R.string.activity_send_again), enabled = !running) { ask = true }
+                        }
                         ListGroup { sent.forEachIndexed { i, r -> SentRow(r, divider = i > 0) } }
                     }
                 ActivityTab.QUEUE ->
@@ -87,20 +111,34 @@ fun ActivityScreen(
                         ListGroup {
                             unparsed.forEachIndexed { i, u -> UnparsedRow(u, divider = i > 0, onClick = { onOpenUnparsed(u.id) }) }
                         }
-                        TextButton(onClick = onRereadAll, modifier = Modifier.fillMaxWidth()) {
-                            AcIcon(R.drawable.ic_refresh, tint = AcTheme.colors.primaryText)
-                            Text(
-                                stringResource(R.string.activity_reread_all),
-                                style = AcTheme.type.button,
-                                color = AcTheme.colors.primaryText,
-                                modifier = Modifier.padding(start = 8.dp),
-                            )
-                        }
+                        ListAction(stringResource(R.string.activity_reread_all), onClick = onRereadAll)
                     }
                 }
             }
         }
     }
+}
+
+@Composable
+private fun ListAction(text: String, enabled: Boolean = true, onClick: () -> Unit) {
+    val color = if (enabled) AcTheme.colors.primaryText else AcTheme.colors.muted
+    TextButton(onClick = onClick, modifier = Modifier.fillMaxWidth(), enabled = enabled) {
+        AcIcon(R.drawable.ic_refresh, tint = color)
+        Text(text, style = AcTheme.type.button, color = color, modifier = Modifier.padding(start = 8.dp))
+    }
+}
+
+/** T4.73: the second way, when the service doesn't ask by itself. */
+@Composable
+internal fun SendAgainQuestion(onYes: () -> Unit, onNo: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onNo,
+        title = { Text(stringResource(R.string.send_again_ask), style = AcTheme.type.title) },
+        text = { DialogText(stringResource(R.string.send_again_body)) },
+        confirmButton = { TextButton(onClick = onYes) { Text(stringResource(R.string.send_again_yes), color = AcTheme.colors.primaryText) } },
+        dismissButton = { TextButton(onClick = onNo) { Text(stringResource(R.string.cancel), color = AcTheme.colors.muted) } },
+        containerColor = AcTheme.colors.surface,
+    )
 }
 
 @Composable

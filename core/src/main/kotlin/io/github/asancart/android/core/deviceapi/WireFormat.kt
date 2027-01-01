@@ -91,10 +91,14 @@ object WireFormat {
         )
     }
 
-    /** REQ-DEV-008 `200`: `{ cards, banks }`, the shapes of the Pair response. */
+    /**
+     * REQ-DEV-008 `200`: `{ cards, banks }`, the shapes of the Pair response, and maybe `resend_accepted_from`.
+     * One that is no time counts as absent: the Cards are good without it.
+     */
     fun cardsResponse(body: String): CardsResponse {
         val o = obj(Json.parseToJsonElement(body))
-        return CardsResponse(cards(o), banks(o))
+        val from = (o["resend_accepted_from"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+        return CardsResponse(cards(o), banks(o), from?.let { runCatching { time(it) }.getOrNull() })
     }
 
     /** REQ-DEV-002 `200`: `{ results }`, one per request item in its order. */

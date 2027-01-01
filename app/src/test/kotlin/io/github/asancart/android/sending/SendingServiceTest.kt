@@ -5,6 +5,7 @@ import io.github.asancart.android.capture.ProfileSendState
 import io.github.asancart.android.core.deviceapi.ApiResult
 import io.github.asancart.android.core.deviceapi.Bank
 import io.github.asancart.android.core.deviceapi.Card
+import io.github.asancart.android.core.deviceapi.CardsResponse
 import io.github.asancart.android.core.deviceapi.DeviceApi
 import io.github.asancart.android.core.deviceapi.ErrorCode
 import io.github.asancart.android.core.deviceapi.HeartbeatRequest
@@ -24,6 +25,7 @@ import io.github.asancart.android.core.queue.Flush
 import io.github.asancart.android.core.queue.SendError
 import io.github.asancart.android.core.queue.TransferReport
 import io.github.asancart.android.log.AppLog
+import io.github.asancart.android.log.FileLog
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -93,12 +95,24 @@ class SendingServiceTest {
 
         override suspend fun submitReports(reports: List<TransferReport>): ApiResult<List<ReportResult>> {
             batches += reports.map { it.clientReportId }
+            this.reports += reports
             return reportsAnswer?.invoke(reports) ?: ApiResult.Ok(reports.map { ReportResult(it.clientReportId, ReportResult.Outcome.ACCEPTED) })
         }
 
         override suspend fun heartbeat(request: HeartbeatRequest): ApiResult<Unit> {
             beats += request
             return beatAnswer
+        }
+
+        /** What each batch had in full. */
+        val reports: MutableList<TransferReport> = Collections.synchronizedList(mutableListOf())
+        var cardsCalls = 0
+        var resendFrom: Instant? = null
+        var cardsAnswer: ApiResult<CardsResponse>? = null
+
+        override suspend fun cards(): ApiResult<CardsResponse> {
+            cardsCalls++
+            return cardsAnswer ?: ApiResult.Ok(CardsResponse(StubDeviceApi.SAMPLE_CARDS, StubDeviceApi.SAMPLE_BANKS, resendFrom))
         }
     }
 
@@ -117,14 +131,16 @@ class SendingServiceTest {
     }
 
     private val jobs = Jobs()
-    private val connections = ProfileConnections(profiles, credentials, { _, _ -> api }, "0.1.0", { "p" }, clock = { now })
+    private val connections = ProfileConnections(profiles, credentials, { _, _ -> api }, "0.1.0", { "p" }, clock = { now }, onCards = { id, shop, from -> sending?.cardsAnswered(id, shop, from) })
+    private var sending: SendingService? = null
 
     private val mid = object : Random() {
         override fun nextBits(bitCount: Int) = 0
         override fun nextDouble() = 0.5
     }
 
-    private fun service(store: CaptureStore) = SendingService(store, profiles, connections, jobs, AppLog.forBuild(false), "0.1.0", clock = clock, random = mid)
+    private fun service(store: CaptureStore, log: AppLog = AppLog.forBuild(false)) =
+        SendingService(store, profiles, connections, jobs, log, "0.1.0", clock = clock, random = mid).also { sending = it }
 
     private fun report(i: Int) = TransferReport("00000000-0000-4000-8000-%012d".format(i), listOf("ck_melli"), 25_000_000L + i, now.minusSeconds(60))
 
@@ -437,7 +453,7 @@ class SendingServiceTest {
         val store = CaptureStore(context, null)
         val s = service(store)
         s.runDue()
-        assertNull(jobs.wakes.last())
+        assertEquals("only the Cards", SendingService.CARDS_RETRY, jobs.wakes.last())
 
         s.queueing {
             assertEquals(SendingService.GUARD, jobs.wakes.last())
@@ -451,7 +467,7 @@ class SendingServiceTest {
         }
         s.runDue()
         assertEquals(0, store.pendingCount("p1"))
-        assertNull(jobs.wakes.last())
+        assertEquals(SendingService.CARDS_RETRY, jobs.wakes.last())
     }
 
     @Test
@@ -579,7 +595,7 @@ class SendingServiceTest {
         service(store).runDue()
         assertEquals(listOf(listOf(report(1).clientReportId, report(2).clientReportId)), api.batches)
         assertEquals(setOf(report(1).clientReportId, report(2).clientReportId), store.sent().map { it.clientReportId }.toSet())
-        assertEquals(6, store.readableDatabase.version)
+        assertEquals(7, store.readableDatabase.version)
         store.close()
         context.deleteDatabase("t44-v2a.db")
     }
@@ -597,7 +613,7 @@ class SendingServiceTest {
 
         api.reportsAnswer = null
         val again = CaptureStore(context, "t44-v2b.db")
-        assertEquals(6, again.readableDatabase.version)
+        assertEquals(7, again.readableDatabase.version)
         assertEquals(waiting, again.profileStates()["p1"])
         val s = service(again)
         pass(29)
@@ -781,5 +797,441 @@ class SendingServiceTest {
         pass(90_000)
         s.runDue()
         assertEquals(listOf(300, 86_400, 0), api.beats.map { it.intervalSec })
+    }
+
+    // T4.73: the target lost reports it had answered, or the user thinks so
+
+    private val accept: (List<TransferReport>) -> ApiResult<List<ReportResult>> = { b -> ApiResult.Ok(b.map { ReportResult(it.clientReportId, ReportResult.Outcome.ACCEPTED) }) }
+    private val full = listOf(
+        TransferReport("00000000-0000-4000-8000-000000000101", listOf("ck_melli", "ck_second"), 7_000L, Instant.parse("2026-12-15T07:59:01.123Z"), "ref-77", "melli"),
+        TransferReport("00000000-0000-4000-8000-000000000102", listOf("ck_melli"), 7_001L, Instant.parse("2026-12-15T07:59:02Z")),
+    )
+    private fun ids(vararg i: Int) = i.map { report(it).clientReportId }
+
+    /** One run, and whatever it started. */
+    private suspend fun SendingService.run() {
+        runDue()
+        idle()
+    }
+
+    /** Time until the next Cards, which the target answers; then what that started. */
+    private suspend fun SendingService.cardsAgain(from: Instant?) {
+        api.resendFrom = from
+        pass(SendingService.CARDS_EVERY.plus(SendingService.CARDS_SPREAD).seconds)
+        val before = api.cardsCalls
+        run()
+        assertEquals(before + 1, api.cardsCalls)
+    }
+
+    @Test
+    fun theTargetAsksOnceForWhatItAnsweredAndGetsItAsItWas() = runBlocking<Unit> {
+        val store = CaptureStore(context, null)
+        val s = service(store)
+        store.queue(1)
+        s.run()
+        pass(7_200)
+        val lost = now
+        pass(60)
+        full.forEach { store.enqueue("p1", it, now) }
+        store.queue(2, 3)
+        api.reportsAnswer = { b -> ApiResult.Ok(b.map { ReportResult(it.clientReportId, when (it.clientReportId) { ids(2).single() -> ReportResult.Outcome.DUPLICATE; ids(3).single() -> ReportResult.Outcome.REJECTED; else -> ReportResult.Outcome.ACCEPTED }, null) }) }
+        s.run()
+        val activity = store.sent()
+        api.reportsAnswer = accept
+        api.batches.clear()
+        api.reports.clear()
+
+        s.cardsAgain(lost)
+        assertEquals("a refused one and one from long before aren't wanted", setOf(full[0], full[1]), api.reports.filter { it.amount < 10_000 }.toSet())
+        assertEquals(listOf(full[0].clientReportId, full[1].clientReportId, ids(2).single()), api.batches.single())
+        assertEquals("Activity stays as it was", activity, store.sent())
+        assertEquals(0, store.pendingCount("p1"))
+
+        s.cardsAgain(lost)
+        s.cardsAgain(now.plusSeconds(3 * 86_400))
+        s.cardsAgain(null)
+        assertEquals("once, and not for a time to come", 1, api.batches.size)
+        s.cardsAgain(lost.plusSeconds(1))
+        assertEquals("the time to come wasn't kept in mind", 2, api.batches.size)
+        // Right after that one the target can't have it all again with yet another time.
+        api.resendFrom = lost.plusSeconds(2)
+        connections.refreshCards("p1")
+        s.run()
+        assertEquals(2, api.batches.size)
+        s.cardsAgain(lost.plusSeconds(2))
+        assertEquals(3, api.batches.size)
+    }
+
+    /** The operator set the time of the restoring by mistake, and then the one that the database was restored to. */
+    @Test
+    fun anEarlierTimeCountsToo() = runBlocking<Unit> {
+        val store = CaptureStore(context, null)
+        val s = service(store)
+        store.queue(1)
+        s.run()
+        val right = now.minusSeconds(60)
+        pass(3 * 3600)
+        val wrong = now
+        api.batches.clear()
+        s.cardsAgain(wrong)
+        assertEquals("nothing was answered since", emptyList<Any>(), api.batches)
+        s.cardsAgain(right)
+        assertEquals(listOf(ids(1)), api.batches)
+    }
+
+    @Test
+    fun eachTimeCountsOnceAlsoWhenItComesBackOrTwoTakeTurns() = runBlocking<Unit> {
+        val store = CaptureStore(context, null)
+        val s = service(store)
+        store.queue(1)
+        s.run()
+        val a = now.minusSeconds(60)
+        val b = a.minusSeconds(3600)
+        api.batches.clear()
+        // Two backends that aren't of one mind, then the time taken out, and the same one set again.
+        for (from in listOf(a, b, a, b, a, null, a)) s.cardsAgain(from)
+        assertEquals(listOf(ids(1), ids(1)), api.batches)
+        // The same moment, written in another way.
+        s.cardsAgain(java.time.OffsetDateTime.ofInstant(a, java.time.ZoneOffset.ofHours(3)).toInstant())
+        assertEquals(2, api.batches.size)
+    }
+
+    @Test
+    fun aTimeThatChangesWithEveryAnswerDoesNotGoOnForEver() = runBlocking<Unit> {
+        val store = CaptureStore(context, null)
+        val s = service(store)
+        val first = now
+        fun hours() = Duration.between(first, now).toHours()
+        // Every six hours another time, for two weeks, and a deposit now and then.
+        var resends = 0
+        var i = 0
+        while (hours() < 14 * 24) {
+            store.queue(++i)
+            s.run()
+            api.batches.clear()
+            s.cardsAgain(now.minusSeconds(60))
+            resends += api.batches.size
+        }
+        assertTrue("$resends", resends in 2..25)
+        assertEquals("no more is remembered", 20.coerceAtMost(resends), store.meta(CaptureStore.KEY_SENT_AGAIN + "p1")!!.lines().size)
+        // The time stays as it is from now on: one more at most, when the last ones are long enough ago.
+        api.batches.clear()
+        val last = now
+        repeat(40) { s.cardsAgain(last) }
+        assertTrue("${api.batches.size}", api.batches.size <= 1)
+    }
+
+    /** What an earlier build of this branch noted, or anything else that is no list of times. */
+    @Test
+    fun aNoteThatCanNotBeReadIsNoReasonToSendNothing() = runBlocking<Unit> {
+        val store = CaptureStore(context, null)
+        val s = service(store)
+        store.queue(1)
+        s.run()
+        val asked = now.minusSeconds(60)
+        api.batches.clear()
+        store.setMeta(CaptureStore.KEY_SENT_AGAIN + "p1", "$asked|${now.toEpochMilli()}")
+        s.cardsAgain(asked)
+        assertEquals(0, api.batches.size)
+        store.setMeta(CaptureStore.KEY_SENT_AGAIN + "p1", "nonsense\n|\n$asked|x")
+        s.cardsAgain(asked)
+        assertEquals(1, api.batches.size)
+    }
+
+    @Test
+    fun nothingIsKeptForSendingAgainAfterThreeDaysAndNoTimeAsksForMore() = runBlocking<Unit> {
+        val store = CaptureStore(context, null)
+        val s = service(store)
+        store.queue(1)
+        s.run()
+        pass(70 * 3600)
+        store.queue(2)
+        s.run()
+        fun kept() = store.readableDatabase.rawQuery("SELECT client_report_id FROM sent WHERE card_keys IS NOT NULL OR shop_id IS NOT NULL", null).use { c -> buildList { while (c.moveToNext()) add(c.getString(0)) } }
+        assertEquals(ids(1, 2).toSet(), kept().toSet())
+        pass(3 * 3600)
+        s.run()
+        assertEquals(ids(2), kept())
+        assertEquals("Activity keeps both", 2, store.sent().size)
+        api.batches.clear()
+        s.cardsAgain(Instant.parse("-999999999-01-01T00:00:00Z").plusSeconds(86_400))
+        assertEquals(listOf(ids(2)), api.batches)
+    }
+
+    @Test
+    fun moreThanActivityShowsIsKeptButNotWithoutEnd() {
+        val store = CaptureStore(context, null)
+        fun send(range: IntRange) = range.chunked(100).forEach { c ->
+            val r = c.map(::report)
+            pass(1)
+            store.inTransaction { r.forEach { store.enqueue("p1", it, now) } }
+            store.settle("p1", r.map { it to ReportResult(it.clientReportId, ReportResult.Outcome.ACCEPTED) }, now, "s")
+        }
+        fun count(where: String) = store.readableDatabase.rawQuery("SELECT COUNT(*) FROM sent WHERE $where", null).use { c -> c.moveToFirst(); c.getInt(0) }
+        send(1..600)
+        assertEquals(600, count("card_keys IS NOT NULL"))
+        send(601..5_300)
+        assertEquals(5_000 to 0, count("card_keys IS NOT NULL") to count("card_keys IS NULL"))
+        store.pruneSent("p1", now.plus(Duration.ofHours(73)))
+        assertEquals(0 to 200, count("card_keys IS NOT NULL") to count("card_keys IS NULL"))
+    }
+
+    @Test
+    fun anotherShopNeverGetsTheReportsOfTheFirst() = runBlocking<Unit> {
+        val store = CaptureStore(context, null)
+        val s = service(store)
+        store.queue(1)
+        s.run()
+        // Queued to go again, and the phone is paired with another Shop before they are sent.
+        assertEquals(1, store.sendAgain("p1", "s", now.minusSeconds(60), null, now))
+        store.queue(2)
+        profiles.update("p1") { it.copy(connection = it.connection!!.copy(shop = ShopRef("other", "other"))) }
+        api.batches.clear()
+        s.run()
+        assertEquals(listOf(ids(2)), api.batches)
+        assertEquals(0, store.pendingCount("p1"))
+        api.batches.clear()
+        s.cardsAgain(now.minusSeconds(60))
+        s.sendAgain().join()
+        s.idle()
+        assertEquals("its own only", setOf(ids(2)), api.batches.toSet())
+    }
+
+    @Test
+    fun aFullDiskSendsNoOtherShopsReportsAndDoesNotLoop() = runBlocking<Unit> {
+        val store = CaptureStore(context, null)
+        val s = service(store)
+        store.queue(1)
+        s.run()
+        store.sendAgain("p1", "s", now.minusSeconds(60), null, now)
+        profiles.update("p1") { it.copy(connection = it.connection!!.copy(shop = ShopRef("other", "other"))) }
+        for (on in listOf("UPDATE", "DELETE")) store.writableDatabase.execSQL("CREATE TRIGGER full_$on BEFORE $on ON outgoing BEGIN SELECT RAISE(ABORT, 'full'); END")
+        api.batches.clear()
+        s.run()
+        assertEquals(emptyList<Any>(), api.batches)
+        assertEquals(1, s.queueStatus("p1").failures)
+    }
+
+    @Test
+    fun newDepositsGoBeforeThoseThatGoAgain() = runBlocking<Unit> {
+        val store = CaptureStore(context, null)
+        val s = service(store)
+        store.queue(1, 2)
+        s.run()
+        pass(600)
+        store.sendAgain("p1", "s", now.minusSeconds(3600), null, now)
+        store.queue(3)
+        assertEquals(ids(3, 1, 2), store.pending("p1").map { it.clientReportId })
+        assertEquals(ids(3, 1, 2), store.queued().map { it.second.clientReportId })
+        assertEquals("nothing twice", 0, store.sendAgain("p1", "s", now.minusSeconds(3600), null, now))
+        assertEquals(3, store.pendingCount("p1"))
+    }
+
+    @Test
+    fun aProcessThatEndsInBetweenHasQueuedThemOrStillWillAndSendsNoneTwice() = runBlocking<Unit> {
+        context.deleteDatabase("t473.db")
+        var store = CaptureStore(context, "t473.db")
+        store.queue(1, 2)
+        service(store).run()
+        val asked = now
+        pass(4 * 3600)
+        for ((table, of) in listOf("outgoing" to "INSERT", "meta" to "INSERT")) {
+            store.writableDatabase.execSQL("CREATE TRIGGER crash BEFORE $of ON $table BEGIN SELECT RAISE(ABORT, 'simulated crash'); END")
+            service(store).cardsAnswered("p1", "s", asked)
+            assertEquals(table, 0 to null, store.pendingCount("p1") to store.meta(CaptureStore.KEY_SENT_AGAIN + "p1"))
+            store.writableDatabase.execSQL("DROP TRIGGER crash")
+        }
+        api.batches.clear()
+        assertEquals(2, store.sendAgain("p1", "s", asked.minusSeconds(60), asked, now))
+        // Ends here; and once more after the target took them and before the phone heard it.
+        store.close()
+        store = CaptureStore(context, "t473.db")
+        api.reportsAnswer = { ApiResult.Unreachable("SocketTimeoutException", maybeReceived = true) }
+        service(store).run()
+        store.close()
+        store = CaptureStore(context, "t473.db")
+        api.reportsAnswer = accept
+        pass(3600)
+        val s = service(store)
+        s.run()
+        assertEquals(listOf(ids(1, 2), ids(1, 2)), api.batches)
+        s.cardsAnswered("p1", "s", asked)
+        s.idle()
+        assertEquals(2, api.batches.size)
+        assertEquals(0, store.pendingCount("p1"))
+        store.close()
+        context.deleteDatabase("t473.db")
+    }
+
+    @Test
+    fun aReportThatIsRefusedNowSaysSoInActivity() = runBlocking<Unit> {
+        val store = CaptureStore(context, null)
+        val s = service(store)
+        store.queue(1, 2)
+        s.run()
+        val before = store.sent().associateBy { it.clientReportId }
+        api.reportsAnswer = { b -> ApiResult.Ok(b.map { ReportResult(it.clientReportId, if (it.clientReportId == ids(1).single()) ReportResult.Outcome.REJECTED else ReportResult.Outcome.DUPLICATE, "UNKNOWN_CARD_KEY") }) }
+        pass(600)
+        s.sendAgain().join()
+        s.idle()
+        val after = store.sent().associateBy { it.clientReportId }
+        assertEquals(before[ids(1).single()]!!.copy(result = ReportResult.Outcome.REJECTED, reason = "UNKNOWN_CARD_KEY"), after[ids(1).single()])
+        assertEquals(before[ids(2).single()], after[ids(2).single()])
+        api.batches.clear()
+        s.sendAgain().join()
+        s.idle()
+        assertEquals(listOf(ids(2)), api.batches)
+    }
+
+    @Test
+    fun theUserCanSendAgainWhatIsKeptButNotWhileItRuns() = runBlocking<Unit> {
+        val store = CaptureStore(context, null)
+        val s = service(store)
+        s.run()
+        assertEquals(SendAgain.NOTHING, s.again.value)
+        store.queue(1)
+        s.run()
+        assertEquals(SendAgain.POSSIBLE, s.again.value)
+        pass(71 * 3600)
+        api.reportsAnswer = { ApiResult.Error(429, ErrorCode.RATE_LIMITED, "", 2) }
+        s.sendAgain().join()
+        s.idle()
+        assertEquals(SendAgain.RUNNING, s.again.value)
+        api.reportsAnswer = accept
+        pass(60)
+        s.run()
+        assertEquals(SendAgain.POSSIBLE, s.again.value)
+        assertEquals(listOf(ids(1), ids(1), ids(1)), api.batches)
+        profiles.setEnabled("p1", false)
+        s.run()
+        assertEquals("the Profile is off", SendAgain.NOTHING, s.again.value)
+        s.sendAgain().join()
+        assertEquals(0, store.pendingCount("p1"))
+    }
+
+    @Test
+    fun theCardsAreAskedForEverySixHoursWithoutAHeartbeatAndSoonAfterAnOutage() = runBlocking<Unit> {
+        profiles.update("p1") { it.copy(heartbeat = HeartbeatSetting(false, 300)) }
+        val store = CaptureStore(context, null)
+        val s = service(store)
+        s.run()
+        assertEquals("the app's start asks by itself", 0, api.cardsCalls)
+        pass(SendingService.CARDS_RETRY.seconds)
+        api.cardsAnswer = ApiResult.Unreachable("x")
+        s.run()
+        assertEquals(1, api.cardsCalls)
+        assertTrue("${jobs.wakes.last()}", jobs.wakes.last()!! in SendingService.CARDS_RETRY..Duration.ofMinutes(35))
+        api.cardsAnswer = null
+        pass(35 * 60)
+        s.run()
+        assertEquals(2, api.cardsCalls)
+        // Half of the random part.
+        val every = SendingService.CARDS_EVERY + SendingService.CARDS_SPREAD.dividedBy(2)
+        assertEquals(every, jobs.wakes.last())
+        reboot()
+        s.run()
+        assertEquals(every, jobs.wakes.last())
+
+        // A deposit finds the target down, and then up again, long after the last Cards.
+        pass(2 * 3600)
+        store.queue(1)
+        api.reportsAnswer = { ApiResult.Error(503, ErrorCode.HTTP_ERROR, "") }
+        s.run()
+        api.reportsAnswer = accept
+        pass(60)
+        s.run()
+        assertEquals(2, api.cardsCalls)
+        val soon = SendingService.BACK_SPREAD.dividedBy(2)
+        assertEquals(soon, jobs.wakes.last())
+        pass(soon.seconds)
+        s.run()
+        assertEquals(3, api.cardsCalls)
+
+        // Away once more within the hour: not before it is over.
+        pass(60)
+        store.queue(2)
+        api.reportsAnswer = { ApiResult.Unreachable("x") }
+        s.run()
+        api.reportsAnswer = accept
+        pass(60)
+        s.run()
+        assertEquals(Duration.ofHours(1) - Duration.ofSeconds(120) + soon, jobs.wakes.last())
+        // A 429 is no outage.
+        s.cardsAgain(null)
+        pass(2 * 3600)
+        store.queue(3)
+        api.reportsAnswer = { ApiResult.Error(429, ErrorCode.RATE_LIMITED, "", 2) }
+        s.run()
+        api.reportsAnswer = accept
+        pass(60)
+        s.run()
+        assertTrue(jobs.wakes.last()!! > Duration.ofHours(3))
+    }
+
+    @Test
+    fun noLogLineHasACardKeyAReferenceOrAnAmount() = runBlocking<Unit> {
+        val dir = java.io.File(context.cacheDir, "t473-logs").apply { deleteRecursively() }
+        val log = FileLog(dir, env = "test")
+        val store = CaptureStore(context, null)
+        val s = service(store, log)
+        full.forEach { store.enqueue("p1", it, now) }
+        s.run()
+        pass(4 * 3600)
+        s.cardsAnswered("p1", "s", now.minusSeconds(4 * 3600))
+        s.idle()
+        for (table in listOf("outgoing", "sent")) {
+            store.writableDatabase.execSQL("CREATE TRIGGER broken_$table BEFORE ${if (table == "sent") "UPDATE" else "INSERT"} ON $table BEGIN SELECT RAISE(ABORT, 'broken'); END")
+        }
+        s.sendAgain().join()
+        pass(73 * 3600)
+        s.run()
+        log.errorNow("end", IllegalStateException("x"))
+        val text = dir.walk().filter { it.isFile }.joinToString("\n") { it.readText() }
+        for (event in listOf("reports_queued_again", "reports_not_queued_again", "sent_not_pruned")) assertTrue("$event in: $text", event in text)
+        for (secret in listOf("ck_melli", "ck_second", "ref-77", "7000", "7,000", "7001")) assertFalse(secret, secret in text)
+        dir.deleteRecursively()
+    }
+
+    /** The tables as version 6 made them, with a report waiting, an SMS in the list and one sent before. */
+    @Test
+    fun aVersionSixKeepsWhatWaitsWhatIsListedAndWhatWasSent() = runBlocking<Unit> {
+        context.deleteDatabase("t473-v6.db")
+        android.database.sqlite.SQLiteDatabase.openOrCreateDatabase(context.getDatabasePath("t473-v6.db").apply { parentFile?.mkdirs() }, null).use { db ->
+            db.execSQL("CREATE TABLE unparsed (id TEXT PRIMARY KEY, profile_id TEXT NOT NULL, sender TEXT NOT NULL, body TEXT NOT NULL, received_at INTEGER NOT NULL, reason TEXT NOT NULL, template_name TEXT, templates_tried TEXT NOT NULL, report_id TEXT)")
+            db.execSQL("CREATE TABLE outgoing (client_report_id TEXT PRIMARY KEY, profile_id TEXT NOT NULL, card_keys TEXT NOT NULL, amount INTEGER NOT NULL, sms_time INTEGER NOT NULL, reference TEXT, created_at INTEGER NOT NULL, bank_id TEXT, tries INTEGER NOT NULL DEFAULT 0)")
+            db.execSQL("CREATE TABLE seen (fingerprint TEXT NOT NULL, received_at INTEGER NOT NULL, inbox_id INTEGER, received INTEGER NOT NULL DEFAULT 1)")
+            db.execSQL("CREATE INDEX seen_fingerprint ON seen (fingerprint)")
+            db.execSQL("CREATE TABLE templates (id TEXT PRIMARY KEY, position INTEGER NOT NULL, bank_id TEXT, version INTEGER NOT NULL, custom INTEGER NOT NULL, body TEXT NOT NULL)")
+            db.execSQL("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+            db.execSQL("CREATE TABLE sent (client_report_id TEXT PRIMARY KEY, profile_id TEXT NOT NULL, amount INTEGER NOT NULL, sms_time INTEGER NOT NULL, result TEXT NOT NULL, reason TEXT, sent_at INTEGER NOT NULL)")
+            db.execSQL("CREATE INDEX sent_profile ON sent (profile_id, sent_at)")
+            db.execSQL("CREATE TABLE profile_state (profile_id TEXT PRIMARY KEY, failures INTEGER NOT NULL DEFAULT 0, retry TEXT, last_error TEXT, stopped TEXT, last_sms_at INTEGER, last_heartbeat_at INTEGER, heartbeat_since TEXT, heartbeat_failures INTEGER NOT NULL DEFAULT 0, heartbeat_retry TEXT, heartbeat_error TEXT)")
+            val t = now.toEpochMilli()
+            db.execSQL("INSERT INTO outgoing VALUES ('${full[0].clientReportId}', 'p1', 'ck_melli\nck_second', 7000, ${full[0].smsTime.toEpochMilli()}, 'ref-77', $t, 'melli', 2)")
+            db.execSQL("INSERT INTO unparsed VALUES ('u1', 'p1', '700717', 'a text', $t, 'NO_TEMPLATE_MATCHED', NULL, '', NULL)")
+            db.execSQL("INSERT INTO sent VALUES ('${ids(9).single()}', 'p1', 9000, $t, 'ACCEPTED', NULL, $t)")
+            db.execSQL("INSERT INTO seen VALUES ('fp', $t, 5, 1)")
+            db.execSQL("INSERT INTO profile_state (profile_id, failures, last_sms_at) VALUES ('p1', 3, $t)")
+            db.execSQL("INSERT INTO meta VALUES ('inbox_last_id', '5')")
+            db.version = 6
+        }
+        val store = CaptureStore(context, "t473-v6.db")
+        assertEquals(listOf(full[0]), store.pending("p1"))
+        assertEquals(listOf("a text"), store.unparsed().map { it.body })
+        assertEquals(listOf(9_000L to now), store.sent().map { it.amount to it.sentAt })
+        assertEquals(io.github.asancart.android.capture.Arrival.KNOWN, store.arrival("fp", now, 1000, 5))
+        assertEquals(3 to now, store.profileStates()["p1"]!!.let { it.queue.failures to it.lastSmsAt })
+        assertEquals("5", store.meta(CaptureStore.KEY_INBOX_LAST_ID))
+        assertEquals(7, store.readableDatabase.version)
+        val s = service(store)
+        s.run()
+        assertEquals(listOf(full[0]), api.reports)
+        api.reports.clear()
+        s.sendAgain().join()
+        s.idle()
+        assertEquals("what was sent before the update lacks what it takes", listOf(full[0]), api.reports)
+        assertEquals(2, store.sent().size)
+        store.close()
+        context.deleteDatabase("t473-v6.db")
     }
 }

@@ -110,6 +110,21 @@ class HttpDeviceApiTest {
     }
 
     @Test
+    fun `Cards can ask for answered reports again, and a time that is none spoils nothing (REQ-DEV-008, T4_73)`() = runTest {
+        for ((field, time) in listOf(
+            "" to null,
+            ""","resend_accepted_from":null""" to null,
+            ""","resend_accepted_from":"2026-12-31T22:15:00+03:30"""" to Instant.parse("2026-12-31T18:45:00Z"),
+            ""","resend_accepted_from":"yesterday"""" to null,
+            ""","resend_accepted_from":1798726505""" to null,
+            ""","resend_accepted_from":{"a":1}""" to null,
+        )) {
+            server.answer(200, """{"cards":[],"banks":[]$field}""")
+            assertEquals(CardsResponse(emptyList(), emptyList(), time), assertIs<ApiResult.Ok<CardsResponse>>(api().cards()).value, field)
+        }
+    }
+
+    @Test
     fun `401 on an authenticated call is UNAUTHORIZED (REQ-DEV-030)`() = runTest {
         server.answer(401, """{"error":{"code":"UNAUTHORIZED","message":"این دستگاه دیگر به فروشگاه متصل نیست؛ آن را دوباره متصل کنید.","request_id":"r-3"}}""")
         val e = assertIs<ApiResult.Error>(api().unpair())

@@ -67,7 +67,9 @@ class DeletedTextDeviceTest {
         // In no order, so that what stays moves between pages.
         for (n in (0 until 100).sortedBy { it * 37 % 101 }) s.deleteUnparsed("u$n")
         s.deleteProfileData("p2")
-        s.settle("p3", (300 until 360).map { report(it) to ReportResult("r$it", ReportResult.Outcome.ACCEPTED) }, t0)
+        s.settle("p3", (300 until 360).map { report(it) to ReportResult("r$it", ReportResult.Outcome.ACCEPTED) }, t0, "shop")
+        // T4.73: the references are kept to send them again, for three days.
+        s.pruneSent("p3", t0.plusSeconds(73 * 3600))
         assertEquals((100 until 200).toSet(), s.unparsed().map { it.id.drop(1).toInt() }.toSet())
     }
 

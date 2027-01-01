@@ -49,7 +49,7 @@ class CaptureStore(context: Context, name: String? = "capture.db") : SQLiteOpenH
         )
         db.execSQL(
             "CREATE TABLE outgoing (client_report_id TEXT PRIMARY KEY, profile_id TEXT NOT NULL, card_keys TEXT NOT NULL, " +
-                "amount INTEGER NOT NULL, sms_time INTEGER NOT NULL, reference TEXT, created_at INTEGER NOT NULL, bank_id TEXT, tries INTEGER NOT NULL DEFAULT 0)",
+                "amount INTEGER NOT NULL, sms_time INTEGER NOT NULL, reference TEXT, created_at INTEGER NOT NULL, bank_id TEXT, tries INTEGER NOT NULL DEFAULT 0, again_shop TEXT)",
         )
         db.execSQL("CREATE TABLE seen (fingerprint TEXT NOT NULL, received_at INTEGER NOT NULL, inbox_id INTEGER, received INTEGER NOT NULL DEFAULT 1)")
         db.execSQL("CREATE INDEX seen_fingerprint ON seen (fingerprint)")
@@ -82,6 +82,11 @@ class CaptureStore(context: Context, name: String? = "capture.db") : SQLiteOpenH
             )
             db.execSQL("DROP TABLE profile_state_v2")
         }
+        if (oldVersion < 7) {
+            for (column in listOf("card_keys", "reference", "bank_id", "shop_id")) if (!hasColumn(db, "sent", column)) db.execSQL("ALTER TABLE sent ADD COLUMN $column TEXT")
+            if (!hasColumn(db, "outgoing", "again_shop")) db.execSQL("ALTER TABLE outgoing ADD COLUMN again_shop TEXT")
+            if (!hasColumn(db, "profile_state", "cards_wait")) db.execSQL("ALTER TABLE profile_state ADD COLUMN cards_wait TEXT")
+        }
     }
 
     private fun hasColumn(db: SQLiteDatabase, table: String, column: String): Boolean =
@@ -97,7 +102,8 @@ class CaptureStore(context: Context, name: String? = "capture.db") : SQLiteOpenH
     private fun createSendTables(db: SQLiteDatabase) {
         db.execSQL(
             "CREATE TABLE sent (client_report_id TEXT PRIMARY KEY, profile_id TEXT NOT NULL, amount INTEGER NOT NULL, " +
-                "sms_time INTEGER NOT NULL, result TEXT NOT NULL, reason TEXT, sent_at INTEGER NOT NULL)",
+                "sms_time INTEGER NOT NULL, result TEXT NOT NULL, reason TEXT, sent_at INTEGER NOT NULL, " +
+                "card_keys TEXT, reference TEXT, bank_id TEXT, shop_id TEXT)",
         )
         db.execSQL("CREATE INDEX sent_profile ON sent (profile_id, sent_at)")
         db.execSQL(PROFILE_STATE)
@@ -195,7 +201,19 @@ class CaptureStore(context: Context, name: String? = "capture.db") : SQLiteOpenH
         }
     }
 
-    override fun trying(batch: List<TransferReport>): List<TransferReport> = inTransaction { batch.filter { addTries(it, 1) } }
+    override fun trying(batch: List<TransferReport>, shopId: String?): List<TransferReport> {
+        fun isFor(r: TransferReport) =
+            readableDatabase.rawQuery("SELECT 1 FROM outgoing WHERE client_report_id = ? AND (again_shop IS NULL OR again_shop = ?)", arrayOf(r.clientReportId, shopId.orEmpty())).use { it.moveToFirst() }
+        return try {
+            inTransaction {
+                for (r in batch) if (!isFor(r)) withdraw(r.clientReportId)
+                batch.filter { addTries(it, 1) }
+            }
+        } catch (e: RuntimeException) {
+            // A full disk takes no mark. A deposit doesn't wait for that, and another Shop's report still doesn't go.
+            batch.filter(::isFor)
+        }
+    }
 
     override fun notTaken(batch: List<TransferReport>) = inTransaction { batch.forEach { addTries(it, -1) } }
 
@@ -209,9 +227,9 @@ class CaptureStore(context: Context, name: String? = "capture.db") : SQLiteOpenH
     /** Oldest first. */
     fun pending(profileId: String): List<TransferReport> = pending(profileId, Int.MAX_VALUE)
 
-    /** The oldest [limit], oldest first (ties: insertion order). */
+    /** The oldest [limit], oldest first (ties: insertion order); those that are sent again after all the others. */
     override fun pending(profileId: String, limit: Int): List<TransferReport> =
-        readableDatabase.query("outgoing", null, "profile_id = ?", arrayOf(profileId), null, null, "created_at ASC, rowid ASC", limit.toString()).use { c ->
+        readableDatabase.query("outgoing", null, "profile_id = ?", arrayOf(profileId), null, null, "again_shop IS NOT NULL, created_at ASC, rowid ASC", limit.toString()).use { c ->
             buildList {
                 while (c.moveToNext()) {
                     add(
@@ -232,14 +250,25 @@ class CaptureStore(context: Context, name: String? = "capture.db") : SQLiteOpenH
         readableDatabase.rawQuery("SELECT COUNT(*) FROM outgoing WHERE profile_id = ?", arrayOf(profileId)).use { c -> if (c.moveToFirst()) c.getInt(0) else 0 }
 
     /** REQ-DEV-011: each item with a result leaves the queue and is kept as sent, in one transaction. */
-    override fun settle(profileId: String, results: List<Pair<TransferReport, ReportResult>>, at: Instant) {
+    override fun settle(profileId: String, results: List<Pair<TransferReport, ReportResult>>, at: Instant, shopId: String?) {
         inTransaction {
             for ((report, result) in results) {
+                val again = readableDatabase.rawQuery("SELECT 1 FROM outgoing WHERE client_report_id = ? AND again_shop IS NOT NULL", arrayOf(report.clientReportId)).use { it.moveToFirst() }
                 val gone = writableDatabase.delete("outgoing", "client_report_id = ? AND profile_id = ?", arrayOf(report.clientReportId, profileId))
                 if (gone == 0 && !recalled.remove(report.clientReportId)) continue
                 // REQ-APP-007: the answer settles what the SMS was kept for, or it stays for the user.
                 if (result.result != ReportResult.Outcome.REJECTED) {
                     writableDatabase.delete("unparsed", "report_id = ?", arrayOf(report.clientReportId))
+                }
+                val refused = result.result == ReportResult.Outcome.REJECTED
+                if (again) {
+                    // Activity keeps the first answer and its time, unless the target lost the report and won't have it now.
+                    if (refused) writableDatabase.update("sent", ContentValues().apply {
+                        put("result", result.result.name)
+                        put("reason", result.reason)
+                        KEPT.forEach(::putNull)
+                    }, "client_report_id = ?", arrayOf(report.clientReportId))
+                    continue
                 }
                 writableDatabase.insertWithOnConflict("sent", null, ContentValues().apply {
                     put("client_report_id", report.clientReportId)
@@ -249,15 +278,72 @@ class CaptureStore(context: Context, name: String? = "capture.db") : SQLiteOpenH
                     put("result", result.result.name)
                     put("reason", result.reason)
                     put("sent_at", at.toEpochMilli())
+                    if (!refused && shopId != null) {
+                        put("card_keys", report.cardKeys.joinToString("\n"))
+                        put("reference", report.reference)
+                        put("bank_id", report.bankId)
+                        put("shop_id", shopId)
+                    }
                 }, SQLiteDatabase.CONFLICT_REPLACE)
             }
-            // Activity keeps the newest SENT_KEEP per Profile.
-            writableDatabase.execSQL(
-                "DELETE FROM sent WHERE profile_id = ? AND client_report_id NOT IN (SELECT client_report_id FROM sent WHERE profile_id = ? ORDER BY sent_at DESC LIMIT $SENT_KEEP)",
-                arrayOf(profileId, profileId),
-            )
+            pruneSent(profileId, at)
         }
     }
+
+    /**
+     * What is needed to send an answered report again stays for [AGAIN_KEEP], of the newest [AGAIN_MAX] of a
+     * Profile. Activity keeps the newest [SENT_KEEP] without it.
+     */
+    fun pruneSent(profileId: String, now: Instant) {
+        val newest = "client_report_id NOT IN (SELECT client_report_id FROM sent WHERE profile_id = ? ORDER BY sent_at DESC LIMIT"
+        inTransaction {
+            writableDatabase.execSQL(
+                "UPDATE sent SET ${KEPT.joinToString { "$it = NULL" }} WHERE profile_id = ? AND card_keys IS NOT NULL AND (sent_at < ${now.minus(AGAIN_KEEP).toEpochMilli()} OR $newest $AGAIN_MAX))",
+                arrayOf(profileId, profileId),
+            )
+            writableDatabase.execSQL("DELETE FROM sent WHERE profile_id = ? AND card_keys IS NULL AND $newest $SENT_KEEP)", arrayOf(profileId, profileId))
+        }
+    }
+
+    /**
+     * Queues the reports again that [shopId] answered ACCEPTED or DUPLICATE since [from], as they were and under their
+     * old ids, so the target knows those it still has (REQ-DEV-014). [asked]: the time the target asked with, null from
+     * the user. Each time counts once, earlier or later than the ones before, as the first may have been a mistake; a
+     * target that goes back and forth between two gets one resend for each. Not within [AGAIN_PAUSE] of the last, and
+     * [AGAIN_TIMES] at most in [AGAIN_KEEP], for a target whose time changes with every answer. All in one transaction:
+     * a process that ends here has queued them and remembers it, or neither. Null: nothing to do.
+     */
+    fun sendAgain(profileId: String, shopId: String, from: Instant, asked: Instant?, now: Instant): Int? = inTransaction {
+        val key = KEY_SENT_AGAIN + profileId
+        if (asked != null) {
+            // One per line, the newest last: the time asked with, and when it was done.
+            val done = meta(key).orEmpty().lines().mapNotNull { line ->
+                runCatching { line.split('|').let { (time, at) -> Instant.parse(time) to Instant.ofEpochMilli(at.toLong()) } }.getOrNull()
+            }
+            if (done.any { it.first == asked }) return@inTransaction null
+            // One done in the future: the phone's clock was set back since.
+            fun within(span: Duration) = done.count { (_, at) -> at <= now && Duration.between(at, now) < span }
+            if (within(AGAIN_PAUSE) > 0 || within(AGAIN_KEEP) >= AGAIN_TIMES) return@inTransaction null
+            setMeta(key, (done + (asked to now)).takeLast(AGAIN_REMEMBERED).joinToString("\n") { (time, at) -> "$time|${at.toEpochMilli()}" })
+        }
+        writableDatabase.compileStatement(
+            "INSERT OR IGNORE INTO outgoing (client_report_id, profile_id, card_keys, amount, sms_time, reference, bank_id, created_at, again_shop) " +
+                "SELECT client_report_id, profile_id, card_keys, amount, sms_time, reference, bank_id, sent_at, shop_id FROM sent " +
+                "WHERE profile_id = ? AND shop_id = ? AND card_keys IS NOT NULL AND sent_at >= ${from.toEpochMilli()}",
+        ).use {
+            it.bindString(1, profileId)
+            it.bindString(2, shopId)
+            it.executeUpdateDelete()
+        }
+    }
+
+    /** The Profiles with a report that is being sent again. */
+    fun sendingAgain(): Set<String> =
+        readableDatabase.rawQuery("SELECT DISTINCT profile_id FROM outgoing WHERE again_shop IS NOT NULL", null).use { c -> buildSet { while (c.moveToNext()) add(c.getString(0)) } }
+
+    /** Profile id and Shop id of the reports that can be sent again. */
+    fun canSendAgain(): Set<Pair<String, String>> =
+        readableDatabase.rawQuery("SELECT DISTINCT profile_id, shop_id FROM sent WHERE card_keys IS NOT NULL", null).use { c -> buildSet { while (c.moveToNext()) add(c.getString(0) to c.getString(1)) } }
 
     /** The Profiles whose last answer refused a report that is still in the unparsed list: one taken off it is dealt with (T4.58). */
     fun lastRefused(): Set<String> =
@@ -287,7 +373,7 @@ class CaptureStore(context: Context, name: String? = "capture.db") : SQLiteOpenH
 
     /** Every queued report with its Profile, oldest first (Activity's queue tab). */
     fun queued(): List<Pair<String, TransferReport>> =
-        readableDatabase.query("outgoing", null, null, null, null, null, "created_at ASC, rowid ASC").use { c ->
+        readableDatabase.query("outgoing", null, null, null, null, null, "again_shop IS NOT NULL, created_at ASC, rowid ASC").use { c ->
             buildList {
                 while (c.moveToNext()) {
                     add(
@@ -330,6 +416,7 @@ class CaptureStore(context: Context, name: String? = "capture.db") : SQLiteOpenH
                                 retry = Waits.decode(str("heartbeat_retry")),
                                 error = SendErrors.decode(str("heartbeat_error")),
                             ),
+                            cards = Waits.decode(str("cards_wait")),
                         ),
                     )
                 }
@@ -347,6 +434,7 @@ class CaptureStore(context: Context, name: String? = "capture.db") : SQLiteOpenH
         put("heartbeat_failures", state.heartbeat.failures)
         put("heartbeat_retry", Waits.encode(state.heartbeat.retry))
         put("heartbeat_error", SendErrors.encode(state.heartbeat.error))
+        put("cards_wait", Waits.encode(state.cards))
     })
 
     /** Keeps the latest: an inbox re-scan can handle an older SMS after a newer one. */
@@ -376,7 +464,7 @@ class CaptureStore(context: Context, name: String? = "capture.db") : SQLiteOpenH
     fun profileIds(): Set<String> =
         readableDatabase.rawQuery(
             "SELECT profile_id FROM outgoing UNION SELECT profile_id FROM unparsed UNION SELECT profile_id FROM sent UNION SELECT profile_id FROM profile_state " +
-                "UNION SELECT substr(key, ${KEY_REVOKED_TOLD.length + 1}) FROM meta WHERE substr(key, 1, ${KEY_REVOKED_TOLD.length}) = '$KEY_REVOKED_TOLD'",
+                PROFILE_KEYS.joinToString(" ") { "UNION SELECT substr(key, ${it.length + 1}) FROM meta WHERE substr(key, 1, ${it.length}) = '$it'" },
             null,
         ).use { c -> buildSet { while (c.moveToNext()) add(c.getString(0)) } }
 
@@ -394,7 +482,7 @@ class CaptureStore(context: Context, name: String? = "capture.db") : SQLiteOpenH
             writableDatabase.delete("unparsed", "profile_id = ?", arrayOf(profileId))
             writableDatabase.delete("sent", "profile_id = ?", arrayOf(profileId))
             writableDatabase.delete("profile_state", "profile_id = ?", arrayOf(profileId))
-            writableDatabase.delete("meta", "key = ?", arrayOf(KEY_REVOKED_TOLD + profileId))
+            for (key in PROFILE_KEYS) writableDatabase.delete("meta", "key = ?", arrayOf(key + profileId))
         }
     }
 
@@ -494,19 +582,38 @@ class CaptureStore(context: Context, name: String? = "capture.db") : SQLiteOpenH
          * 2: T4.4's sent and profile_state tables. 3: profile_state with waits on the time since boot
          * (a version 2 can have either profile_state, see [onUpgrade]). 4: the bank of a queued report,
          * and the report an unparsed SMS went out with (T4.44). 5: how often a queued report may have
-         * reached the target. 6: which way a handled SMS came (T4.58).
+         * reached the target. 6: which way a handled SMS came (T4.58). 7: what it takes to send an answered
+         * report again, and when Cards are asked for (T4.73).
          */
-        private const val VERSION = 6
+        private const val VERSION = 7
+
+        /** Of a sent report: what only sending it again needs. */
+        private val KEPT = listOf("card_keys", "reference", "bank_id", "shop_id")
 
         private val NOT_WAITING = "NOT (reason = '${UnparsedReason.REFUSED}' AND report_id IN (SELECT client_report_id FROM outgoing))"
 
         private const val PROFILE_STATE =
             "CREATE TABLE profile_state (profile_id TEXT PRIMARY KEY, failures INTEGER NOT NULL DEFAULT 0, retry TEXT, " +
                 "last_error TEXT, stopped TEXT, last_sms_at INTEGER, last_heartbeat_at INTEGER, heartbeat_since TEXT, " +
-                "heartbeat_failures INTEGER NOT NULL DEFAULT 0, heartbeat_retry TEXT, heartbeat_error TEXT)"
+                "heartbeat_failures INTEGER NOT NULL DEFAULT 0, heartbeat_retry TEXT, heartbeat_error TEXT, cards_wait TEXT)"
 
         /** Sent reports kept per Profile for Activity. */
         const val SENT_KEEP = 200
+
+        /** How long an answered report can be sent again: a restore of the target's database may take a weekend. */
+        val AGAIN_KEEP: Duration = Duration.ofHours(72)
+
+        /** Of one Profile, so that a clock that was ahead doesn't keep them for ever. */
+        const val AGAIN_MAX = 5_000
+
+        /** Between two resends that a target asks for. */
+        val AGAIN_PAUSE: Duration = Duration.ofHours(1)
+
+        /** Resends a target gets within [AGAIN_KEEP]: a wrong time, its correction and another restore are fewer. */
+        const val AGAIN_TIMES = 5
+
+        /** The times that are known as done, also long after: a target may go on sending one for weeks. */
+        const val AGAIN_REMEMBERED = 20
 
         /** Fingerprints of handled SMS kept, a few megabytes: years of SMS on most phones. */
         const val SEEN_KEEP = 20_000
@@ -515,6 +622,10 @@ class CaptureStore(context: Context, name: String? = "capture.db") : SQLiteOpenH
 
         /** Followed by the Profile's id: the revoked time the user was notified of (T4.49). */
         const val KEY_REVOKED_TOLD = "revoked_told:"
+
+        /** Followed by the Profile's id: the times the target asked for reports again with, and when that was done (T4.73). */
+        const val KEY_SENT_AGAIN = "sent_again:"
+        private val PROFILE_KEYS = listOf(KEY_REVOKED_TOLD, KEY_SENT_AGAIN)
         const val KEY_TEMPLATES_SINCE = "templates_since"
 
         /** The phone's time of the last answer; [KEY_TEMPLATES_SINCE] is the target's. */
@@ -541,6 +652,8 @@ data class ProfileSendState(
     val queue: QueueStatus = QueueStatus(),
     val lastSmsAt: Instant? = null,
     val heartbeat: HeartbeatStatus = HeartbeatStatus(),
+    /** Until the Cards are asked for again, from the last answer; null: none was noted yet. */
+    val cards: Wait? = null,
 )
 
 /** [Wait] as one text column: length, then its [Moment] (wall clock, time since boot, boot count); milliseconds. */
