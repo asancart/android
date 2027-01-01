@@ -21,6 +21,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.paneTitle
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
@@ -49,6 +52,7 @@ import io.github.asancart.android.ui.components.LeadIcon
 import io.github.asancart.android.ui.components.ScreenBody
 import io.github.asancart.android.ui.components.SectionTitle
 import io.github.asancart.android.ui.components.StatRow
+import io.github.asancart.android.ui.components.announced
 import io.github.asancart.android.ui.format.PersianFormat
 import io.github.asancart.android.ui.format.TimeFormat
 import io.github.asancart.android.ui.theme.AcShapes
@@ -110,7 +114,8 @@ fun HomeScreen(
     onTest: (String) -> Unit = {},
     now: Instant = Instant.now(),
 ) {
-    Column(Modifier.fillMaxSize()) {
+    val title = stringResource(R.string.nav_home)
+    Column(Modifier.fillMaxSize().semantics { paneTitle = title }) {
         HomeHeader()
         ScreenBody {
             if (state.showAllOk) AcBanner(R.drawable.ic_check, stringResource(R.string.home_all_ok), tone = Tone.OK)
@@ -138,7 +143,7 @@ private fun HomeHeader() {
     ) {
         // 34 dp is under the full mark's 48 dp minimum, so the small mark (BRAND-007).
         AsancartMark(small = true, modifier = Modifier.width(34.dp))
-        Text(stringResource(R.string.app_name), style = AcTheme.type.brand)
+        Text(stringResource(R.string.app_name), style = AcTheme.type.brand, modifier = Modifier.semantics { heading() })
     }
 }
 
@@ -221,17 +226,20 @@ internal fun ProfileStats(profile: ProfileCard, now: Instant) {
 /** REQ-APP-028: «ارسال سیگنال آزمایشی» and its result; on a revoked Profile «دوباره امتحان کن» (REQ-APP-030). */
 @Composable
 internal fun TestSignal(profile: ProfileCard, onTest: (String) -> Unit) {
+    // Whoever pressed the button hears each step: under way, arrived, failed and why.
+    val said = Modifier.announced()
     // A signal that arrived before the credential was refused would say the opposite of the banner above.
     when (val t = profile.test.takeUnless { profile.revoked && it is TestState.Ok }) {
-        TestState.Busy -> AcBanner(R.drawable.ic_send, stringResource(R.string.profile_test_busy), tone = Tone.INFO)
+        TestState.Busy -> AcBanner(R.drawable.ic_send, stringResource(R.string.profile_test_busy), said, tone = Tone.INFO)
         is TestState.Ok -> AcBanner(
             R.drawable.ic_check,
             stringResource(R.string.profile_test_ok_title, PersianFormat.digits(TimeFormat.clock(t.at))),
+            said,
             tone = Tone.OK,
             body = stringResource(R.string.profile_test_ok_body, PersianFormat.number(t.latencyMs)),
         )
-        is TestState.Failed -> AcBanner(R.drawable.ic_info, stringResource(R.string.profile_test_bad_title), tone = Tone.BAD, body = describe(t.error))
-        is TestState.NotSent -> AcBanner(R.drawable.ic_info, stringResource(R.string.profile_test_bad_title), tone = Tone.BAD, body = stringResource(notSent(t.why)))
+        is TestState.Failed -> AcBanner(R.drawable.ic_info, stringResource(R.string.profile_test_bad_title), said, tone = Tone.BAD, body = describe(t.error))
+        is TestState.NotSent -> AcBanner(R.drawable.ic_info, stringResource(R.string.profile_test_bad_title), said, tone = Tone.BAD, body = stringResource(notSent(t.why)))
         null -> Unit
     }
     AcButton(

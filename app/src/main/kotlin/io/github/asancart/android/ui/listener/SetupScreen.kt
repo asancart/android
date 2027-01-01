@@ -1,9 +1,7 @@
 package io.github.asancart.android.ui.listener
 
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -20,9 +18,9 @@ import io.github.asancart.android.core.profile.RefreshState
 import io.github.asancart.android.ui.components.AcBanner
 import io.github.asancart.android.ui.components.AcButton
 import io.github.asancart.android.ui.components.AcPill
-import io.github.asancart.android.ui.components.BackTopBar
 import io.github.asancart.android.ui.components.ButtonKind
 import io.github.asancart.android.ui.components.PrimaryButton
+import io.github.asancart.android.ui.components.Screen
 import io.github.asancart.android.ui.components.ScreenBody
 import io.github.asancart.android.ui.components.ScreenFoot
 import io.github.asancart.android.ui.format.PersianFormat
@@ -60,8 +58,7 @@ data class SetupSteps(val listeners: Boolean, val permissions: Boolean, val test
 @Composable
 fun SetupScreen(profile: Profile, connection: Connection, card: ProfileCard, permissionsMissing: Int, refresh: RefreshState?, actions: ProfileActions, onHome: () -> Unit) {
     val steps = SetupSteps.of(profile, card, permissionsMissing)
-    Column(Modifier.fillMaxSize()) {
-        BackTopBar(stringResource(R.string.checklist_title, profile.name), actions.onBack)
+    Screen(stringResource(R.string.checklist_title, profile.name), actions.onBack) {
         ScreenBody(Modifier.weight(1f)) {
             Text(stringResource(R.string.checklist_done, PersianFormat.number(steps.count.toLong())), style = AcTheme.type.small, color = AcTheme.colors.muted)
 

@@ -9,31 +9,37 @@ import android.content.ContextWrapper
 import android.view.WindowManager
 import androidx.compose.foundation.border
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.error
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.dp
@@ -65,39 +71,55 @@ fun AcField(
     } else {
         AcTheme.type.body
     }
+    val source = remember { MutableInteractionSource() }
+    val colors = OutlinedTextFieldDefaults.colors(
+        focusedTextColor = c.ink, unfocusedTextColor = c.ink, errorTextColor = c.ink, disabledTextColor = c.muted,
+        focusedContainerColor = c.surface, unfocusedContainerColor = c.surface, errorContainerColor = c.surface, disabledContainerColor = c.surface2,
+        focusedBorderColor = c.primary, unfocusedBorderColor = c.control, errorBorderColor = c.bad, disabledBorderColor = c.line,
+        cursorColor = c.primary, errorCursorColor = c.bad,
+    )
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-        Text(label, style = AcTheme.type.section, color = c.muted, modifier = Modifier.padding(horizontal = 4.dp))
-        OutlinedTextField(
+        // The label and the help stand inside the field as the system sees it: a screen reader says them with what was
+        // typed, once. A description of a field that can be typed in isn't passed on, and the field had no name (T10.58).
+        BasicTextField(
             value = value,
             onValueChange = onValue,
             enabled = enabled,
             singleLine = lines == 1,
             minLines = lines,
-            isError = error != null,
-            textStyle = text,
-            placeholder = placeholder?.let { { Text(it, style = text, color = c.muted, modifier = Modifier.fillMaxWidth()) } },
+            textStyle = text.copy(color = if (enabled) c.ink else c.muted),
+            cursorBrush = SolidColor(if (error != null) c.bad else c.primary),
             keyboardOptions = keyboard,
             keyboardActions = actions,
-            shape = AcShapes.tile,
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedTextColor = c.ink, unfocusedTextColor = c.ink, errorTextColor = c.ink, disabledTextColor = c.muted,
-                focusedContainerColor = c.surface, unfocusedContainerColor = c.surface, errorContainerColor = c.surface, disabledContainerColor = c.surface2,
-                focusedBorderColor = c.primary, unfocusedBorderColor = c.muted.copy(alpha = 0.55f), errorBorderColor = c.bad, disabledBorderColor = c.line,
-                cursorColor = c.primary, errorCursorColor = c.bad,
-            ),
-            modifier = Modifier.fillMaxWidth().semantics { contentDescription = label },
-        )
-        val line = error ?: help
-        if (line != null) {
-            Text(
-                line,
-                style = AcTheme.type.caption,
-                color = if (error != null) c.bad else c.muted,
-                modifier = Modifier.padding(horizontal = 4.dp).then(if (error != null) Modifier.announced() else Modifier),
-            )
+            interactionSource = source,
+            modifier = Modifier.fillMaxWidth().semantics { if (error != null) error(error) },
+        ) { typed ->
+            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                Text(label, style = AcTheme.type.section, color = c.muted, modifier = Modifier.padding(horizontal = 4.dp))
+                Box(Modifier.fillMaxWidth().defaultMinSize(minHeight = OutlinedTextFieldDefaults.MinHeight), propagateMinConstraints = true) {
+                    OutlinedTextFieldDefaults.DecorationBox(
+                        value = value,
+                        innerTextField = typed,
+                        enabled = enabled,
+                        singleLine = lines == 1,
+                        visualTransformation = VisualTransformation.None,
+                        interactionSource = source,
+                        isError = error != null,
+                        placeholder = placeholder?.let { { Text(it, style = text, color = c.muted, modifier = Modifier.fillMaxWidth()) } },
+                        colors = colors,
+                        container = { OutlinedTextFieldDefaults.Container(enabled, error != null, source, colors = colors, shape = AcShapes.tile) },
+                    )
+                }
+                if (help != null && error == null) Line(help, c.muted)
+            }
         }
+        // Said when it appears, and by the field as its error.
+        if (error != null) Line(error, c.bad, Modifier.announced())
     }
 }
+
+@Composable
+private fun Line(text: String, color: Color, modifier: Modifier = Modifier) = Text(text, style = AcTheme.type.caption, color = color, modifier = modifier.padding(horizontal = 4.dp))
 
 /** Read out when it appears or changes: an error or a result the user is waiting for. */
 fun Modifier.announced(): Modifier = semantics { liveRegion = LiveRegionMode.Polite }

@@ -3,7 +3,6 @@ package io.github.asancart.android.ui.profile
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -39,10 +38,10 @@ import io.github.asancart.android.ui.components.AcBanner
 import io.github.asancart.android.ui.components.AcButton
 import io.github.asancart.android.ui.components.AcCard
 import io.github.asancart.android.ui.components.AcSwitch
-import io.github.asancart.android.ui.components.BackTopBar
 import io.github.asancart.android.ui.components.ButtonKind
 import io.github.asancart.android.ui.components.KeyValues
 import io.github.asancart.android.ui.components.PrimaryButton
+import io.github.asancart.android.ui.components.Screen
 import io.github.asancart.android.ui.components.ScreenBody
 import io.github.asancart.android.ui.components.SectionTitle
 import io.github.asancart.android.ui.components.announced
@@ -143,8 +142,7 @@ fun ProfileScreen(
     val cutOff = card.revoked || card.credentialLost
     LaunchedEffect(cutOff) { if (cutOff) scroll.animateScrollTo(0) }
 
-    Column(Modifier.fillMaxSize()) {
-        BackTopBar(profile.name, actions.onBack)
+    Screen(profile.name, actions.onBack) {
         ScreenBody(scroll = scroll) {
             if (cutOff) Reconnect(card, actions)
             if (leftover != null) LeftoverNote(leftover, profile, otherWorks, actions.onLeftoverChecked)

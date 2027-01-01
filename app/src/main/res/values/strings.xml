@@ -30,6 +30,9 @@
     <string name="profile_setup_unfinished">راه‌اندازی ناتمام</string>
     <string name="profile_switch_label">روشن و خاموش کردن «%1$s»</string>
 
+    <!-- T10.58: read by a screen reader only -->
+    <string name="nav_unparsed_count">%1$s پیامک شناخته‌نشده</string>
+    <string name="listener_foot_open">دیدن فرستنده</string>
     <string name="activity_title">فعالیت</string>
     <string name="activity_tab_sent">ارسال‌شده</string>
     <string name="activity_tab_queue">در صف</string>

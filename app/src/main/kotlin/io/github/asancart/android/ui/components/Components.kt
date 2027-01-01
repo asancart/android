@@ -35,6 +35,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -46,6 +47,7 @@ import io.github.asancart.android.ui.theme.AcShapes
 import io.github.asancart.android.ui.theme.AcTheme
 import io.github.asancart.android.ui.theme.Tone
 import io.github.asancart.android.ui.theme.mix
+import io.github.asancart.android.ui.theme.pillFill
 import io.github.asancart.android.ui.theme.toneColor
 import io.github.asancart.android.ui.theme.toneFill
 
@@ -94,7 +96,7 @@ fun AcPill(text: String, tone: Tone = Tone.NEUTRAL, dot: Boolean = true) {
     val c = AcTheme.colors
     val fg = c.toneColor(tone)
     Row(
-        modifier = Modifier.heightIn(min = 24.dp).clip(AcShapes.pill).background(c.toneFill(tone)).padding(horizontal = 9.dp),
+        modifier = Modifier.heightIn(min = 24.dp).clip(AcShapes.pill).background(c.pillFill(tone)).padding(horizontal = 9.dp),
         horizontalArrangement = Arrangement.spacedBy(5.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -103,7 +105,7 @@ fun AcPill(text: String, tone: Tone = Tone.NEUTRAL, dot: Boolean = true) {
     }
 }
 
-/** `.banner`: a tinted message box; [tone] WARN is the default look in the design. */
+/** `.banner`: a tinted message box, read as one; [tone] WARN is the default look in the design. */
 @Composable
 fun AcBanner(@DrawableRes icon: Int, title: String, modifier: Modifier = Modifier, tone: Tone = Tone.WARN, body: String? = null) {
     val c = AcTheme.colors
@@ -116,6 +118,7 @@ fun AcBanner(@DrawableRes icon: Int, title: String, modifier: Modifier = Modifie
     }
     Row(
         modifier = modifier
+            .semantics(mergeDescendants = true) {}
             .fillMaxWidth()
             .clip(AcShapes.md)
             .background(mix(c.surface, fg, fillPart))
@@ -138,7 +141,7 @@ fun SectionTitle(text: String) {
         text,
         style = AcTheme.type.section,
         color = AcTheme.colors.muted,
-        modifier = Modifier.padding(start = 4.dp, end = 4.dp, top = 6.dp),
+        modifier = Modifier.padding(start = 4.dp, end = 4.dp, top = 6.dp).semantics { heading() },
     )
 }
 
@@ -233,7 +236,7 @@ fun AcButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, k
         ButtonKind.DANGER -> c.bad
     }
     val border = when (kind) {
-        ButtonKind.OUTLINE -> BorderStroke(1.5.dp, c.line)
+        ButtonKind.OUTLINE -> BorderStroke(1.5.dp, c.control)
         ButtonKind.DANGER -> BorderStroke(1.5.dp, c.bad.copy(alpha = 0.4f))
         ButtonKind.TONAL, ButtonKind.TEXT -> null
     }
@@ -262,7 +265,7 @@ fun BigTopBar(title: String, actions: @Composable RowScope.() -> Unit = {}) {
         modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(title, style = AcTheme.type.screenTitle, modifier = Modifier.weight(1f))
+        Text(title, style = AcTheme.type.screenTitle, modifier = Modifier.weight(1f).semantics { heading() })
         actions()
     }
 }
@@ -278,7 +281,7 @@ fun BackTopBar(title: String, onBack: () -> Unit) {
         IconButton(onClick = onBack) {
             AcIcon(R.drawable.ic_back, size = 24.dp, description = stringResource(R.string.back))
         }
-        Text(title, style = AcTheme.type.barTitle, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        Text(title, style = AcTheme.type.barTitle, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).semantics { heading() })
     }
 }
 

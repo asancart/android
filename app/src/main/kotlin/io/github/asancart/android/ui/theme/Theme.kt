@@ -69,6 +69,9 @@ fun AcColors.toneFill(tone: Tone): Color = when (tone) {
     Tone.INFO -> info.copy(alpha = 0.14f)
 }
 
+/** The fill of a pill: over the surface, not see-through, so that its small text keeps 4.5:1 on any background (T10.58). */
+fun AcColors.pillFill(tone: Tone): Color = if (tone == Tone.NEUTRAL) surface2 else mix(surface, if (tone == Tone.PRIMARY) primary else toneColor(tone), 0.12f)
+
 /** `color-mix(in srgb, color pct%, base)`. */
 fun mix(base: Color, color: Color, fraction: Float): Color = lerp(base, color, fraction)
 

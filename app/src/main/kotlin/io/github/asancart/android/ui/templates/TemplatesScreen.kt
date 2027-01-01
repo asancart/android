@@ -4,7 +4,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -34,10 +33,10 @@ import io.github.asancart.android.ui.components.AcButton
 import io.github.asancart.android.ui.components.AcCard
 import io.github.asancart.android.ui.components.AcIcon
 import io.github.asancart.android.ui.components.AcPill
-import io.github.asancart.android.ui.components.BigTopBar
 import io.github.asancart.android.ui.components.ButtonKind
 import io.github.asancart.android.ui.components.LeadIcon
 import io.github.asancart.android.ui.components.ListGroup
+import io.github.asancart.android.ui.components.Screen
 import io.github.asancart.android.ui.components.ScreenBody
 import io.github.asancart.android.ui.components.SectionTitle
 import io.github.asancart.android.ui.components.announced
@@ -65,8 +64,7 @@ fun TemplatesScreen(
     now: Instant = Instant.now(),
 ) {
     val (custom, official) = templates.partition { it.custom }
-    Column(Modifier.fillMaxSize()) {
-        BigTopBar(stringResource(R.string.templates_title))
+    Screen(stringResource(R.string.templates_title)) {
         ScreenBody {
             Status(official.size, check, onRefresh, now)
             if (official.isNotEmpty()) Official(groups(official, profiles))

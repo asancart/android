@@ -2,9 +2,7 @@ package io.github.asancart.android.ui.profile
 
 import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
@@ -35,11 +33,11 @@ import io.github.asancart.android.core.profile.Profile
 import io.github.asancart.android.core.profile.TargetUrl
 import io.github.asancart.android.ui.components.AcBanner
 import io.github.asancart.android.ui.components.AcField
-import io.github.asancart.android.ui.components.BackTopBar
 import io.github.asancart.android.ui.components.Lead
 import io.github.asancart.android.ui.components.LeadIcon
 import io.github.asancart.android.ui.components.Option
 import io.github.asancart.android.ui.components.PrimaryButton
+import io.github.asancart.android.ui.components.Screen
 import io.github.asancart.android.ui.components.ScreenBody
 import io.github.asancart.android.ui.components.ScreenFoot
 import io.github.asancart.android.ui.components.SectionTitle
@@ -157,8 +155,7 @@ fun TargetScreen(
         if (name.isNotBlank() && target != null) onContinue(name.trim(), target)
     }
 
-    Column(Modifier.fillMaxSize()) {
-        BackTopBar(stringResource(if (isNew) R.string.profile_new else if (fixed) R.string.setup_edit_title else R.string.setup_target_title), onBack)
+    Screen(stringResource(if (isNew) R.string.profile_new else if (fixed) R.string.setup_edit_title else R.string.setup_target_title), onBack) {
         ScreenBody(Modifier.weight(1f)) {
             val intro = if (isNew) R.string.setup_target_intro_new else if (fixed) fixedWhy else R.string.setup_target_intro
             Text(stringResource(intro), style = AcTheme.type.small, color = AcTheme.colors.muted)

@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
@@ -62,11 +61,11 @@ import io.github.asancart.android.ui.components.AcButton
 import io.github.asancart.android.ui.components.AcCard
 import io.github.asancart.android.ui.components.AcField
 import io.github.asancart.android.ui.components.AcIcon
-import io.github.asancart.android.ui.components.BackTopBar
 import io.github.asancart.android.ui.components.ButtonKind
 import io.github.asancart.android.ui.components.KeyValues
 import io.github.asancart.android.ui.components.Option
 import io.github.asancart.android.ui.components.PrimaryButton
+import io.github.asancart.android.ui.components.Screen
 import io.github.asancart.android.ui.components.ScreenBody
 import io.github.asancart.android.ui.components.ScreenFoot
 import io.github.asancart.android.ui.components.SectionTitle
@@ -206,8 +205,7 @@ fun ListenerScreen(
         scope.launch { scroll.animateScrollTo(sendersAt) }
     }
 
-    Column(Modifier.fillMaxSize()) {
-        BackTopBar(stringResource(if (isNew) R.string.listener_new else R.string.listener_title), actions.onBack)
+    Screen(stringResource(if (isNew) R.string.listener_new else R.string.listener_title), actions.onBack) {
         ScreenBody(Modifier.weight(1f), scroll) {
             if (problem != null) AcBanner(R.drawable.ic_info, stringResource(R.string.listener_error_title), Modifier.announced(), Tone.BAD, describe(problem, connection))
             Cards(connection, input.cardKeys, actions.onCard)
@@ -270,7 +268,7 @@ private fun Wrong(text: Int) = Text(stringResource(text), style = AcTheme.type.s
 private fun SenderLine(sender: String?, onClick: () -> Unit) {
     val c = AcTheme.colors
     Row(
-        Modifier.fillMaxWidth().clip(AcShapes.md).clickable(role = Role.Button, onClick = onClick).heightIn(min = 48.dp).padding(horizontal = 4.dp),
+        Modifier.fillMaxWidth().clip(AcShapes.md).clickable(onClickLabel = stringResource(R.string.listener_foot_open), role = Role.Button, onClick = onClick).heightIn(min = 48.dp).padding(horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -351,7 +349,7 @@ private fun Senders(view: ListenerView, typing: Boolean, typed: String, inboxClo
         }
     }
     if (view.senders.isNotEmpty()) {
-        Text(stringResource(if (view.suggested != null) R.string.listener_sender_hint else R.string.listener_sender_by_hand), style = AcTheme.type.small, color = AcTheme.colors.muted)
+        Text(stringResource(if (view.suggested != null) R.string.listener_sender_hint else R.string.listener_sender_by_hand), style = AcTheme.type.small, color = AcTheme.colors.muted, modifier = if (byHand) Modifier.announced() else Modifier)
     }
     // The Binding's own sender, when it isn't one of the suggested ones.
     val own = view.sender?.takeIf { !typing && view.senders.none { s -> same(s.sender, it) } }

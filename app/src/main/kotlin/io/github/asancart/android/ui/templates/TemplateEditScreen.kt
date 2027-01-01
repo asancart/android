@@ -2,8 +2,6 @@ package io.github.asancart.android.ui.templates
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
@@ -44,11 +42,11 @@ import io.github.asancart.android.ui.components.AcBanner
 import io.github.asancart.android.ui.components.AcButton
 import io.github.asancart.android.ui.components.AcCard
 import io.github.asancart.android.ui.components.AcField
-import io.github.asancart.android.ui.components.BackTopBar
 import io.github.asancart.android.ui.components.ButtonKind
 import io.github.asancart.android.ui.components.KeyValues
 import io.github.asancart.android.ui.components.Option
 import io.github.asancart.android.ui.components.PrimaryButton
+import io.github.asancart.android.ui.components.Screen
 import io.github.asancart.android.ui.components.ScreenBody
 import io.github.asancart.android.ui.components.ScreenFoot
 import io.github.asancart.android.ui.components.SectionTitle
@@ -187,8 +185,7 @@ fun TemplateEditScreen(
     LaunchedEffect(tries, refused) { if (tries > 0 && (errors.isNotEmpty() || refused != null)) scroll.animateScrollTo(0) }
     val ltr = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Ascii)
 
-    Column(Modifier.fillMaxSize()) {
-        BackTopBar(stringResource(if (isNew) R.string.templates_new else R.string.template_edit_title), actions.onBack)
+    Screen(stringResource(if (isNew) R.string.templates_new else R.string.template_edit_title), actions.onBack) {
         ScreenBody(Modifier.weight(1f), scroll) {
             when {
                 refused == TemplateSaved.NotStored -> AcBanner(R.drawable.ic_info, stringResource(R.string.template_not_stored_title), Modifier.announced(), Tone.BAD, stringResource(R.string.error_phone_storage))

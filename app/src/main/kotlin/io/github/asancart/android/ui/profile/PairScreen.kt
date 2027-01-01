@@ -29,6 +29,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -55,12 +56,12 @@ import io.github.asancart.android.ui.components.AcButton
 import io.github.asancart.android.ui.components.AcCard
 import io.github.asancart.android.ui.components.AcField
 import io.github.asancart.android.ui.components.AcIcon
-import io.github.asancart.android.ui.components.BackTopBar
 import io.github.asancart.android.ui.components.ButtonKind
 import io.github.asancart.android.ui.components.KeyValues
 import io.github.asancart.android.ui.components.ListGroup
 import io.github.asancart.android.ui.components.ListRow
 import io.github.asancart.android.ui.components.PrimaryButton
+import io.github.asancart.android.ui.components.Screen
 import io.github.asancart.android.ui.components.ScreenBody
 import io.github.asancart.android.ui.components.ScreenFoot
 import io.github.asancart.android.ui.components.SectionTitle
@@ -163,8 +164,7 @@ fun PairScreen(
         onPair(parsed.code, name)
     }
 
-    Column(Modifier.fillMaxSize()) {
-        BackTopBar(stringResource(if (profile.paired) R.string.profile_reconnect else R.string.pair_title), onBack)
+    Screen(stringResource(if (profile.paired) R.string.profile_reconnect else R.string.pair_title), onBack) {
         ScreenBody(Modifier.weight(1f), scroll) {
             if (failure != null) {
                 val (title, body) = describe(failure, custom)
@@ -311,13 +311,14 @@ private fun hostOf(baseUrl: String): String = ApiTarget(ApiTarget.Kind.CUSTOM, b
 @Composable
 fun ConnectedScreen(profile: Profile, connection: Connection, leftover: Leftover?, onLeftoverChecked: () -> Unit, onContinue: () -> Unit, otherWorks: Boolean = false) {
     val c = AcTheme.colors
-    Column(Modifier.fillMaxSize()) {
+    val title = stringResource(R.string.connected_title)
+    Column(Modifier.fillMaxSize().semantics { paneTitle = title }) {
         ScreenBody(Modifier.weight(1f).padding(top = 14.dp)) {
             Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Box(Modifier.size(84.dp).clip(CircleShape).background(c.ok.copy(alpha = 0.15f)), contentAlignment = Alignment.Center) {
                     AcIcon(R.drawable.ic_check, tint = c.ok, size = 44.dp)
                 }
-                Text(stringResource(R.string.connected_title), style = AcTheme.type.display, modifier = Modifier.semantics { heading() }.announced())
+                Text(title, style = AcTheme.type.display, modifier = Modifier.semantics { heading() })
                 Text(stringResource(R.string.connected_body, connection.shop.name), style = AcTheme.type.small, color = c.muted, textAlign = TextAlign.Center)
             }
             if (leftover != null) LeftoverNote(leftover, profile, otherWorks, onLeftoverChecked)

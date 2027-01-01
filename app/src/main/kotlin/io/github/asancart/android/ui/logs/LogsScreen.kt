@@ -6,7 +6,6 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -37,9 +36,9 @@ import io.github.asancart.android.core.profile.Profile
 import io.github.asancart.android.log.LogExport
 import io.github.asancart.android.ui.components.AcCard
 import io.github.asancart.android.ui.components.AcSwitch
-import io.github.asancart.android.ui.components.BackTopBar
 import io.github.asancart.android.ui.components.ListGroup
 import io.github.asancart.android.ui.components.PrimaryButton
+import io.github.asancart.android.ui.components.Screen
 import io.github.asancart.android.ui.components.ScreenBody
 import io.github.asancart.android.ui.components.SectionTitle
 import io.github.asancart.android.ui.theme.AcShapes
@@ -88,8 +87,7 @@ fun LogsScreen(
     onShare: () -> Unit,
 ) {
     val c = AcTheme.colors
-    Column(Modifier.fillMaxSize()) {
-        BackTopBar(stringResource(R.string.logs_title), onBack)
+    Screen(stringResource(R.string.logs_title), onBack) {
         ScreenBody {
             SectionTitle(stringResource(R.string.logs_crash_section))
             Text(stringResource(R.string.logs_crash_about), style = AcTheme.type.small, color = c.muted)

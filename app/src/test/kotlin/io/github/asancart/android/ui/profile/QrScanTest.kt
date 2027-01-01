@@ -25,6 +25,7 @@ import io.github.asancart.android.TestApp
 import io.github.asancart.android.core.deviceapi.DeviceApi
 import io.github.asancart.android.core.deviceapi.PairRequest
 import io.github.asancart.android.core.deviceapi.StubDeviceApi
+import io.github.asancart.android.ui.field
 import io.github.asancart.android.ui.theme.AsancartTheme
 import java.util.concurrent.CopyOnWriteArrayList
 import org.junit.Assert.assertEquals
@@ -133,7 +134,7 @@ class QrScanTest {
         // Robolectric's activity gives no rationale, as after "don't ask again".
         await(R.string.scan_locked_body)
         assertTrue(shown(R.string.perm_open_settings))
-        val field = rule.onNodeWithContentDescription(text(R.string.pair_code))
+        val field = rule.field(text(R.string.pair_code))
         field.performScrollTo().performTextClearance()
         field.performTextInput(StubDeviceApi.SAMPLE_PAIRING_CODE)
         tap(R.string.pair_button)
@@ -248,7 +249,7 @@ class QrScanTest {
     @Test
     fun withoutAUsableNameTheCodeWaits() {
         open(granted = true)
-        val name = rule.onNodeWithContentDescription(text(R.string.pair_device_name))
+        val name = rule.field(text(R.string.pair_device_name))
         name.performScrollTo().performTextClearance()
         tap(R.string.scan_button)
         await(R.string.scan_hint)
