@@ -154,7 +154,8 @@ class ProfileConnections(
         val left = cardBindings.mapNotNull { b -> b.cardKeys.filter { it in here }.ifEmpty { null }?.let { b.copy(cardKeys = it) } }
         events.event("paired_with_another_shop", "profile_id" to id, "bindings_dropped" to cardBindings.size - left.size)
         val on = enabled && left.isNotEmpty()
-        return copy(connection = new, cardBindings = left, enabled = on, enabledAt = enabledAt.takeIf { on })
+        // One that stays on reads for the new Shop from now on: an SMS from before, also one the inbox still has, was the first one's.
+        return copy(connection = new, cardBindings = left, enabled = on, enabledAt = if (on) clock() else null)
     }
 
     /**

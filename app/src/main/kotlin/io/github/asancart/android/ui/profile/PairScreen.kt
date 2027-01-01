@@ -316,7 +316,7 @@ private fun hostOf(baseUrl: String): String = ApiTarget(ApiTarget.Kind.CUSTOM, b
 
 /** Design screen 5: the Shop and its Cards, as Pair answered. */
 @Composable
-fun ConnectedScreen(profile: Profile, connection: Connection, leftover: Leftover?, onLeftoverChecked: () -> Unit, onContinue: () -> Unit, otherWorks: Boolean = false) {
+fun ConnectedScreen(profile: Profile, connection: Connection, leftover: Leftover?, onLeftoverChecked: () -> Unit, onContinue: () -> Unit, otherWorks: Boolean = false, movedFrom: String? = null) {
     val c = AcTheme.colors
     Column(Modifier.fillMaxSize()) {
         ScreenBody(Modifier.weight(1f).padding(top = 14.dp)) {
@@ -327,6 +327,8 @@ fun ConnectedScreen(profile: Profile, connection: Connection, leftover: Leftover
                 Text(stringResource(R.string.connected_title), style = AcTheme.type.display, modifier = Modifier.semantics { heading() }.announced())
                 Text(stringResource(R.string.connected_body, connection.shop.name), style = AcTheme.type.small, color = c.muted, textAlign = TextAlign.Center)
             }
+            // It was on before, and nothing is reported until the user has done this.
+            if (movedFrom != null && !profile.enabled) AcBanner(R.drawable.ic_info, stringResource(R.string.moved_title), body = stringResource(R.string.moved_body, "\u2068$movedFrom\u2069"))
             if (leftover != null) LeftoverNote(leftover, profile, otherWorks, onLeftoverChecked)
             AcCard {
                 KeyValues(

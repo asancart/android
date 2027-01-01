@@ -51,7 +51,8 @@ class CaptureStore(
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
             "CREATE TABLE unparsed (id TEXT PRIMARY KEY, profile_id TEXT NOT NULL, sender TEXT NOT NULL, body TEXT NOT NULL, " +
-                "received_at INTEGER NOT NULL, reason TEXT NOT NULL, template_name TEXT, templates_tried TEXT NOT NULL, report_id TEXT)",
+                "received_at INTEGER NOT NULL, reason TEXT NOT NULL, template_name TEXT, templates_tried TEXT NOT NULL, report_id TEXT, " +
+                "shop_id TEXT, shop_name TEXT)",
         )
         db.execSQL(
             "CREATE TABLE outgoing (client_report_id TEXT PRIMARY KEY, profile_id TEXT NOT NULL, card_keys TEXT NOT NULL, " +
@@ -94,10 +95,11 @@ class CaptureStore(
             if (!hasColumn(db, "outgoing", "again_shop")) db.execSQL("ALTER TABLE outgoing ADD COLUMN again_shop TEXT")
             if (!hasColumn(db, "profile_state", "cards_wait")) db.execSQL("ALTER TABLE profile_state ADD COLUMN cards_wait TEXT")
         }
-        if (oldVersion < 8 && !hasColumn(db, "outgoing", "shop_id")) {
-            // What waits already gets its Shop from the Profile ([noteShop]), before anything is sent or paired.
-            db.execSQL("ALTER TABLE outgoing ADD COLUMN shop_id TEXT")
-            db.execSQL("ALTER TABLE outgoing ADD COLUMN shop_name TEXT")
+        if (oldVersion < 8) {
+            // What is there already gets its Shop from the Profile ([noteShop]), before anything is sent or paired.
+            for (table in listOf("outgoing", "unparsed")) for (column in listOf("shop_id", "shop_name")) {
+                if (!hasColumn(db, table, column)) db.execSQL("ALTER TABLE $table ADD COLUMN $column TEXT")
+            }
         }
     }
 
@@ -144,17 +146,19 @@ class CaptureStore(
 
     /**
      * Newest first; without the SMS of reports still to be answered, kept in case the target refuses them
-     * ([UnparsedReason.REFUSED]). One whose report waits for a Shop that the Profile isn't paired with any more is there,
-     * and says so ([UnparsedReason.OTHER_SHOP]).
+     * ([UnparsedReason.REFUSED]). One that came for a Shop that the Profile isn't paired with any more is there, and says
+     * so ([UnparsedReason.OTHER_SHOP]).
      */
     fun unparsed(): List<UnparsedSms> = readableDatabase.rawQuery(
-        "SELECT u.*, o.client_report_id AS waiting, o.shop_id, o.shop_name FROM unparsed u LEFT JOIN outgoing o ON o.client_report_id = u.report_id AND o.again_shop IS NULL ORDER BY u.received_at DESC", null,
+        "SELECT u.*, o.client_report_id AS waiting FROM unparsed u LEFT JOIN outgoing o ON o.client_report_id = u.report_id AND o.again_shop IS NULL ORDER BY u.received_at DESC", null,
     ).use { c ->
         buildList {
             while (c.moveToNext()) {
-                val held = elsewhere(c.getString(c.getColumnIndexOrThrow("profile_id")), c.getString(c.getColumnIndexOrThrow("shop_id")))
+                val shop = c.getString(c.getColumnIndexOrThrow("shop_id"))?.let { ShopRef(it, c.getString(c.getColumnIndexOrThrow("shop_name")).orEmpty()) }
+                val held = elsewhere(c.getString(c.getColumnIndexOrThrow("profile_id")), shop?.id)
+                val waits = !c.isNull(c.getColumnIndexOrThrow("waiting"))
                 val reason = UnparsedReason.valueOf(c.getString(c.getColumnIndexOrThrow("reason")))
-                if (!held && reason == UnparsedReason.REFUSED && (c.isNull(c.getColumnIndexOrThrow("report_id")) || !c.isNull(c.getColumnIndexOrThrow("waiting")))) continue
+                if (!held && reason == UnparsedReason.REFUSED && (waits || c.isNull(c.getColumnIndexOrThrow("report_id")))) continue
                 add(
                     UnparsedSms(
                         id = c.getString(c.getColumnIndexOrThrow("id")),
@@ -166,7 +170,8 @@ class CaptureStore(
                         templateName = c.getString(c.getColumnIndexOrThrow("template_name")),
                         templatesTried = c.getString(c.getColumnIndexOrThrow("templates_tried")).split('\n').filter { it.isNotEmpty() },
                         reportId = c.getString(c.getColumnIndexOrThrow("report_id")),
-                        shop = if (held) c.getString(c.getColumnIndexOrThrow("shop_name")) else null,
+                        shop = shop,
+                        waits = waits,
                     ),
                 )
             }
@@ -183,6 +188,8 @@ class CaptureStore(
         put("template_name", templateName)
         put("templates_tried", templatesTried.joinToString("\n"))
         put("report_id", reportId)
+        put("shop_id", shop?.id)
+        put("shop_name", shop?.name)
     }
 
     // Outgoing queue, one per Profile (REQ-APP-013)
@@ -208,12 +215,15 @@ class CaptureStore(
     }
 
     /**
-     * Notes [shop] as the one that what waits in [profileId] was read for, where no Shop is noted: from before version 8.
+     * Notes [shop] as the one that the queue and the unparsed list of [profileId] are for, where none is noted: from before version 8.
      * Called with the Shop the Profile has, at the start, before each send and before it is paired again, so nothing
      * is without one when the Shop changes.
      */
     fun noteShop(profileId: String, shop: ShopRef) {
-        writableDatabase.execSQL("UPDATE outgoing SET shop_id = ?, shop_name = ? WHERE profile_id = ? AND shop_id IS NULL AND again_shop IS NULL", arrayOf(shop.id, shop.name, profileId))
+        inTransaction {
+            writableDatabase.execSQL("UPDATE outgoing SET shop_id = ?, shop_name = ? WHERE profile_id = ? AND shop_id IS NULL AND again_shop IS NULL", arrayOf(shop.id, shop.name, profileId))
+            writableDatabase.execSQL("UPDATE unparsed SET shop_id = ?, shop_name = ? WHERE profile_id = ? AND shop_id IS NULL", arrayOf(shop.id, shop.name, profileId))
+        }
     }
 
     /** What is sent again is dropped for any Shop but [shopId]: the first one has it, or asks again. */
@@ -634,7 +644,7 @@ class CaptureStore(
          * (a version 2 can have either profile_state, see [onUpgrade]). 4: the bank of a queued report,
          * and the report an unparsed SMS went out with (T4.44). 5: how often a queued report may have
          * reached the target. 6: which way a handled SMS came (T4.58). 7: what it takes to send an answered
-         * report again, and when Cards are asked for (T4.73). 8: the Shop a queued report is for.
+         * report again, and when Cards are asked for (T4.73). 8: the Shop a queued report and an unparsed SMS are for (T4.80).
          */
         private const val VERSION = 8
 

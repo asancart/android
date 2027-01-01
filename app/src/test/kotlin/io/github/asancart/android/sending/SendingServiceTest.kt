@@ -1256,7 +1256,7 @@ class SendingServiceTest {
         credentials.put("p1", target.baseUrl, device, "dvc_$device")
     }
 
-    private fun CaptureStore.listed() = unparsed().map { Triple(it.id, it.reason, it.shop) }
+    private fun CaptureStore.listed() = unparsed().map { Triple(it.id, it.reason, it.shop?.name) }
 
     @Test
     fun aWaitingDepositGoesToItsOwnShopOnly() = runBlocking<Unit> {
@@ -1366,6 +1366,10 @@ class SendingServiceTest {
         )
         old.writableDatabase.execSQL("INSERT INTO outgoing SELECT * FROM o7")
         old.writableDatabase.execSQL("DROP TABLE o7")
+        old.insertUnparsed(UnparsedSms("unread", "p1", "700717", "text", now.minusSeconds(5), UnparsedReason.NO_TEMPLATE_MATCHED, null, emptyList()))
+        old.writableDatabase.execSQL("CREATE TABLE u7 AS SELECT id, profile_id, sender, body, received_at, reason, template_name, templates_tried, report_id FROM unparsed")
+        old.writableDatabase.execSQL("DROP TABLE unparsed")
+        old.writableDatabase.execSQL("ALTER TABLE u7 RENAME TO unparsed")
         old.writableDatabase.version = 7
         old.close()
 
@@ -1380,7 +1384,7 @@ class SendingServiceTest {
         pass(3600)
         service(store).run()
         assertEquals(emptyList<Any>(), api.batches)
-        assertEquals(listOf(Triple("sms-p1-1", UnparsedReason.OTHER_SHOP, "shop")), store.listed())
+        assertEquals(listOf(Triple("sms-p1-1", UnparsedReason.OTHER_SHOP, "shop"), Triple("unread", UnparsedReason.OTHER_SHOP, "shop")), store.listed())
         store.close()
         context.deleteDatabase("wait-v7.db")
     }

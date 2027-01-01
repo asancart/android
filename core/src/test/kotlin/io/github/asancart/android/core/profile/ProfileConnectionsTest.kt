@@ -195,6 +195,13 @@ class ProfileConnectionsTest {
         val other = repo.profiles.value.single()
         assertEquals("s2", other.connection!!.shop.id)
         assertEquals(Triple(emptyList<CardBinding>(), false, null), Triple(other.cardBindings, other.enabled, other.enabledAt))
+
+        // A service may give a Card the same key in two Shops: that Binding stays, and counts from the Pair on.
+        repo.update(p.id) { it.copy(cardBindings = listOf(CardBinding("700717", "t", listOf(card2.cardKey, "gone"))), enabled = true, enabledAt = now.minusSeconds(86_400)) }
+        t.pairAnswer = ApiResult.Ok(PairResponse("dev-3", "dvc_third", ShopRef("s3", "فروشگاه سوم"), listOf(card2), listOf(mellat)))
+        connections.pair(p.id, "DDDD-DDDD", "n")
+        val third = repo.profiles.value.single()
+        assertEquals(Triple(listOf(CardBinding("700717", "t", listOf(card2.cardKey))), true, now), Triple(third.cardBindings, third.enabled, third.enabledAt))
     }
 
     @Test

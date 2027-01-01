@@ -6,6 +6,7 @@ import io.github.asancart.android.core.deviceapi.DeviceApi
 import io.github.asancart.android.core.deviceapi.ErrorCode
 import io.github.asancart.android.core.deviceapi.PairRequest
 import io.github.asancart.android.core.deviceapi.PairResponse
+import io.github.asancart.android.core.deviceapi.ShopRef
 import io.github.asancart.android.core.deviceapi.StubDeviceApi
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
@@ -148,6 +149,28 @@ class ProfileTasksTest {
         advanceUntilIdle()
         assertTrue(repo.profiles.value.single().paired)
         assertEquals(listOf(false, false), asked.map { it.paired })
+    }
+
+    @Test
+    fun `after a Pair with another Shop the user is told that the Profile is off, and not after one with the same`() = runTest {
+        val p = repo.ensureDefaultProfile("main")
+        val t = tasks()
+        fun pairAgain(code: String) {
+            t.pair(p.id, code, "Galaxy")
+            advanceUntilIdle()
+            t.clearPair(p.id)
+        }
+        pairAgain("K7QM-2XP4")
+        repo.update(p.id) { it.copy(cardBindings = listOf(CardBinding("700717", "t", listOf(it.connection!!.cards.first().cardKey))), enabled = true, enabledAt = now) }
+        pairAgain("K7QM-2XP5")
+        assertEquals(emptyMap(), t.movedFrom.value)
+        assertTrue(repo.profiles.value.single().enabled)
+        pairAnswer = { ApiResult.Ok(PairResponse("dev-x", "dvc_x", ShopRef("other", "another"), emptyList(), emptyList())) }
+        pairAgain("K7QM-2XP6")
+        assertEquals(mapOf(p.id to StubDeviceApi.SAMPLE_SHOP.name), t.movedFrom.value)
+        assertFalse(repo.profiles.value.single().enabled)
+        t.movedRead(p.id)
+        assertEquals(emptyMap(), t.movedFrom.value)
     }
 
     @Test

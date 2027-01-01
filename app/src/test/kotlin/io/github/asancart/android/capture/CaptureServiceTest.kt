@@ -210,8 +210,8 @@ class CaptureServiceTest {
         profiles.update("p1") { it.copy(connection = it.connection!!.copy(shop = ShopRef("other", "another"))) }
         s.sync { }
         s.sync { }
-        val held = s.unparsed.value.single { it.reason == UnparsedReason.OTHER_SHOP }
-        assertEquals(deposit to own.name, held.body to held.shop)
+        val held = s.unparsed.value.single { it.reason == UnparsedReason.OTHER_SHOP && it.waits }
+        assertEquals(Triple(deposit, own, true), Triple(held.body, held.shop, held.waits))
         assertEquals(mapOf("p1" to listOf(own.name to 1)), s.waiting.value)
         s.sync { reread(held.id) }
         s.sync { reread() }
@@ -225,6 +225,52 @@ class CaptureServiceTest {
         profiles.update("p1") { it.copy(connection = it.connection!!.copy(shop = ShopRef("other", "another"))) }
         s.sync { dismiss(held) }
         assertEquals(emptyMap<String, Any>(), store.waitingByShop())
+    }
+
+    /**
+     * One that no template read, in the list since the first Shop. Paired with another Shop, with a Card Binding for the
+     * same sender that reads it now: it isn't reported there. With the first Shop again, it is.
+     */
+    @Test
+    fun anUnreadSmsIsReadAgainForItsOwnShopOnly() {
+        val store = CaptureStore(context, null, shopOf = { id -> profiles.profiles.value.firstOrNull { it.id == id }?.connection?.shop?.id })
+        val api = Templates(ready = false)
+        val s = service(store, api)
+        s.sync { start(); onReceived(listOf(IncomingSms("700717", deposit, t0))) }
+        val first = profiles.profiles.value.single()
+        val reason = s.unparsed.value.single().reason
+        assertEquals(first.connection!!.shop, s.unparsed.value.single().shop)
+        // Its Card Keys are the new Shop's: it would be taken there.
+        val moved = first.copy(
+            connection = first.connection!!.copy(shop = ShopRef("other", "another"), cards = first.connection!!.cards.map { it.copy(cardKey = "ck_other") }),
+            cardBindings = first.cardBindings.map { it.copy(cardKeys = listOf("ck_other")) },
+        )
+        profiles.update("p1") { moved }
+        api.ready = true
+        s.sync { }
+        s.sync { }
+        val id = s.unparsed.value.single().id
+        assertEquals(UnparsedReason.OTHER_SHOP to false, s.unparsed.value.single().let { it.reason to it.waits })
+        s.sync { reread(id) }
+        s.sync { reread() }
+        assertEquals(emptyList<Any>(), store.pending("p1"))
+        assertEquals(1, s.unparsed.value.size)
+        // A new one is the new Shop's.
+        s.sync { onReceived(listOf(IncomingSms("700717", deposit, t0.plusSeconds(7200)))) }
+        assertEquals(listOf(listOf("ck_other")), store.pending("p1").map { it.cardKeys })
+
+        // Nor what the inbox still has from before the new listener was turned on, seen or not.
+        profiles.update("p1") { moved.copy(enabledAt = t0.plusSeconds(10_000)) }
+        inbox.rows += InboxSms(1, "700717", deposit.replace("25,000,000", "26,000,000"), t0.plusSeconds(8_000).toEpochMilli())
+        s.sync { rescan() }
+        assertEquals(1, store.pending("p1").size)
+
+        profiles.update("p1") { first }
+        s.sync { }
+        s.sync { }
+        assertTrue("the reason it had is back", s.unparsed.value.any { it.id == id && it.reason == reason })
+        s.sync { reread(id) }
+        assertEquals(listOf(first.cardBindings.first().cardKeys), store.pending("p1").map { it.cardKeys })
     }
 
     /** T4.68: the file is all that says whom a waiting deposit was for. */

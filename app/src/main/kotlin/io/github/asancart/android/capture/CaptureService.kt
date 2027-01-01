@@ -129,7 +129,7 @@ class CaptureService(
     fun start(): Job {
         val job = scope.launch {
             dropOrphans()
-        noteShops()
+            noteShops()
             checkState.update { it.copy(at = checkedAt()) }
             publish()
             if (store.templates().none { !it.custom }) refreshTemplatesNow()
@@ -152,7 +152,7 @@ class CaptureService(
         return job
     }
 
-    /** What waits from before version 8 has no Shop noted: it is the one the Profile has now. */
+    /** What is there from before version 8 has no Shop noted: it is the one the Profile has now. */
     private fun noteShops() = try {
         for (p in profiles.profiles.value) p.connection?.let { store.noteShop(p.id, it.shop) }
     } catch (e: RuntimeException) {
@@ -213,10 +213,11 @@ class CaptureService(
             yield()
             // As it is now: the user may have taken it off the list, changed a template or a Profile.
             val u = store.unparsed().firstOrNull { it.id == entry } ?: continue
-            // It was read already, for the Shop it waits for. Read again, it would be for the one of now.
-            if (u.reason == UnparsedReason.OTHER_SHOP) continue
             val templates = store.templates()
             val all = capturing()
+            // It came for another Shop than the one it would be read for now. By the Profile it is read with, which may
+            // have been paired again since the list was read.
+            if (u.shop != null && all.shop(u.profileId)?.id.let { it != null && it != u.shop!!.id }) continue
             if (all.none { it.id == u.profileId }) continue
             when (val d = processor.reread(u.sms, u.profileId, all, templates)) {
                 is CaptureDecision.Report -> {
@@ -478,7 +479,7 @@ class CaptureService(
             store.inTransaction {
                 for (d in decisions) {
                     fun kept(reason: UnparsedReason, template: String?, tried: List<String>) =
-                        UnparsedSms(UUID.randomUUID().toString(), d.profileId, sms.sender, sms.body, sms.receivedAt, reason, template, tried)
+                        UnparsedSms(UUID.randomUUID().toString(), d.profileId, sms.sender, sms.body, sms.receivedAt, reason, template, tried, shop = all.shop(d.profileId))
                     when (d) {
                         is CaptureDecision.Report -> {
                             store.enqueue(d.profileId, d.report, clock(), all.shop(d.profileId))
