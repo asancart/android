@@ -1,5 +1,6 @@
 package io.github.asancart.android.ui.templates
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -85,6 +86,8 @@ fun TemplateEditRoute(name: String?, smsId: String?, onClose: () -> Unit, onOpen
     LaunchedEffect(model.deleted, gone) { if (model.deleted || gone) onClose() }
     if (gone) return
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { model.loadInbox() }
+    var askLeave by rememberSaveable { mutableStateOf(false) }
+    BackHandler(enabled = model.unsaved) { askLeave = true }
     val form = model.form
     val inbox = model.inbox
     // Off the main thread, and not for every letter: it runs the pattern on real SMS.
@@ -101,8 +104,19 @@ fun TemplateEditRoute(name: String?, smsId: String?, onClose: () -> Unit, onOpen
         refused = model.refused,
         busy = model.busy,
         canSave = trial.allows(form, inbox),
-        actions = TemplateEditActions(onClose, model::change, { model.save(trial) }, model::delete, onOpenPermissions),
+        actions = TemplateEditActions({ if (model.unsaved) askLeave = true else onClose() }, model::change, { model.save(trial) }, model::delete, onOpenPermissions),
     )
+    // Saved meanwhile: nothing to lose any more.
+    if (askLeave && model.unsaved) {
+        Ask(
+            title = stringResource(R.string.template_leave_ask),
+            body = stringResource(R.string.template_leave_body),
+            yes = stringResource(R.string.template_leave_yes),
+            no = stringResource(R.string.template_leave_no),
+            onYes = onClose,
+            onNo = { askLeave = false },
+        )
+    }
     when (val r = model.notDeleted) {
         is TemplateDeleted.InUse -> Told(
             stringResource(R.string.template_in_use_title),

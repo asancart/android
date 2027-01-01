@@ -1,5 +1,8 @@
 package io.github.asancart.android
 
+import io.github.asancart.android.R
+import androidx.compose.ui.res.stringResource
+import io.github.asancart.android.ui.profile.Ask
 import io.github.asancart.android.ui.profile.Told
 import io.github.asancart.android.ui.profile.SignalCard
 import io.github.asancart.android.ui.listener.SetupScreen
@@ -322,6 +325,10 @@ class ScreenshotTest {
     }
 
     @Test fun templateTop() = shoots("template-top") { Edit(CustomTemplateForm.from("700717", bankSms.body).copy(name = "melli-account"), tries = 1, closed = true, refused = TemplateSaved.NameTaken) }
+
+    @Test fun templateLeave() = shoots("template-leave") {
+        Ask(stringResource(R.string.template_leave_ask), stringResource(R.string.template_leave_body), stringResource(R.string.template_leave_yes), {}, {}, no = stringResource(R.string.template_leave_no))
+    }
 
     @Test fun templateReread() = shoots("template-reread") { RereadOffer(3, {}, {}) }
 

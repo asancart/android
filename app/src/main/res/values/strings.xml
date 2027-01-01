@@ -476,6 +476,10 @@
     <string name="template_reread_yes">دوباره بخوان</string>
     <string name="template_reread_no">فعلاً نه</string>
     <string name="template_delete">حذف قالب</string>
+    <string name="template_leave_ask">بدون ذخیره برمی‌گردید؟</string>
+    <string name="template_leave_body">آنچه در این قالب نوشته یا عوض کرده‌اید ذخیره نشده است و از بین می‌رود.</string>
+    <string name="template_leave_yes">برگشت بدون ذخیره</string>
+    <string name="template_leave_no">ادامه ویرایش</string>
     <string name="template_delete_ask">این قالب حذف شود؟</string>
     <string name="template_delete_body">پیامک‌هایی که فقط این قالب می‌خواند، از این پس به فهرست «شناخته‌نشده» می‌روند و گزارش نمی‌شوند.</string>
     <string name="template_in_use_title">این قالب در حال استفاده است</string>

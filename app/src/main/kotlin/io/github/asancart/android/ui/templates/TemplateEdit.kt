@@ -98,8 +98,12 @@ class TemplateEditModel(
     private val store: suspend (body: String, replacing: String?) -> TemplateSaved,
     private val remove: suspend (name: String) -> TemplateDeleted,
 ) : ViewModel() {
-    var form by mutableStateOf(edited?.let(CustomTemplateForm::of) ?: madeFrom?.let { CustomTemplateForm.from(it.sender, it.body) } ?: CustomTemplateForm())
+    private val first = edited?.let(CustomTemplateForm::of) ?: madeFrom?.let { CustomTemplateForm.from(it.sender, it.body) } ?: CustomTemplateForm()
+    var form by mutableStateOf(first)
         private set
+
+    /** The user typed or chose something that isn't saved. */
+    val unsaved: Boolean get() = form != first && !saved && !deleted
 
     /** Null until it was read. */
     var inbox by mutableStateOf<List<IncomingSms>?>(null)

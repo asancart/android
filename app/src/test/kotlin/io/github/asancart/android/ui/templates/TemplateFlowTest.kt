@@ -4,6 +4,7 @@ import android.view.WindowManager
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasText
@@ -257,6 +258,40 @@ class TemplateFlowTest {
         tap(R.string.template_save)
         await(R.string.template_saved_title)
         assertEquals(1, custom.size)
+    }
+
+    @Test
+    fun backAsksFirstWhenSomethingWasTyped() {
+        fun back() {
+            rule.waitForIdle()
+            rule.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        }
+        tap(R.string.nav_templates)
+        tap(R.string.templates_new)
+        await(R.string.template_edit_intro)
+        back()
+        // Nothing typed, nothing asked.
+        await(R.string.templates_section_custom)
+        tap(R.string.templates_new)
+        type(R.string.template_name, "mine")
+        back()
+        await(R.string.template_leave_ask)
+        tap(R.string.template_leave_no)
+        rule.waitUntil(10_000) { !shows(text(R.string.template_leave_ask)) }
+        rule.onNodeWithContentDescription(text(R.string.template_name)).assert(hasText("mine"))
+        // The arrow at the top too.
+        rule.onNodeWithContentDescription(text(R.string.back)).performClick()
+        await(R.string.template_leave_ask)
+        tap(R.string.template_leave_yes)
+        await(R.string.templates_section_custom)
+        tap(R.string.templates_new)
+        rule.onNodeWithContentDescription(text(R.string.template_name)).assert(!hasText("mine"))
+        // What was typed and taken back again isn't asked about either.
+        type(R.string.template_name, "x")
+        rule.onNodeWithContentDescription(text(R.string.template_name)).performTextClearance()
+        back()
+        await(R.string.templates_section_custom)
+        assertFalse(shows(text(R.string.template_leave_ask)))
     }
 
     @Test
