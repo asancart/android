@@ -1,5 +1,6 @@
 package io.github.asancart.android.core.capture
 
+import io.github.asancart.android.core.deviceapi.ShopRef
 import io.github.asancart.android.core.sms.IncomingSms
 import java.time.Instant
 
@@ -19,6 +20,10 @@ data class UnparsedSms(
     val templatesTried: List<String>,
     /** The Transfer Report that went out for it all the same ([CaptureDecision.Report.doubt]), if any. */
     val reportId: String? = null,
+    /** The Shop its Profile was paired with when it came. It is reported to that one or to none (T4.80). */
+    val shop: ShopRef? = null,
+    /** Its report is in the queue: it goes out by itself. */
+    val waits: Boolean = false,
 ) {
     val sms: IncomingSms get() = IncomingSms(sender, body, receivedAt)
 

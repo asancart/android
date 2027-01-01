@@ -297,4 +297,11 @@ enum class UnparsedReason {
 
     /** Reported with nothing in doubt, and the target refused it. Until its answer the entry isn't shown. */
     REFUSED,
+
+    /**
+     * It came for a Shop that the Profile isn't paired with any more. The one of now never gets it, neither its report,
+     * if one still waits, nor by reading it again; the first one does when the Profile is paired with it again. Never
+     * stored: it follows from the Shop the Profile has now, and the reason it had comes back with the Shop.
+     */
+    OTHER_SHOP,
 }

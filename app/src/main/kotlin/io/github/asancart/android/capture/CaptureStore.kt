@@ -7,6 +7,7 @@ import android.database.sqlite.SQLiteOpenHelper
 import io.github.asancart.android.core.capture.UnparsedReason
 import io.github.asancart.android.core.capture.UnparsedSms
 import io.github.asancart.android.core.deviceapi.ReportResult
+import io.github.asancart.android.core.deviceapi.ShopRef
 import io.github.asancart.android.core.heartbeat.HeartbeatStatus
 import io.github.asancart.android.core.queue.Flush
 import io.github.asancart.android.core.queue.QueueStatus
@@ -31,7 +32,12 @@ import java.util.concurrent.ConcurrentHashMap
  *
  * [name] null keeps the database in memory (tests).
  */
-class CaptureStore(context: Context, name: String? = "capture.db") : SQLiteOpenHelper(context, name, null, VERSION), QueueStore {
+class CaptureStore(
+    context: Context,
+    name: String? = "capture.db",
+    /** The id of the Shop a Profile is paired with now; null when it is paired with none, or isn't there. */
+    private val shopOf: (profileId: String) -> String? = { null },
+) : SQLiteOpenHelper(context, name, null, VERSION), QueueStore {
     /**
      * What was deleted is gone from the files too (T4.67): SQLite writes zeros over it, and the journal, which has the
      * pages as they were before, is emptied after each transaction. Newer Android versions do both by themselves; on
@@ -45,11 +51,13 @@ class CaptureStore(context: Context, name: String? = "capture.db") : SQLiteOpenH
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
             "CREATE TABLE unparsed (id TEXT PRIMARY KEY, profile_id TEXT NOT NULL, sender TEXT NOT NULL, body TEXT NOT NULL, " +
-                "received_at INTEGER NOT NULL, reason TEXT NOT NULL, template_name TEXT, templates_tried TEXT NOT NULL, report_id TEXT)",
+                "received_at INTEGER NOT NULL, reason TEXT NOT NULL, template_name TEXT, templates_tried TEXT NOT NULL, report_id TEXT, " +
+                "shop_id TEXT, shop_name TEXT)",
         )
         db.execSQL(
             "CREATE TABLE outgoing (client_report_id TEXT PRIMARY KEY, profile_id TEXT NOT NULL, card_keys TEXT NOT NULL, " +
-                "amount INTEGER NOT NULL, sms_time INTEGER NOT NULL, reference TEXT, created_at INTEGER NOT NULL, bank_id TEXT, tries INTEGER NOT NULL DEFAULT 0, again_shop TEXT)",
+                "amount INTEGER NOT NULL, sms_time INTEGER NOT NULL, reference TEXT, created_at INTEGER NOT NULL, bank_id TEXT, tries INTEGER NOT NULL DEFAULT 0, again_shop TEXT, " +
+                "shop_id TEXT, shop_name TEXT)",
         )
         db.execSQL("CREATE TABLE seen (fingerprint TEXT NOT NULL, received_at INTEGER NOT NULL, inbox_id INTEGER, received INTEGER NOT NULL DEFAULT 1)")
         db.execSQL("CREATE INDEX seen_fingerprint ON seen (fingerprint)")
@@ -86,6 +94,12 @@ class CaptureStore(context: Context, name: String? = "capture.db") : SQLiteOpenH
             for (column in listOf("card_keys", "reference", "bank_id", "shop_id")) if (!hasColumn(db, "sent", column)) db.execSQL("ALTER TABLE sent ADD COLUMN $column TEXT")
             if (!hasColumn(db, "outgoing", "again_shop")) db.execSQL("ALTER TABLE outgoing ADD COLUMN again_shop TEXT")
             if (!hasColumn(db, "profile_state", "cards_wait")) db.execSQL("ALTER TABLE profile_state ADD COLUMN cards_wait TEXT")
+        }
+        if (oldVersion < 8) {
+            // What is there already gets its Shop from the Profile ([noteShop]), before anything is sent or paired.
+            for (table in listOf("outgoing", "unparsed")) for (column in listOf("shop_id", "shop_name")) {
+                if (!hasColumn(db, table, column)) db.execSQL("ALTER TABLE $table ADD COLUMN $column TEXT")
+            }
         }
     }
 
@@ -130,10 +144,21 @@ class CaptureStore(context: Context, name: String? = "capture.db") : SQLiteOpenH
         writableDatabase.delete("unparsed", "id = ?", arrayOf(id))
     }
 
-    /** Newest first; without the SMS of reports still to be answered, kept in case the target refuses them ([UnparsedReason.REFUSED]). */
-    fun unparsed(): List<UnparsedSms> = readableDatabase.query("unparsed", null, NOT_WAITING, null, null, null, "received_at DESC").use { c ->
+    /**
+     * Newest first; without the SMS of reports still to be answered, kept in case the target refuses them
+     * ([UnparsedReason.REFUSED]). One that came for a Shop that the Profile isn't paired with any more is there, and says
+     * so ([UnparsedReason.OTHER_SHOP]).
+     */
+    fun unparsed(): List<UnparsedSms> = readableDatabase.rawQuery(
+        "SELECT u.*, o.client_report_id AS waiting FROM unparsed u LEFT JOIN outgoing o ON o.client_report_id = u.report_id AND o.again_shop IS NULL ORDER BY u.received_at DESC", null,
+    ).use { c ->
         buildList {
             while (c.moveToNext()) {
+                val shop = c.getString(c.getColumnIndexOrThrow("shop_id"))?.let { ShopRef(it, c.getString(c.getColumnIndexOrThrow("shop_name")).orEmpty()) }
+                val held = elsewhere(c.getString(c.getColumnIndexOrThrow("profile_id")), shop?.id)
+                val waits = !c.isNull(c.getColumnIndexOrThrow("waiting"))
+                val reason = UnparsedReason.valueOf(c.getString(c.getColumnIndexOrThrow("reason")))
+                if (!held && reason == UnparsedReason.REFUSED && (waits || c.isNull(c.getColumnIndexOrThrow("report_id")))) continue
                 add(
                     UnparsedSms(
                         id = c.getString(c.getColumnIndexOrThrow("id")),
@@ -141,10 +166,12 @@ class CaptureStore(context: Context, name: String? = "capture.db") : SQLiteOpenH
                         sender = c.getString(c.getColumnIndexOrThrow("sender")),
                         body = c.getString(c.getColumnIndexOrThrow("body")),
                         receivedAt = Instant.ofEpochMilli(c.getLong(c.getColumnIndexOrThrow("received_at"))),
-                        reason = UnparsedReason.valueOf(c.getString(c.getColumnIndexOrThrow("reason"))),
+                        reason = if (held) UnparsedReason.OTHER_SHOP else reason,
                         templateName = c.getString(c.getColumnIndexOrThrow("template_name")),
                         templatesTried = c.getString(c.getColumnIndexOrThrow("templates_tried")).split('\n').filter { it.isNotEmpty() },
                         reportId = c.getString(c.getColumnIndexOrThrow("report_id")),
+                        shop = shop,
+                        waits = waits,
                     ),
                 )
             }
@@ -161,11 +188,17 @@ class CaptureStore(context: Context, name: String? = "capture.db") : SQLiteOpenH
         put("template_name", templateName)
         put("templates_tried", templatesTried.joinToString("\n"))
         put("report_id", reportId)
+        put("shop_id", shop?.id)
+        put("shop_name", shop?.name)
     }
 
     // Outgoing queue, one per Profile (REQ-APP-013)
 
-    fun enqueue(profileId: String, report: TransferReport, now: Instant) {
+    /** [shopId] waits for a Shop that [profileId] isn't paired with now. */
+    private fun elsewhere(profileId: String, shopId: String?): Boolean = shopId != null && shopOf(profileId).let { it != null && it != shopId }
+
+    /** [shop]: whom the report is for, as its Card Keys are that Shop's; nobody else ever gets it. */
+    fun enqueue(profileId: String, report: TransferReport, now: Instant, shop: ShopRef? = null) {
         val v = ContentValues().apply {
             put("client_report_id", report.clientReportId)
             put("profile_id", profileId)
@@ -175,9 +208,34 @@ class CaptureStore(context: Context, name: String? = "capture.db") : SQLiteOpenH
             put("reference", report.reference)
             put("bank_id", report.bankId)
             put("created_at", now.toEpochMilli())
+            put("shop_id", shop?.id)
+            put("shop_name", shop?.name)
         }
         writableDatabase.insertWithOnConflict("outgoing", null, v, SQLiteDatabase.CONFLICT_IGNORE)
     }
+
+    /**
+     * Notes [shop] as the one that the queue and the unparsed list of [profileId] are for, where none is noted: from before version 8.
+     * Called with the Shop the Profile has, at the start, before each send and before it is paired again, so nothing
+     * is without one when the Shop changes.
+     */
+    fun noteShop(profileId: String, shop: ShopRef) {
+        inTransaction {
+            writableDatabase.execSQL("UPDATE outgoing SET shop_id = ?, shop_name = ? WHERE profile_id = ? AND shop_id IS NULL AND again_shop IS NULL", arrayOf(shop.id, shop.name, profileId))
+            writableDatabase.execSQL("UPDATE unparsed SET shop_id = ?, shop_name = ? WHERE profile_id = ? AND shop_id IS NULL", arrayOf(shop.id, shop.name, profileId))
+        }
+    }
+
+    /** What is sent again is dropped for any Shop but [shopId]: the first one has it, or asks again. */
+    fun dropAgain(profileId: String, shopId: String) {
+        writableDatabase.delete("outgoing", "profile_id = ? AND again_shop <> ?", arrayOf(profileId, shopId))
+    }
+
+    /** How many new reports wait, by Profile id and the name of the Shop they are for. */
+    fun waitingByShop(): Map<String, List<Pair<String, Int>>> =
+        readableDatabase.rawQuery("SELECT profile_id, shop_name, COUNT(*) FROM outgoing WHERE again_shop IS NULL AND shop_name IS NOT NULL GROUP BY profile_id, shop_id, shop_name ORDER BY MIN(created_at)", null).use { c ->
+            buildList { while (c.moveToNext()) add(c.getString(0) to (c.getString(1) to c.getInt(2))) }.groupBy({ it.first }, { it.second })
+        }
 
     /** Takes a report not sent yet out of the queue: a new one replaces it (REQ-APP-015 re-read). */
     fun withdraw(clientReportId: String) {
@@ -203,11 +261,10 @@ class CaptureStore(context: Context, name: String? = "capture.db") : SQLiteOpenH
 
     override fun trying(batch: List<TransferReport>, shopId: String?): List<TransferReport> {
         fun isFor(r: TransferReport) =
-            readableDatabase.rawQuery("SELECT 1 FROM outgoing WHERE client_report_id = ? AND (again_shop IS NULL OR again_shop = ?)", arrayOf(r.clientReportId, shopId.orEmpty())).use { it.moveToFirst() }
+            readableDatabase.rawQuery("SELECT 1 FROM outgoing WHERE client_report_id = ? AND (COALESCE(again_shop, shop_id) IS NULL OR COALESCE(again_shop, shop_id) = ?)", arrayOf(r.clientReportId, shopId.orEmpty())).use { it.moveToFirst() }
         return try {
             inTransaction {
-                for (r in batch) if (!isFor(r)) withdraw(r.clientReportId)
-                batch.filter { addTries(it, 1) }
+                batch.filter(::isFor).filter { addTries(it, 1) }
             }
         } catch (e: RuntimeException) {
             // A full disk takes no mark. A deposit doesn't wait for that, and another Shop's report still doesn't go.
@@ -227,9 +284,12 @@ class CaptureStore(context: Context, name: String? = "capture.db") : SQLiteOpenH
     /** Oldest first. */
     fun pending(profileId: String): List<TransferReport> = pending(profileId, Int.MAX_VALUE)
 
-    /** The oldest [limit], oldest first (ties: insertion order); those that are sent again after all the others. */
+    /**
+     * The oldest [limit], oldest first (ties: insertion order); those that are sent again after all the others. Without
+     * those that wait for another Shop than the Profile's.
+     */
     override fun pending(profileId: String, limit: Int): List<TransferReport> =
-        readableDatabase.query("outgoing", null, "profile_id = ?", arrayOf(profileId), null, null, "again_shop IS NOT NULL, created_at ASC, rowid ASC", limit.toString()).use { c ->
+        readableDatabase.query("outgoing", null, "profile_id = ? AND $FOR_SHOP", arrayOf(profileId, shopOf(profileId).orEmpty()), null, null, "again_shop IS NOT NULL, created_at ASC, rowid ASC", limit.toString()).use { c ->
             buildList {
                 while (c.moveToNext()) {
                     add(
@@ -247,7 +307,7 @@ class CaptureStore(context: Context, name: String? = "capture.db") : SQLiteOpenH
         }
 
     override fun pendingCount(profileId: String): Int =
-        readableDatabase.rawQuery("SELECT COUNT(*) FROM outgoing WHERE profile_id = ?", arrayOf(profileId)).use { c -> if (c.moveToFirst()) c.getInt(0) else 0 }
+        readableDatabase.rawQuery("SELECT COUNT(*) FROM outgoing WHERE profile_id = ? AND $FOR_SHOP", arrayOf(profileId, shopOf(profileId).orEmpty())).use { c -> if (c.moveToFirst()) c.getInt(0) else 0 }
 
     /** REQ-DEV-011: each item with a result leaves the queue and is kept as sent, in one transaction. */
     override fun settle(profileId: String, results: List<Pair<TransferReport, ReportResult>>, at: Instant, shopId: String?) {
@@ -371,11 +431,12 @@ class CaptureStore(context: Context, name: String? = "capture.db") : SQLiteOpenH
             }
         }
 
-    /** Every queued report with its Profile, oldest first (Activity's queue tab). */
+    /** Every queued report that can go, with its Profile, oldest first (Activity's queue tab). */
     fun queued(): List<Pair<String, TransferReport>> =
         readableDatabase.query("outgoing", null, null, null, null, null, "again_shop IS NOT NULL, created_at ASC, rowid ASC").use { c ->
             buildList {
                 while (c.moveToNext()) {
+                    if (elsewhere(c.getString(c.getColumnIndexOrThrow("profile_id")), c.getString(c.getColumnIndexOrThrow(if (c.isNull(c.getColumnIndexOrThrow("again_shop"))) "shop_id" else "again_shop")))) continue
                     add(
                         c.getString(c.getColumnIndexOrThrow("profile_id")) to TransferReport(
                             clientReportId = c.getString(c.getColumnIndexOrThrow("client_report_id")),
@@ -456,8 +517,8 @@ class CaptureStore(context: Context, name: String? = "capture.db") : SQLiteOpenH
     }
 
     fun pendingCounts(): Map<String, Int> =
-        readableDatabase.rawQuery("SELECT profile_id, COUNT(*) FROM outgoing GROUP BY profile_id", null).use { c ->
-            buildMap { while (c.moveToNext()) put(c.getString(0), c.getInt(1)) }
+        readableDatabase.rawQuery("SELECT profile_id, COALESCE(again_shop, shop_id), COUNT(*) FROM outgoing GROUP BY 1, 2", null).use { c ->
+            buildMap { while (c.moveToNext()) if (!elsewhere(c.getString(0), c.getString(1))) merge(c.getString(0), c.getInt(2), Int::plus) }
         }
 
     /** Every Profile that has something here ([deleteProfileData]). */
@@ -583,14 +644,15 @@ class CaptureStore(context: Context, name: String? = "capture.db") : SQLiteOpenH
          * (a version 2 can have either profile_state, see [onUpgrade]). 4: the bank of a queued report,
          * and the report an unparsed SMS went out with (T4.44). 5: how often a queued report may have
          * reached the target. 6: which way a handled SMS came (T4.58). 7: what it takes to send an answered
-         * report again, and when Cards are asked for (T4.73).
+         * report again, and when Cards are asked for (T4.73). 8: the Shop a queued report and an unparsed SMS are for (T4.80).
          */
-        private const val VERSION = 7
+        private const val VERSION = 8
 
         /** Of a sent report: what only sending it again needs. */
         private val KEPT = listOf("card_keys", "reference", "bank_id", "shop_id")
 
-        private val NOT_WAITING = "NOT (reason = '${UnparsedReason.REFUSED}' AND report_id IN (SELECT client_report_id FROM outgoing))"
+        /** Takes the id of the Shop the Profile is paired with; all when that is empty. */
+        private const val FOR_SHOP = "(?2 = '' OR COALESCE(again_shop, shop_id, ?2) = ?2)"
 
         private const val PROFILE_STATE =
             "CREATE TABLE profile_state (profile_id TEXT PRIMARY KEY, failures INTEGER NOT NULL DEFAULT 0, retry TEXT, " +

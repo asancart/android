@@ -298,6 +298,10 @@ class SendingService(
             sendStates.keepOnly(list.map { it.id }.toSet())
             for (p in list) {
                 try {
+                    p.connection?.let {
+                        store.noteShop(p.id, it.shop)
+                        store.dropAgain(p.id, it.shop.id)
+                    }
                     store.pruneSent(p.id, clock.now().wall)
                 } catch (e: RuntimeException) {
                     // A full disk. Sending doesn't wait for that.

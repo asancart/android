@@ -240,6 +240,14 @@ class ScreenshotTest {
 
     @Test fun setupScanFailed() = shoots("setup-scan-failed") { Scan(ScanState.FAILED) }
 
+    @Test fun setupCodeWaiting() = shoots("setup-code-waiting") { PairScreen(paired.copy(connection = connection.copy(revokedAt = now)), "", {}, "SM-A546E K7QM", null, null, { _, _ -> }, {}, {}, waiting = listOf("کافه نارنج" to 3)) }
+
+    @Test fun unparsedOtherShop() = shoots("unparsed-other-shop") { UnparsedDetailScreen(samples[0].copy(reason = UnparsedReason.OTHER_SHOP, reportId = "r", shop = ShopRef("s", "کافه نارنج"), waits = true), {}, {}, {}) }
+
+    @Test fun unparsedOtherShopUnread() = shoots("unparsed-other-shop-unread") { UnparsedDetailScreen(samples[0].copy(reason = UnparsedReason.OTHER_SHOP, shop = ShopRef("s", "کافه نارنج")), {}, {}, {}) }
+
+    @Test fun setupConnectedMoved() = shoots("setup-connected-moved") { ConnectedScreen(paired.copy(enabled = false), connection, null, {}, {}, movedFrom = "فروشگاه قدیمی") }
+
     @Test fun setupCodeBusy() = shoots("setup-code-busy") { Pair(unpaired, "K7QM-2XP4", PairState.Running) }
 
     @Test fun setupCodeLost() = shoots("setup-code-lost") { Pair(custom, "K7QM-2XP4", PairState.Failed(PairFailure.AnswerLost), leftover = Leftover(custom.target.baseUrl, setOf("SM-A546E K7QM"), answerLost = true)) }

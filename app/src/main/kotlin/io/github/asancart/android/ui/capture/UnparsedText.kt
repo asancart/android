@@ -23,6 +23,7 @@ fun UnparsedReason.label(): Int = when (this) {
     UnparsedReason.CARD_GONE -> R.string.reason_short_card_gone
     UnparsedReason.REPEATED -> R.string.reason_short_repeated
     UnparsedReason.REFUSED -> R.string.reason_short_refused
+    UnparsedReason.OTHER_SHOP -> R.string.reason_short_other_shop
 }
 
 @StringRes
@@ -43,4 +44,5 @@ fun UnparsedReason.explanation(): Int = when (this) {
     UnparsedReason.CARD_GONE -> R.string.reason_card_gone
     UnparsedReason.REPEATED -> R.string.reason_repeated
     UnparsedReason.REFUSED -> R.string.reason_refused
+    UnparsedReason.OTHER_SHOP -> R.string.reason_other_shop
 }

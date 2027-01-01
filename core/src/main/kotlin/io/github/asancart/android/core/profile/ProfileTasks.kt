@@ -39,6 +39,8 @@ class ProfileTasks(
     private val journal: PairJournal,
     private val events: EventSink = EventSink { _, _ -> },
     private val clock: () -> Instant = Instant::now,
+    /** Before a Profile is paired again: what waits is noted for the Shop it has now. False: the phone can't store that, and nothing is sent. */
+    private val beforePair: (Profile) -> Boolean = { true },
 ) {
     private val pairs = MutableStateFlow<Map<String, PairState>>(emptyMap())
     private val removals = MutableStateFlow<Map<String, RemoveState>>(emptyMap())
@@ -82,7 +84,7 @@ class ProfileTasks(
             val unpairOld = connections.oldPairing(profile)
             var sent = false
             val result = try {
-                sent = journal.put(profileId, PairJournal.Entry(service, before, running))
+                sent = beforePair(profile) && journal.put(profileId, PairJournal.Entry(service, before, running))
                 // Without the note on disk, a lost answer could be forgotten: nothing is sent (qa-91 S3).
                 if (sent) connections.pair(profileId, code, deviceName) else null
             } catch (e: CancellationException) {
@@ -99,6 +101,9 @@ class ProfileTasks(
                 else -> PairState.Failed(PairFailure.of(result, lostBefore = before?.answerLost == true))
             }
             if (state == PairState.Done) pairedAs[profileId] = deviceName
+            val now = (result as? ApiResult.Ok)?.value
+            val old = profile.connection?.shop
+            moved.update { if (now != null && old != null && now.connection?.shop?.id != old.id && now.cardBindings.size < profile.cardBindings.size) it + (profileId to old.name) else it - profileId }
             val why = (state as? PairState.Failed)?.why
             val note = when {
                 why?.mayBeListed == true -> running.lostAnswer(service, before)
@@ -131,6 +136,13 @@ class ProfileTasks(
     } catch (e: Exception) {
         events.event("after_pair_failed", "profile_id" to profileId, "reason" to e.javaClass.simpleName)
     }
+
+    private val moved = MutableStateFlow<Map<String, String>>(emptyMap())
+
+    /** By Profile id: the name of the Shop whose Card Bindings went with the last Pair, so the Profile is off now (T4.80). */
+    val movedFrom: StateFlow<Map<String, String>> = moved.asStateFlow()
+
+    fun movedRead(profileId: String) = moved.update { it - profileId }
 
     /** The screen has shown the last Pair's result, or the user changed the code. A running one stays. */
     fun clearPair(profileId: String) = pairs.update { if (it[profileId] == PairState.Running) it else it - profileId }

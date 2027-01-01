@@ -6,6 +6,7 @@ import io.github.asancart.android.core.capture.UnparsedReason
 import io.github.asancart.android.core.capture.UnparsedSms
 import io.github.asancart.android.core.deviceapi.ApiResult
 import io.github.asancart.android.core.deviceapi.DeviceApi
+import io.github.asancart.android.core.deviceapi.ShopRef
 import io.github.asancart.android.core.profile.CardBinding
 import io.github.asancart.android.core.profile.Profile
 import io.github.asancart.android.core.profile.ProfileRepository
@@ -24,6 +25,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -125,11 +129,16 @@ class CaptureService(
     fun start(): Job {
         val job = scope.launch {
             dropOrphans()
+            noteShops()
             checkState.update { it.copy(at = checkedAt()) }
             publish()
             if (store.templates().none { !it.custom }) refreshTemplatesNow()
             rescanNow()
             refreshIfDue()
+        }
+        watching.launch {
+            // Another Shop: what waits for the first one comes into the unparsed list, or leaves it again.
+            profiles.profiles.map { list -> list.associate { it.id to it.connection?.shop?.id } }.distinctUntilChanged().drop(1).collect { scope.launch { publish() } }
         }
         watching.launch {
             var on: Set<Pair<String, Instant>>? = null
@@ -141,6 +150,14 @@ class CaptureService(
             }
         }
         return job
+    }
+
+    /** What is there from before version 8 has no Shop noted: it is the one the Profile has now. */
+    private fun noteShops() = try {
+        for (p in profiles.profiles.value) p.connection?.let { store.noteShop(p.id, it.shop) }
+    } catch (e: RuntimeException) {
+        // A full disk. It is tried again before each send, and a Pair waits for it.
+        log.error("shops_not_noted", e)
     }
 
     /**
@@ -198,6 +215,9 @@ class CaptureService(
             val u = store.unparsed().firstOrNull { it.id == entry } ?: continue
             val templates = store.templates()
             val all = capturing()
+            // It came for another Shop than the one it would be read for now. By the Profile it is read with, which may
+            // have been paired again since the list was read.
+            if (u.shop != null && all.shop(u.profileId)?.id.let { it != null && it != u.shop!!.id }) continue
             if (all.none { it.id == u.profileId }) continue
             when (val d = processor.reread(u.sms, u.profileId, all, templates)) {
                 is CaptureDecision.Report -> {
@@ -211,7 +231,7 @@ class CaptureService(
                     queueing {
                         store.inTransaction {
                             u.reportId?.let(store::withdraw)
-                            store.enqueue(d.profileId, d.report, clock())
+                            store.enqueue(d.profileId, d.report, clock(), all.shop(d.profileId))
                             store.insertUnparsed(u.reported(d))
                         }
                     }
@@ -448,7 +468,9 @@ class CaptureService(
         val arrival = store.arrival(fp, date, SAME_SMS_WINDOW.toMillis(), inboxId)
         if (arrival == Arrival.KNOWN) return Handled.SEEN
         val templates = store.templates()
-        val read = processor.process(sms, capturing(), templates)
+        // The Shop goes with the Profile as it was read: it may be paired with another one at this moment.
+        val all = capturing()
+        val read = processor.process(sms, all, templates)
         val decisions = if (arrival == Arrival.REPEATED) read.mapNotNull { processor.repeated(sms, it) } else read
         if (arrival == Arrival.REPEATED && decisions.size < read.size) log.info("sms_repeated", "dropped" to read.size - decisions.size)
         // One transaction: a crash before the SMS is marked seen leaves no queued report either, so
@@ -457,10 +479,10 @@ class CaptureService(
             store.inTransaction {
                 for (d in decisions) {
                     fun kept(reason: UnparsedReason, template: String?, tried: List<String>) =
-                        UnparsedSms(UUID.randomUUID().toString(), d.profileId, sms.sender, sms.body, sms.receivedAt, reason, template, tried)
+                        UnparsedSms(UUID.randomUUID().toString(), d.profileId, sms.sender, sms.body, sms.receivedAt, reason, template, tried, shop = all.shop(d.profileId))
                     when (d) {
                         is CaptureDecision.Report -> {
-                            store.enqueue(d.profileId, d.report, clock())
+                            store.enqueue(d.profileId, d.report, clock(), all.shop(d.profileId))
                             store.insertUnparsed(kept(d.doubt ?: UnparsedReason.REFUSED, d.templateName, d.templatesTried).reported(d))
                         }
                         is CaptureDecision.Ignored -> Unit
@@ -493,7 +515,15 @@ class CaptureService(
         return profiles.profiles.value.map { if (it.enabledAt?.isAfter(now) == true) it.copy(enabledAt = null) else it }
     }
 
+    private fun List<Profile>.shop(profileId: String): ShopRef? = firstOrNull { it.id == profileId }?.connection?.shop
+
+    private val waitingState = MutableStateFlow<Map<String, List<Pair<String, Int>>>>(emptyMap())
+
+    /** By Profile id: the Shops that reports wait for, with their number; also those the Profile isn't paired with any more. */
+    val waiting: StateFlow<Map<String, List<Pair<String, Int>>>> = waitingState.asStateFlow()
+
     private fun publish() {
+        waitingState.value = store.waitingByShop()
         store.templates().let {
             templatesState.value = it
             loadedState.value = it

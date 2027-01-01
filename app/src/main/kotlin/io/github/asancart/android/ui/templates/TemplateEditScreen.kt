@@ -127,7 +127,7 @@ fun TemplateEditRoute(name: String?, smsId: String?, onClose: () -> Unit, onOpen
     }
     if (model.saved) {
         val unparsed by capture.unparsed.collectAsStateWithLifecycle()
-        val waiting = remember { unparsed.count { it.reason != UnparsedReason.REPEATED } }
+        val waiting = remember { unparsed.count { it.reason != UnparsedReason.REPEATED && it.reason != UnparsedReason.OTHER_SHOP } }
         if (waiting == 0) {
             LaunchedEffect(Unit) { onClose() }
         } else {

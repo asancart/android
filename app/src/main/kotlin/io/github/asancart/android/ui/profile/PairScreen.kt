@@ -97,6 +97,7 @@ fun PairRoute(profile: Profile, onBack: () -> Unit, onPaired: () -> Unit, camera
     val tasks = container.profileTasks
     val states by tasks.pairing.collectAsStateWithLifecycle()
     val leftovers by tasks.leftovers.collectAsStateWithLifecycle()
+    val waiting by container.capture.waiting.collectAsStateWithLifecycle()
     val model = viewModel(key = "pair:" + profile.id) { PairCodeModel() }
     val state = states[profile.id]
     // Also a Pair that ended while the screen, or the process, was away.
@@ -120,6 +121,7 @@ fun PairRoute(profile: Profile, onBack: () -> Unit, onPaired: () -> Unit, camera
         defaultDeviceName = profile.connection?.deviceName ?: DeviceName.default(Build.MODEL, container.settings.deviceTag),
         state = state,
         leftover = leftovers[profile.id],
+        waiting = waiting[profile.id].orEmpty(),
         onPair = { code, name -> tasks.pair(profile.id, code, name) },
         onLeftoverChecked = { tasks.leftoverChecked(profile.id) },
         onBack = onBack,
@@ -142,6 +144,8 @@ fun PairScreen(
     onBack: () -> Unit,
     otherWorks: Boolean = false,
     scan: (@Composable (Boolean, (String) -> Unit) -> Unit)? = null,
+    /** The Shops that reports of this Profile wait for, with their number. Which Shop a code is of is known only once it is used. */
+    waiting: List<Pair<String, Int>> = emptyList(),
 ) {
     SecureScreen()
     var deviceName by rememberSaveable { mutableStateOf(defaultDeviceName) }
@@ -171,6 +175,9 @@ fun PairScreen(
                 AcBanner(R.drawable.ic_info, title, modifier = Modifier.announced(), tone = Tone.BAD, body = body)
             }
             if (leftover != null && !busy) LeftoverNote(leftover, profile, otherWorks, onLeftoverChecked)
+            if (!busy) for ((shop, count) in waiting) {
+                AcBanner(R.drawable.ic_send, stringResource(R.string.pair_waiting_title, PersianFormat.number(count.toLong()), "\u2068$shop\u2069"), body = stringResource(R.string.pair_waiting_body))
+            }
             val intro = when {
                 custom -> if (scan == null) R.string.pair_intro_custom else R.string.pair_intro_custom_scan
                 else -> if (scan == null) R.string.pair_intro_platform else R.string.pair_intro_platform_scan
@@ -309,7 +316,7 @@ private fun hostOf(baseUrl: String): String = ApiTarget(ApiTarget.Kind.CUSTOM, b
 
 /** Design screen 5: the Shop and its Cards, as Pair answered. */
 @Composable
-fun ConnectedScreen(profile: Profile, connection: Connection, leftover: Leftover?, onLeftoverChecked: () -> Unit, onContinue: () -> Unit, otherWorks: Boolean = false) {
+fun ConnectedScreen(profile: Profile, connection: Connection, leftover: Leftover?, onLeftoverChecked: () -> Unit, onContinue: () -> Unit, otherWorks: Boolean = false, movedFrom: String? = null) {
     val c = AcTheme.colors
     val title = stringResource(R.string.connected_title)
     Column(Modifier.fillMaxSize().semantics { paneTitle = title }) {
@@ -321,6 +328,8 @@ fun ConnectedScreen(profile: Profile, connection: Connection, leftover: Leftover
                 Text(title, style = AcTheme.type.display, modifier = Modifier.semantics { heading() })
                 Text(stringResource(R.string.connected_body, connection.shop.name), style = AcTheme.type.small, color = c.muted, textAlign = TextAlign.Center)
             }
+            // It was on before, and nothing is reported until the user has done this.
+            if (movedFrom != null && !profile.enabled) AcBanner(R.drawable.ic_info, stringResource(R.string.moved_title), body = stringResource(R.string.moved_body, "\u2068$movedFrom\u2069"))
             if (leftover != null) LeftoverNote(leftover, profile, otherWorks, onLeftoverChecked)
             AcCard {
                 KeyValues(

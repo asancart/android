@@ -70,10 +70,11 @@ fun UnparsedDetailScreen(u: UnparsedSms, onBack: () -> Unit, onReread: () -> Uni
             }
             AcBanner(R.drawable.ic_eyeoff, stringResource(R.string.unparsed_local_only), tone = Tone.INFO)
 
+            val elsewhere = u.reason == UnparsedReason.OTHER_SHOP
             // Kept beside its report (REQ-APP-007): it was read, so "why not read" would be wrong.
-            SectionTitle(stringResource(if (u.reportId != null) R.string.unparsed_why_kept else R.string.unparsed_why))
+            SectionTitle(stringResource(if (u.reportId != null || elsewhere) R.string.unparsed_why_kept else R.string.unparsed_why))
             AcCard {
-                Text(stringResource(u.reason.explanation()), style = AcTheme.type.small)
+                Text(if (elsewhere) stringResource(if (u.waits) u.reason.explanation() else R.string.reason_other_shop_unread, u.shop?.name.orEmpty()) else stringResource(u.reason.explanation()), style = AcTheme.type.small)
                 KeyValue(stringResource(R.string.unparsed_templates_tried), u.templatesTried.joinToString("، ").ifEmpty { stringResource(R.string.unparsed_none_tried) })
                 KeyValue(stringResource(R.string.unparsed_result), stringResource(u.reason.label()))
                 if (u.reason == UnparsedReason.TEMPLATE_TOO_SLOW) u.templateName?.let { KeyValue(stringResource(R.string.unparsed_slow_template), it) }
@@ -81,11 +82,12 @@ fun UnparsedDetailScreen(u: UnparsedSms, onBack: () -> Unit, onReread: () -> Uni
 
             SectionTitle(stringResource(R.string.unparsed_what_now))
             ListGroup {
-                Action(R.drawable.ic_refresh, Tone.NEUTRAL, stringResource(R.string.unparsed_reread), stringResource(R.string.unparsed_reread_sub), divider = false, onClick = onReread)
+                // For another Shop: read again here, it would go to the wrong one.
+                if (!elsewhere) Action(R.drawable.ic_refresh, Tone.NEUTRAL, stringResource(R.string.unparsed_reread), stringResource(R.string.unparsed_reread_sub), divider = false, onClick = onReread)
                 // Read already: another template is no help.
                 val read = u.reportId != null || u.reason == UnparsedReason.OTHER_SENDER || (u.reason == UnparsedReason.REPEATED && u.templateName != null)
-                if (!read) Action(R.drawable.ic_doc, Tone.NEUTRAL, stringResource(R.string.unparsed_make_template), stringResource(R.string.unparsed_make_template_sub), divider = true, onClick = onMakeTemplate)
-                Action(R.drawable.ic_trash, Tone.BAD, stringResource(R.string.unparsed_dismiss), null, divider = true, onClick = onDismiss)
+                if (!read && !elsewhere) Action(R.drawable.ic_doc, Tone.NEUTRAL, stringResource(R.string.unparsed_make_template), stringResource(R.string.unparsed_make_template_sub), divider = true, onClick = onMakeTemplate)
+                Action(R.drawable.ic_trash, Tone.BAD, stringResource(R.string.unparsed_dismiss), null, divider = !elsewhere, onClick = onDismiss)
             }
         }
     }

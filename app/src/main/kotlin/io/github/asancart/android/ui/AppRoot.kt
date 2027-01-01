@@ -377,8 +377,9 @@ private fun ProfileOverlay(overlay: Overlay, profile: Profile, count: Int, model
             val leftovers by tasks.leftovers.collectAsStateWithLifecycle()
             val connection = profile.connection
             LaunchedEffect(connection == null) { if (connection == null) back() }
+            val moved by tasks.movedFrom.collectAsStateWithLifecycle()
             if (connection != null) {
-                ConnectedScreen(profile, connection, leftovers[profile.id], onLeftoverChecked = { tasks.leftoverChecked(profile.id) }, onContinue = back, otherWorks = otherWorks(profile, leftovers[profile.id]))
+                ConnectedScreen(profile, connection, leftovers[profile.id], onLeftoverChecked = { tasks.leftoverChecked(profile.id) }, onContinue = { tasks.movedRead(profile.id); back() }, movedFrom = moved[profile.id], otherWorks = otherWorks(profile, leftovers[profile.id]))
             }
         }
         is Overlay.Setup -> {
