@@ -9,6 +9,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -81,6 +82,8 @@ class ScreensAccessibilityTest {
             // One that is cut by the edge of the list shows only a part.
             if (n.boundsInRoot.height < n.size.height - 1) continue
             assertTrue("$pane: ${n.config} is ${b.width} x ${b.height}", b.height >= least && b.width >= least)
+            // The touch area reaches past a small element where there is room; a choice is that high itself.
+            if (n.config.getOrNull(SemanticsProperties.Role) in setOf(Role.Tab, Role.RadioButton)) assertTrue("$pane: ${n.config} is ${n.size.height} high", n.size.height >= least)
         }
     }
 
