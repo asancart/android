@@ -1,10 +1,12 @@
 package io.github.asancart.android.ui.listener
 
 import android.Manifest
+import android.content.pm.PackageManager
 import android.view.WindowManager
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
@@ -18,6 +20,9 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
+import androidx.core.graphics.Insets
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import io.github.asancart.android.AsancartApp
 import io.github.asancart.android.MainActivity
 import io.github.asancart.android.R
@@ -39,6 +44,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
 
 /** T4.23, T4.44 through the real activity: Card Bindings from the setup checklist and the Profile screen. */
 @RunWith(RobolectricTestRunner::class)
@@ -149,18 +155,151 @@ class ListenerFlowTest {
         app.inbox = null
         toChecklist()
         tap("بانک ملت")
-        await(R.string.listener_no_read_title)
-        // The bank's own sender is still suggested.
-        await("\u2066Bank Mellat\u2069")
-        tap(R.string.listener_sender_other)
+        await(R.string.listener_ask_title)
+        // Not chosen for the user, and not even shown before they say that they choose by hand.
+        assertFalse(shows("\u2066Bank Mellat\u2069"))
         tap(R.string.listener_save)
         await(R.string.listener_error_sender)
+        tap(R.string.listener_by_hand)
+        await("\u2066Bank Mellat\u2069")
+        await(R.string.listener_sender_by_hand)
+        assertFalse(shows(text(R.string.listener_sender_suggested)))
+        await(R.string.listener_foot_none)
+        tap(R.string.listener_sender_other)
+        tap(R.string.listener_save)
         assertTrue(profile.cardBindings.isEmpty())
         rule.onNodeWithContentDescription(text(R.string.listener_sender_field)).performScrollTo().performTextInput("9870")
         await(R.string.listener_check_none)
         tap(R.string.listener_save)
         await(R.string.listener_ready)
         assertEquals(listOf(CardBinding("9870", "mellat-account", listOf("ck_mellat_1907"))), profile.cardBindings)
+    }
+
+    private fun shows(t: String) = rule.onAllNodesWithText(t).fetchSemanticsNodes().isNotEmpty()
+
+    /** Answers the system's question. [forGood]: it isn't asked again. */
+    private fun answer(granted: Boolean, forGood: Boolean = false) {
+        rule.waitForIdle()
+        rule.waitUntil(5_000) { shadowOf(rule.activity).lastRequestedPermission != null }
+        val asked = shadowOf(rule.activity).lastRequestedPermission
+        assertEquals(listOf(Manifest.permission.RECEIVE_SMS, Manifest.permission.READ_SMS), asked.requestedPermissions.toList())
+        if (granted) shadowOf(app).grantPermissions(*asked.requestedPermissions)
+        for (p in asked.requestedPermissions) shadowOf(app.packageManager).setShouldShowRequestPermissionRationale(p, !granted && !forGood)
+        @Suppress("DEPRECATION")
+        rule.runOnUiThread {
+            rule.activity.onRequestPermissionsResult(asked.requestCode, asked.requestedPermissions, IntArray(2) { if (granted) PackageManager.PERMISSION_GRANTED else PackageManager.PERMISSION_DENIED })
+        }
+    }
+
+    /** T4.76: a new phone. */
+    @Test
+    fun thePermissionComesFirstAndThenTheSenderIsSuggested() {
+        val inbox = app.inbox
+        app.inbox = null
+        toChecklist()
+        tap("بانک ملی")
+        await(R.string.listener_ask_body)
+        tap(R.string.perm_allow)
+        app.inbox = inbox
+        answer(granted = true)
+        await(R.string.listener_sender_suggested)
+        awaitChosen("+98700717")
+        assertFalse(shows(text(R.string.listener_ask_title)))
+        await(R.string.listener_foot_sender, "\u2066+98700717\u2069")
+        tap(R.string.listener_save)
+        rule.waitUntil(10_000) { profile.cardBindings.singleOrNull()?.sender == "+98700717" }
+    }
+
+    @Test
+    fun refusedTheSenderIsChosenByHand() {
+        app.inbox = null
+        toChecklist()
+        tap("بانک ملی")
+        tap(R.string.perm_allow)
+        answer(granted = false)
+        // Both senders of the bank, none of them chosen or marked.
+        await("\u2066700717\u2069")
+        await(R.string.listener_sender_by_hand)
+        assertFalse(shows(text(R.string.listener_sender_suggested)))
+        await(R.string.listener_foot_none)
+        await(R.string.listener_ask_body)
+        tap("\u2066700717\u2069")
+        awaitChosen("700717")
+        tap(R.string.listener_save)
+        rule.waitUntil(10_000) { profile.cardBindings.singleOrNull()?.sender == "700717" }
+    }
+
+    /** Refused for good, or locked for an app from a file: Android doesn't ask, so another question would do nothing. */
+    @Test
+    fun refusedForGoodThePageThatHelpsIsOffered() {
+        app.inbox = null
+        toChecklist()
+        tap("بانک ملی")
+        tap(R.string.perm_allow)
+        answer(granted = false, forGood = true)
+        await(R.string.listener_ask_locked)
+        assertFalse(shows(text(R.string.perm_allow)))
+        await("\u2066700717\u2069")
+        tap(R.string.blocker_sms_open)
+        await(R.string.permissions_title)
+        back()
+        tap("\u2066700717\u2069")
+        awaitChosen("700717")
+        tap(R.string.listener_save)
+        rule.waitUntil(10_000) { profile.cardBindings.singleOrNull()?.sender == "700717" }
+    }
+
+    /** With the permission, but no SMS of this bank on the phone: the app can't tell either. */
+    @Test
+    fun withNoSmsOfTheBankNothingIsSuggested() {
+        app.inbox = listOf(InboxSms(1, "Mother", "hello", now - 5_000))
+        toChecklist()
+        tap("بانک ملی")
+        await(R.string.listener_sender_by_hand)
+        assertFalse(shows(text(R.string.listener_sender_suggested)) || shows(text(R.string.listener_ask_title)))
+        await(R.string.listener_foot_none)
+        tap(R.string.listener_save)
+        await(R.string.listener_error_sender)
+        assertTrue(profile.cardBindings.isEmpty())
+    }
+
+    private fun SemanticsNodeInteraction.inView() = fetchSemanticsNode().let { it.boundsInRoot.height.toInt() >= it.size.height - 1 && it.size.height > 0 }
+
+    /** T4.76, a phone of 320 x 533 dp: the sender that is saved stands beside the button, and one tap leads to it. */
+    @Test @Config(qualifiers = "fa-rIR-ldrtl-w320dp-h485dp-port-hdpi")
+    fun withTwelveCardsTheSenderIsSeenBeforeItIsSaved() {
+        toChecklist()
+        container.profiles.update(profile.id) { p ->
+            val first = StubDeviceApi.SAMPLE_CARDS.first()
+            p.copy(connection = p.connection!!.copy(cards = p.connection!!.cards + (1..10).map { first.copy(cardId = "card_x$it", cardKey = "ck_x$it", maskedNumber = "6037********${1000 + it}") }))
+        }
+        tap("\u20666037 •••• •••• 1009\u2069")
+        val foot = text(R.string.listener_foot_sender, "\u2066+98700717\u2069")
+        await(foot)
+        assertTrue(rule.onNodeWithText(foot).inView())
+        // The chosen Card, and the eleven others behind a button.
+        assertFalse(shows("\u20666037 •••• •••• 1001\u2069"))
+        tap(R.string.listener_more_cards, "۱۱")
+        await("\u20666037 •••• •••• 1001\u2069")
+        val sender = rule.onNodeWithText("\u2066+98700717\u2069")
+        assertFalse(sender.inView())
+        assertTrue(rule.onNodeWithText(foot).inView())
+        rule.onNodeWithText(foot).performClick()
+        rule.waitUntil(5_000) { sender.inView() }
+        // None chosen: saving leads there too, and saves nothing.
+        rule.onNodeWithText(text(R.string.listener_sender_other)).performScrollTo().performClick()
+        rule.onNodeWithText("\u20666037 •••• •••• 1001\u2069").performScrollTo()
+        rule.onNodeWithText(text(R.string.listener_save)).performClick()
+        rule.waitUntil(5_000) { shows(text(R.string.listener_error_sender)) && rule.onNodeWithText(text(R.string.listener_error_sender)).inView() }
+        assertTrue(profile.cardBindings.isEmpty())
+        // The keyboard is open for the sender itself: the line makes room.
+        for (height in listOf(300, 0)) {
+            rule.activityRule.scenario.onActivity {
+                val insets = WindowInsetsCompat.Builder().setInsets(WindowInsetsCompat.Type.ime(), Insets.of(0, 0, 0, height)).setVisible(WindowInsetsCompat.Type.ime(), height > 0).build()
+                ViewCompat.dispatchApplyWindowInsets(it.window.decorView, insets)
+            }
+            rule.waitUntil(5_000) { shows(text(R.string.listener_foot_none)) == (height == 0) }
+        }
     }
 
     @Test

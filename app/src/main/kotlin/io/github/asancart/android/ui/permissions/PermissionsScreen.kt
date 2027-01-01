@@ -86,6 +86,24 @@ data class PermissionStatus(
     }
 }
 
+/** Asks for the SMS permissions; [onAnswer] gets whether they were given. */
+@Composable
+internal fun rememberSmsRequest(onAnswer: (granted: Boolean) -> Unit): () -> Unit {
+    val context = LocalContext.current
+    val settings = LocalAppContainer.current.settings
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
+        // Android answers so when the question was interrupted: nobody refused anything.
+        if (result.isEmpty()) return@rememberLauncherForActivityResult
+        val granted = result.values.all { it }
+        val activity = context.findActivity()
+        // Denied without a dialog: a restricted setting, or denied for good (REQ-APP-026).
+        val noDialog = activity != null && SmsPermissions.REQUIRED.none { activity.shouldShowRequestPermissionRationale(it) }
+        settings.smsPermissionLocked = !granted && noDialog
+        onAnswer(granted)
+    }
+    return { launcher.launch(SmsPermissions.REQUIRED.toTypedArray()) }
+}
+
 /** Permissions screen with its system prompts and settings pages (design screen 8). */
 @Composable
 fun PermissionsRoute(onBack: () -> Unit) {
@@ -97,20 +115,13 @@ fun PermissionsRoute(onBack: () -> Unit) {
     }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { refresh() }
 
-    val smsLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
-        val granted = result.values.all { it }
-        val activity = context.findActivity()
-        // Denied without a dialog: a restricted setting, or denied for good (REQ-APP-026).
-        val noDialog = activity != null && SmsPermissions.REQUIRED.none { activity.shouldShowRequestPermissionRationale(it) }
-        settings.smsPermissionLocked = !granted && noDialog
-        refresh()
-    }
+    val askSms = rememberSmsRequest { refresh() }
     val notificationLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { refresh() }
 
     PermissionsScreen(
         status = status,
         onBack = onBack,
-        onRequestSms = { if (status.smsLocked) context.openAppInfo() else smsLauncher.launch(SmsPermissions.REQUIRED.toTypedArray()) },
+        onRequestSms = { if (status.smsLocked) context.openAppInfo() else askSms() },
         onOpenAppInfo = { context.openAppInfo() },
         onBattery = { context.requestBatteryExemption() },
         onNotifications = {

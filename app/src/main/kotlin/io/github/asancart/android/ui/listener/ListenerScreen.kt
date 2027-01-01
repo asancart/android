@@ -2,12 +2,16 @@ package io.github.asancart.android.ui.listener
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -18,14 +22,20 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.ImeAction
@@ -64,13 +74,17 @@ import io.github.asancart.android.ui.components.SecureScreen
 import io.github.asancart.android.ui.components.announced
 import io.github.asancart.android.ui.format.PersianFormat
 import io.github.asancart.android.ui.format.TimeFormat
+import io.github.asancart.android.ui.permissions.PermissionStatus
+import io.github.asancart.android.ui.permissions.rememberSmsRequest
 import io.github.asancart.android.ui.profile.Ask
 import io.github.asancart.android.ui.profile.bankName
 import io.github.asancart.android.ui.theme.AcShapes
 import io.github.asancart.android.ui.theme.AcTheme
 import io.github.asancart.android.ui.theme.Tone
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.roundToInt
 
 /**
  * «شنونده کارت» (design C5, REQ-APP-002, REQ-APP-025): one Card Binding of [profile], at [place] in its
@@ -97,7 +111,17 @@ fun ListenerRoute(profile: Profile, place: Int?, cardId: String?, onClose: () ->
     val gone = (place != null && model.replaced == null) || profile.connection == null
     LaunchedEffect(model.done, gone) { if (model.done || gone) onClose() }
     LaunchedEffect(Unit) { if (capture.templates.value.isEmpty()) capture.refreshTemplates() }
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { model.loadInbox() }
+    val context = LocalContext.current
+    fun locked() = PermissionStatus.read(context, container.settings).smsLocked
+    var smsLocked by remember { mutableStateOf(locked()) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        smsLocked = locked()
+        model.loadInbox()
+    }
+    val askSms = rememberSmsRequest { granted ->
+        smsLocked = locked()
+        if (granted) model.loadInbox() else model.chooseByHand()
+    }
     val connection = profile.connection ?: return
     val input = model.input
     val inbox = model.inbox.orEmpty()
@@ -107,6 +131,7 @@ fun ListenerRoute(profile: Profile, place: Int?, cardId: String?, onClose: () ->
             ListenerView.of(input, profile, templates, inbox) { sms, b -> capture.preview(sms, profile, b) }
         }
     }
+    if (!model.loaded) return
     ListenerScreen(
         connection = connection,
         isNew = model.replaced == null,
@@ -117,6 +142,8 @@ fun ListenerRoute(profile: Profile, place: Int?, cardId: String?, onClose: () ->
         input = input,
         typing = model.typing,
         inboxClosed = model.inboxClosed,
+        smsLocked = smsLocked,
+        byHand = model.byHand,
         problem = model.problem,
         busy = model.busy,
         actions = ListenerActions(
@@ -126,7 +153,8 @@ fun ListenerRoute(profile: Profile, place: Int?, cardId: String?, onClose: () ->
             onType = model::typeSender,
             onTemplate = model::chooseTemplate,
             onRefreshTemplates = { capture.refreshTemplates() },
-            onOpenPermissions = onOpenPermissions,
+            onAskSms = { if (smsLocked) onOpenPermissions() else askSms() },
+            onByHand = model::chooseByHand,
             onSave = model::save,
             onDelete = model::delete,
         ),
@@ -140,7 +168,9 @@ class ListenerActions(
     val onType: (String) -> Unit = {},
     val onTemplate: (String) -> Unit = {},
     val onRefreshTemplates: () -> Unit = {},
-    val onOpenPermissions: () -> Unit = {},
+    /** The system's question, or when it doesn't ask any more the page that says what to do. */
+    val onAskSms: () -> Unit = {},
+    val onByHand: () -> Unit = {},
     val onSave: (CardBinding) -> Unit = {},
     val onDelete: () -> Unit = {},
 )
@@ -156,6 +186,10 @@ fun ListenerScreen(
     input: ListenerInput,
     typing: Boolean,
     inboxClosed: Boolean,
+    /** Android refuses the SMS permission without asking (REQ-APP-026). */
+    smsLocked: Boolean,
+    /** The senders are shown also without the permission. */
+    byHand: Boolean,
     problem: BindingProblem?,
     busy: Boolean,
     actions: ListenerActions,
@@ -166,6 +200,11 @@ fun ListenerScreen(
     var tried by rememberSaveable { mutableStateOf(false) }
     var askDelete by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(problem) { if (problem != null) scroll.animateScrollTo(0) }
+    val scope = rememberCoroutineScope()
+    var sendersAt by remember { mutableIntStateOf(0) }
+    fun showSenders() {
+        scope.launch { scroll.animateScrollTo(sendersAt) }
+    }
 
     Column(Modifier.fillMaxSize()) {
         BackTopBar(stringResource(if (isNew) R.string.listener_new else R.string.listener_title), actions.onBack)
@@ -174,21 +213,32 @@ fun ListenerScreen(
             Cards(connection, input.cardKeys, actions.onCard)
             if (tried && input.cardKeys.isEmpty()) Wrong(R.string.listener_error_card)
             if (input.cardKeys.isNotEmpty()) {
-                Senders(view, typing, input.sender.orEmpty(), inboxClosed, actions)
+                Box(Modifier.onPlaced { sendersAt = it.positionInParent().y.roundToInt() }) { SectionTitle(stringResource(R.string.listener_sender)) }
                 if (tried && view.sender == null) Wrong(R.string.listener_error_sender)
-                Template(view, chosen = input.templateName != null, actions)
-                Check(view, connection)
+                Senders(view, typing, input.sender.orEmpty(), inboxClosed, smsLocked, byHand, actions)
+                if (view.sender != null) {
+                    Template(view, chosen = input.templateName != null, actions)
+                    Check(view, connection)
+                }
             }
             if (!isNew) {
                 AcButton(stringResource(R.string.listener_delete), { askDelete = true }, Modifier.fillMaxWidth(), kind = ButtonKind.DANGER, icon = R.drawable.ic_trash, enabled = !busy)
             }
         }
         ScreenFoot {
+            // Always in view beside the button: with many Cards or large text the sender itself is screens away.
+            // The keyboard is there for the sender only, and leaves no room on a small phone.
+            val keyboard = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+            if (input.cardKeys.isNotEmpty() && !keyboard) SenderLine(view.sender, onClick = ::showSenders)
             PrimaryButton(
                 stringResource(R.string.listener_save),
                 onClick = {
                     tried = true
-                    if (current) view.binding?.let(actions.onSave)
+                    when {
+                        input.cardKeys.isEmpty() -> scope.launch { scroll.animateScrollTo(0) }
+                        view.sender == null -> showSenders()
+                        current -> view.binding?.let(actions.onSave)
+                    }
                 },
                 busy = busy,
             )
@@ -215,12 +265,39 @@ fun ListenerScreen(
 @Composable
 private fun Wrong(text: Int) = Text(stringResource(text), style = AcTheme.type.small, color = AcTheme.colors.bad, modifier = Modifier.announced())
 
+/** Above "save": the sender it saves with. A tap leads to it. */
+@Composable
+private fun SenderLine(sender: String?, onClick: () -> Unit) {
+    val c = AcTheme.colors
+    Row(
+        Modifier.fillMaxWidth().clip(AcShapes.md).clickable(role = Role.Button, onClick = onClick).heightIn(min = 48.dp).padding(horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        val color = if (sender == null) c.warn else c.ink
+        AcIcon(R.drawable.ic_sms, tint = color, size = 20.dp)
+        Text(
+            if (sender == null) stringResource(R.string.listener_foot_none) else stringResource(R.string.listener_foot_sender, "\u2066$sender\u2069"),
+            style = AcTheme.type.bodyMedium,
+            color = color,
+            modifier = Modifier.weight(1f),
+        )
+        AcIcon(R.drawable.ic_chev, tint = c.muted)
+    }
+}
+
+/** More Cards than this are folded once one is chosen, so that the sender isn't far below. */
+private const val CARDS_SHOWN = 3
+
 /** The Shop's Cards, and the Binding's own ones that the Shop doesn't list any more, to take off. */
 @Composable
 private fun Cards(connection: Connection, chosen: List<String>, onCard: (String) -> Unit) {
     SectionTitle(stringResource(R.string.listener_cards))
+    var all by rememberSaveable { mutableStateOf(chosen.isEmpty()) }
     val absent = chosen.filter { key -> connection.cards.none { it.cardKey == key } }
-    for (key in connection.cards.map { it.cardKey } + absent) {
+    val keys = connection.cards.map { it.cardKey } + absent
+    val shown = if (all || keys.size <= CARDS_SHOWN || chosen.isEmpty()) keys else keys.filter { it in chosen }
+    for (key in shown) {
         val card = connection.knownCard(key)
         CardChoice(
             title = card?.let { connection.bankName(it) } ?: stringResource(R.string.listener_unknown_card),
@@ -232,6 +309,8 @@ private fun Cards(connection: Connection, chosen: List<String>, onCard: (String)
     if (connection.cards.groupBy { it.bankId }.any { it.value.size > 1 }) {
         Text(stringResource(R.string.listener_cards_help), style = AcTheme.type.small, color = AcTheme.colors.muted)
     }
+    val rest = keys.size - shown.size
+    if (rest > 0) AcButton(stringResource(R.string.listener_more_cards, PersianFormat.number(rest.toLong())), { all = true }, kind = ButtonKind.TEXT)
 }
 
 @Composable
@@ -262,18 +341,22 @@ private fun CardChoice(title: String, sub: String?, note: String?, checked: Bool
 }
 
 @Composable
-private fun Senders(view: ListenerView, typing: Boolean, typed: String, inboxClosed: Boolean, actions: ListenerActions) {
-    SectionTitle(stringResource(R.string.listener_sender))
+private fun Senders(view: ListenerView, typing: Boolean, typed: String, inboxClosed: Boolean, smsLocked: Boolean, byHand: Boolean, actions: ListenerActions) {
     if (inboxClosed) {
-        AcBanner(R.drawable.ic_eyeoff, stringResource(R.string.listener_no_read_title), body = stringResource(R.string.listener_no_read_body))
-        AcButton(stringResource(R.string.blocker_sms_open), actions.onOpenPermissions, Modifier.fillMaxWidth())
-    } else if (view.senders.isNotEmpty()) {
-        Text(stringResource(R.string.listener_sender_hint), style = AcTheme.type.small, color = AcTheme.colors.muted)
+        AcBanner(R.drawable.ic_eyeoff, stringResource(R.string.listener_ask_title), body = stringResource(if (smsLocked) R.string.listener_ask_locked else R.string.listener_ask_body))
+        AcButton(stringResource(if (smsLocked) R.string.blocker_sms_open else R.string.perm_allow), actions.onAskSms, Modifier.fillMaxWidth(), kind = ButtonKind.TONAL)
+        if (!byHand) {
+            AcButton(stringResource(R.string.listener_by_hand), actions.onByHand, Modifier.fillMaxWidth(), kind = ButtonKind.TEXT)
+            return
+        }
+    }
+    if (view.senders.isNotEmpty()) {
+        Text(stringResource(if (view.suggested != null) R.string.listener_sender_hint else R.string.listener_sender_by_hand), style = AcTheme.type.small, color = AcTheme.colors.muted)
     }
     // The Binding's own sender, when it isn't one of the suggested ones.
     val own = view.sender?.takeIf { !typing && view.senders.none { s -> same(s.sender, it) } }
     if (own != null) Option(selected = true, onSelect = { actions.onSender(own) }, title = "\u2066$own\u2069", sub = null)
-    view.senders.forEachIndexed { i, s ->
+    for (s in view.senders) {
         Option(
             selected = !typing && same(s.sender, view.sender),
             onSelect = { actions.onSender(s.sender) },
@@ -283,7 +366,7 @@ private fun Senders(view: ListenerView, typing: Boolean, typed: String, inboxClo
                 s.count > 0 -> stringResource(R.string.listener_sender_count, PersianFormat.number(s.count.toLong()))
                 else -> stringResource(R.string.listener_sender_count_none)
             },
-            badge = if (i == 0) stringResource(R.string.listener_sender_suggested) else null,
+            badge = if (s.sender == view.suggested) stringResource(R.string.listener_sender_suggested) else null,
         )
     }
     Option(selected = typing, onSelect = { if (!typing) actions.onType("") }, title = stringResource(R.string.listener_sender_other), sub = null)
