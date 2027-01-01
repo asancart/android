@@ -848,10 +848,9 @@ class SendingServiceTest {
         assertEquals(0, store.pendingCount("p1"))
 
         s.cardsAgain(lost)
-        s.cardsAgain(lost.minusSeconds(3600))
         s.cardsAgain(now.plusSeconds(3 * 86_400))
         s.cardsAgain(null)
-        assertEquals("once, and not for an older time or one to come", 1, api.batches.size)
+        assertEquals("once, and not for a time to come", 1, api.batches.size)
         s.cardsAgain(lost.plusSeconds(1))
         assertEquals("the time to come wasn't kept in mind", 2, api.batches.size)
         // Right after that one the target can't have it all again with yet another time.
@@ -861,6 +860,82 @@ class SendingServiceTest {
         assertEquals(2, api.batches.size)
         s.cardsAgain(lost.plusSeconds(2))
         assertEquals(3, api.batches.size)
+    }
+
+    /** The operator set the time of the restoring by mistake, and then the one that the database was restored to. */
+    @Test
+    fun anEarlierTimeCountsToo() = runBlocking<Unit> {
+        val store = CaptureStore(context, null)
+        val s = service(store)
+        store.queue(1)
+        s.run()
+        val right = now.minusSeconds(60)
+        pass(3 * 3600)
+        val wrong = now
+        api.batches.clear()
+        s.cardsAgain(wrong)
+        assertEquals("nothing was answered since", emptyList<Any>(), api.batches)
+        s.cardsAgain(right)
+        assertEquals(listOf(ids(1)), api.batches)
+    }
+
+    @Test
+    fun eachTimeCountsOnceAlsoWhenItComesBackOrTwoTakeTurns() = runBlocking<Unit> {
+        val store = CaptureStore(context, null)
+        val s = service(store)
+        store.queue(1)
+        s.run()
+        val a = now.minusSeconds(60)
+        val b = a.minusSeconds(3600)
+        api.batches.clear()
+        // Two backends that aren't of one mind, then the time taken out, and the same one set again.
+        for (from in listOf(a, b, a, b, a, null, a)) s.cardsAgain(from)
+        assertEquals(listOf(ids(1), ids(1)), api.batches)
+        // The same moment, written in another way.
+        s.cardsAgain(java.time.OffsetDateTime.ofInstant(a, java.time.ZoneOffset.ofHours(3)).toInstant())
+        assertEquals(2, api.batches.size)
+    }
+
+    @Test
+    fun aTimeThatChangesWithEveryAnswerDoesNotGoOnForEver() = runBlocking<Unit> {
+        val store = CaptureStore(context, null)
+        val s = service(store)
+        val first = now
+        fun hours() = Duration.between(first, now).toHours()
+        // Every six hours another time, for two weeks, and a deposit now and then.
+        var resends = 0
+        var i = 0
+        while (hours() < 14 * 24) {
+            store.queue(++i)
+            s.run()
+            api.batches.clear()
+            s.cardsAgain(now.minusSeconds(60))
+            resends += api.batches.size
+        }
+        assertTrue("$resends", resends in 2..25)
+        assertEquals("no more is remembered", 20.coerceAtMost(resends), store.meta(CaptureStore.KEY_SENT_AGAIN + "p1")!!.lines().size)
+        // The time stays as it is from now on: one more at most, when the last ones are long enough ago.
+        api.batches.clear()
+        val last = now
+        repeat(40) { s.cardsAgain(last) }
+        assertTrue("${api.batches.size}", api.batches.size <= 1)
+    }
+
+    /** What an earlier build of this branch noted, or anything else that is no list of times. */
+    @Test
+    fun aNoteThatCanNotBeReadIsNoReasonToSendNothing() = runBlocking<Unit> {
+        val store = CaptureStore(context, null)
+        val s = service(store)
+        store.queue(1)
+        s.run()
+        val asked = now.minusSeconds(60)
+        api.batches.clear()
+        store.setMeta(CaptureStore.KEY_SENT_AGAIN + "p1", "$asked|${now.toEpochMilli()}")
+        s.cardsAgain(asked)
+        assertEquals(0, api.batches.size)
+        store.setMeta(CaptureStore.KEY_SENT_AGAIN + "p1", "nonsense\n|\n$asked|x")
+        s.cardsAgain(asked)
+        assertEquals(1, api.batches.size)
     }
 
     @Test
