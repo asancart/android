@@ -75,6 +75,12 @@ class JsonFileProfileRepositoryTest {
         assertTrue(reported)
         assertTrue(repo.profiles.value.isEmpty())
         assertTrue(File(dir, "profiles.json.bad").exists())
+        val id = repo.ensureDefaultProfile("main").id
+        assertTrue(File(dir, "profiles.json.bad").exists())
+        assertTrue(repo.deleteSetAside())
+        assertFalse(File(dir, "profiles.json.bad").exists())
+        assertFalse(repo.deleteSetAside())
+        assertEquals(listOf(id), JsonFileProfileRepository(file, platform).profiles.value.map { it.id })
     }
 
     @Test

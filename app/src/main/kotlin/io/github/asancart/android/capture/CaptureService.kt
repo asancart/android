@@ -137,10 +137,20 @@ class CaptureService(
         for (id in missing intersect profiles.removed) delete(id)
         val kept = (missing - profiles.removed).size
         if (kept > 0) log.warn("data_without_profile", "profiles" to kept)
-        Unit
+        dropSetAside()
     } catch (e: RuntimeException) {
         // A full disk refuses the delete. The re-scan goes on; the next start tries again.
         log.error("orphans_not_deleted", e)
+    }
+
+    /**
+     * A Profile file that couldn't be read is the only trace of whom a waiting deposit is for. It goes when nothing
+     * waits for a Profile that isn't here, and one that is here is paired and works: the lost ones were set up anew.
+     */
+    private fun dropSetAside() {
+        val here = profiles.profiles.value
+        if (here.none { it.paired && !it.revoked } || (store.waitingProfileIds() - here.map { it.id }.toSet()).isNotEmpty()) return
+        if (profiles.deleteSetAside()) log.info("unreadable_profiles_deleted")
     }
 
     private fun delete(profileId: String) {
