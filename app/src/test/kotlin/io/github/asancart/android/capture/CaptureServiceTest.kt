@@ -235,7 +235,8 @@ class CaptureServiceTest {
     fun anUnreadSmsIsReadAgainForItsOwnShopOnly() {
         val store = CaptureStore(context, null, shopOf = { id -> profiles.profiles.value.firstOrNull { it.id == id }?.connection?.shop?.id })
         val api = Templates(ready = false)
-        val s = service(store, api)
+        var time = t0
+        val s = service(store, api, AppLog.forBuild(false)) { time }
         // No start, as that would ask for templates while there are none. The first look at the inbox only marks where it is.
         s.sync { rescan(); onReceived(listOf(IncomingSms("700717", deposit, t0))) }
         val first = profiles.profiles.value.single()
@@ -260,6 +261,7 @@ class CaptureServiceTest {
         assertEquals(listOf(listOf("ck_other")), store.pending("p1").map { it.cardKeys })
 
         // Nor what the inbox still has from before the new listener was turned on, seen or not.
+        time = t0.plusSeconds(12_000)
         profiles.update("p1") { moved.copy(enabledAt = t0.plusSeconds(10_000)) }
         inbox.rows += InboxSms(1, "700717", deposit.replace("25,000,000", "26,000,000"), t0.plusSeconds(8_000).toEpochMilli())
         s.sync { rescan() }
