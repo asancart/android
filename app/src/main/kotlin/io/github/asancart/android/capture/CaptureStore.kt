@@ -308,17 +308,23 @@ class CaptureStore(context: Context, name: String? = "capture.db") : SQLiteOpenH
     /**
      * Queues the reports again that [shopId] answered ACCEPTED or DUPLICATE since [from], as they were and under their
      * old ids, so the target knows those it still has (REQ-DEV-014). [asked]: the time the target asked with, null from
-     * the user; it counts once, a later one not within [AGAIN_PAUSE]. All in one transaction: a process that ends here
-     * has queued them and remembers it, or neither. Null: nothing to do, [asked] was done or comes too soon.
+     * the user. Each time counts once, earlier or later than the ones before, as the first may have been a mistake; a
+     * target that goes back and forth between two gets one resend for each. Not within [AGAIN_PAUSE] of the last, and
+     * [AGAIN_TIMES] at most in [AGAIN_KEEP], for a target whose time changes with every answer. All in one transaction:
+     * a process that ends here has queued them and remembers it, or neither. Null: nothing to do.
      */
     fun sendAgain(profileId: String, shopId: String, from: Instant, asked: Instant?, now: Instant): Int? = inTransaction {
         val key = KEY_SENT_AGAIN + profileId
         if (asked != null) {
-            val (last, at) = meta(key)?.split('|').orEmpty().let { it.getOrNull(0)?.let(Instant::parse) to it.getOrNull(1)?.toLongOrNull()?.let(Instant::ofEpochMilli) }
-            if (last != null && asked <= last) return@inTransaction null
-            // One in the future: the phone's clock was set back since.
-            if (at != null && at <= now && Duration.between(at, now) < AGAIN_PAUSE) return@inTransaction null
-            setMeta(key, "$asked|${now.toEpochMilli()}")
+            // One per line, the newest last: the time asked with, and when it was done.
+            val done = meta(key).orEmpty().lines().mapNotNull { line ->
+                runCatching { line.split('|').let { (time, at) -> Instant.parse(time) to Instant.ofEpochMilli(at.toLong()) } }.getOrNull()
+            }
+            if (done.any { it.first == asked }) return@inTransaction null
+            // One done in the future: the phone's clock was set back since.
+            fun within(span: Duration) = done.count { (_, at) -> at <= now && Duration.between(at, now) < span }
+            if (within(AGAIN_PAUSE) > 0 || within(AGAIN_KEEP) >= AGAIN_TIMES) return@inTransaction null
+            setMeta(key, (done + (asked to now)).takeLast(AGAIN_REMEMBERED).joinToString("\n") { (time, at) -> "$time|${at.toEpochMilli()}" })
         }
         writableDatabase.compileStatement(
             "INSERT OR IGNORE INTO outgoing (client_report_id, profile_id, card_keys, amount, sms_time, reference, bank_id, created_at, again_shop) " +
@@ -600,8 +606,14 @@ class CaptureStore(context: Context, name: String? = "capture.db") : SQLiteOpenH
         /** Of one Profile, so that a clock that was ahead doesn't keep them for ever. */
         const val AGAIN_MAX = 5_000
 
-        /** Between two times that a target asks for. */
+        /** Between two resends that a target asks for. */
         val AGAIN_PAUSE: Duration = Duration.ofHours(1)
+
+        /** Resends a target gets within [AGAIN_KEEP]: a wrong time, its correction and another restore are fewer. */
+        const val AGAIN_TIMES = 5
+
+        /** The times that are known as done, also long after: a target may go on sending one for weeks. */
+        const val AGAIN_REMEMBERED = 20
 
         /** Fingerprints of handled SMS kept, a few megabytes: years of SMS on most phones. */
         const val SEEN_KEEP = 20_000
@@ -611,7 +623,7 @@ class CaptureStore(context: Context, name: String? = "capture.db") : SQLiteOpenH
         /** Followed by the Profile's id: the revoked time the user was notified of (T4.49). */
         const val KEY_REVOKED_TOLD = "revoked_told:"
 
-        /** Followed by the Profile's id: the last time the target asked for reports again with, and when (T4.73). */
+        /** Followed by the Profile's id: the times the target asked for reports again with, and when that was done (T4.73). */
         const val KEY_SENT_AGAIN = "sent_again:"
         private val PROFILE_KEYS = listOf(KEY_REVOKED_TOLD, KEY_SENT_AGAIN)
         const val KEY_TEMPLATES_SINCE = "templates_since"

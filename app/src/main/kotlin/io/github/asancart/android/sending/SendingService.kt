@@ -225,8 +225,8 @@ class SendingService(
 
     /**
      * REQ-DEV-008: the target answered Cards, asked for by whichever part of the app. [resendFrom]: it lost reports it
-     * had answered since then. They are queued again once for each later time, whoever runs the target; a time that
-     * isn't over yet is none. Never throws: the Cards are good whatever becomes of this.
+     * had answered since then. They are queued again once for each time ([CaptureStore.sendAgain]), whoever runs the
+     * target; a time that isn't over yet is none. Never throws: the Cards are good whatever becomes of this.
      */
     fun cardsAnswered(profileId: String, shopId: String, resendFrom: Instant?) {
         val now = clock.now()

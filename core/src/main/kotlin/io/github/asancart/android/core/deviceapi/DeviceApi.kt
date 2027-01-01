@@ -159,7 +159,7 @@ data class Bank(val id: String, val name: String, val requiredFields: List<Strin
 data class CardsResponse(
     val cards: List<Card>,
     val banks: List<Bank>,
-    /** `resend_accepted_from` (REQ-DEV-008): the target lost reports it had answered since then, and asks for them again. */
+    /** `resend_accepted_from` (REQ-DEV-008): the target lost reports it had answered since then, and asks for them again, once for each time. */
     val resendAcceptedFrom: Instant? = null,
 )
 
