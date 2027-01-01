@@ -48,6 +48,7 @@ import io.github.asancart.android.ui.activity.ActivityTab
 import io.github.asancart.android.ui.activity.UnparsedDetailScreen
 import io.github.asancart.android.ui.components.BottomNav
 import io.github.asancart.android.ui.components.NavItem
+import io.github.asancart.android.ui.format.PersianFormat
 import io.github.asancart.android.ui.home.HomeActions
 import io.github.asancart.android.ui.home.HomeRoute
 import io.github.asancart.android.ui.home.HomeViewModel
@@ -330,7 +331,7 @@ fun MainShell(initialTab: Tab = Tab.HOME, initialActivityTab: ActivityTab = Acti
         BottomNav(
             items = listOf(
                 NavItem(Tab.HOME, stringResource(R.string.nav_home), R.drawable.ic_home),
-                NavItem(Tab.ACTIVITY, stringResource(R.string.nav_activity), R.drawable.ic_activity, badge = unparsed.size),
+                NavItem(Tab.ACTIVITY, stringResource(R.string.nav_activity), R.drawable.ic_activity, badge = unparsed.size, badgeText = stringResource(R.string.nav_unparsed_count, PersianFormat.number(unparsed.size.toLong()))),
                 NavItem(Tab.TEMPLATES, stringResource(R.string.nav_templates), R.drawable.ic_doc),
                 NavItem(Tab.SETTINGS, stringResource(R.string.nav_settings), R.drawable.ic_sliders),
             ),

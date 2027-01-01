@@ -6,7 +6,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -28,9 +27,9 @@ import io.github.asancart.android.ui.capture.explanation
 import io.github.asancart.android.ui.capture.label
 import io.github.asancart.android.ui.components.AcBanner
 import io.github.asancart.android.ui.components.AcCard
-import io.github.asancart.android.ui.components.BackTopBar
 import io.github.asancart.android.ui.components.LeadIcon
 import io.github.asancart.android.ui.components.ListGroup
+import io.github.asancart.android.ui.components.Screen
 import io.github.asancart.android.ui.components.ScreenBody
 import io.github.asancart.android.ui.components.SectionTitle
 import io.github.asancart.android.ui.components.SecureScreen
@@ -49,8 +48,7 @@ fun UnparsedDetailScreen(u: UnparsedSms, onBack: () -> Unit, onReread: () -> Uni
     SecureScreen()
     val c = AcTheme.colors
     val context = LocalContext.current
-    Column(Modifier.fillMaxSize()) {
-        BackTopBar(stringResource(R.string.unparsed_title), onBack)
+    Screen(stringResource(R.string.unparsed_title), onBack) {
         ScreenBody {
             AcCard {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {

@@ -35,6 +35,7 @@ import io.github.asancart.android.core.template.CustomTemplateForm
 import io.github.asancart.android.core.template.Direction
 import io.github.asancart.android.core.template.ParserTemplate
 import io.github.asancart.android.core.template.StoredTemplate
+import io.github.asancart.android.ui.field
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -104,7 +105,7 @@ class TemplateFlowTest {
 
     private fun shows(t: String) = rule.onAllNodesWithText(t).fetchSemanticsNodes().isNotEmpty()
 
-    private fun type(label: Int, value: String) = rule.onNodeWithContentDescription(text(label)).run {
+    private fun type(label: Int, value: String) = rule.field(text(label)).run {
         performScrollTo()
         performTextClearance()
         performTextInput(value)
@@ -278,17 +279,17 @@ class TemplateFlowTest {
         await(R.string.template_leave_ask)
         tap(R.string.template_leave_no)
         rule.waitUntil(10_000) { !shows(text(R.string.template_leave_ask)) }
-        rule.onNodeWithContentDescription(text(R.string.template_name)).assert(hasText("mine"))
+        rule.field(text(R.string.template_name)).assert(hasText("mine"))
         // The arrow at the top too.
         rule.onNodeWithContentDescription(text(R.string.back)).performClick()
         await(R.string.template_leave_ask)
         tap(R.string.template_leave_yes)
         await(R.string.templates_section_custom)
         tap(R.string.templates_new)
-        rule.onNodeWithContentDescription(text(R.string.template_name)).assert(!hasText("mine"))
+        rule.field(text(R.string.template_name)).assert(!hasText("mine"))
         // What was typed and taken back again isn't asked about either.
         type(R.string.template_name, "x")
-        rule.onNodeWithContentDescription(text(R.string.template_name)).performTextClearance()
+        rule.field(text(R.string.template_name)).performTextClearance()
         back()
         await(R.string.templates_section_custom)
         assertFalse(shows(text(R.string.template_leave_ask)))

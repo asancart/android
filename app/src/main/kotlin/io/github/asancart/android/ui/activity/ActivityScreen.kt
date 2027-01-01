@@ -4,7 +4,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -33,12 +32,13 @@ import io.github.asancart.android.core.queue.TransferReport
 import io.github.asancart.android.sending.SendAgain
 import io.github.asancart.android.ui.capture.label
 import io.github.asancart.android.ui.components.AcIcon
-import io.github.asancart.android.ui.components.BigTopBar
 import io.github.asancart.android.ui.components.Choice
 import io.github.asancart.android.ui.components.LeadIcon
 import io.github.asancart.android.ui.components.ListGroup
+import io.github.asancart.android.ui.components.Screen
 import io.github.asancart.android.ui.components.ScreenBody
 import io.github.asancart.android.ui.components.UnderlineTabs
+import io.github.asancart.android.ui.components.announced
 import io.github.asancart.android.ui.format.PersianFormat
 import io.github.asancart.android.ui.format.TimeFormat
 import io.github.asancart.android.ui.profile.DialogText
@@ -73,8 +73,7 @@ fun ActivityScreen(
             onNo = { ask = false },
         )
     }
-    Column(Modifier.fillMaxSize()) {
-        BigTopBar(stringResource(R.string.activity_title))
+    Screen(stringResource(R.string.activity_title)) {
         UnderlineTabs(
             choices = listOf(
                 Choice(ActivityTab.SENT, stringResource(R.string.activity_tab_sent)),
@@ -122,7 +121,8 @@ fun ActivityScreen(
 @Composable
 private fun ListAction(text: String, enabled: Boolean = true, onClick: () -> Unit) {
     val color = if (enabled) AcTheme.colors.primaryText else AcTheme.colors.muted
-    TextButton(onClick = onClick, modifier = Modifier.fillMaxWidth(), enabled = enabled) {
+    // Its text changes while the reports go: whoever pressed it hears that.
+    TextButton(onClick = onClick, modifier = Modifier.fillMaxWidth().then(if (enabled) Modifier else Modifier.announced()), enabled = enabled) {
         AcIcon(R.drawable.ic_refresh, tint = color)
         Text(text, style = AcTheme.type.button, color = color, modifier = Modifier.padding(start = 8.dp))
     }

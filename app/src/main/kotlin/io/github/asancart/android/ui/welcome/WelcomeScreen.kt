@@ -21,6 +21,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.paneTitle
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import io.github.asancart.android.R
@@ -39,8 +42,9 @@ import io.github.asancart.android.ui.theme.Tone
 @Composable
 fun WelcomeScreen(versionName: String, onStart: () -> Unit) {
     val c = AcTheme.colors
+    val title = stringResource(R.string.welcome_title)
     Column(
-        modifier = Modifier.fillMaxSize().background(c.bg).windowInsetsPadding(WindowInsets.safeDrawing),
+        modifier = Modifier.semantics { paneTitle = title }.fillMaxSize().background(c.bg).windowInsetsPadding(WindowInsets.safeDrawing),
     ) {
         // Centred when it fits, scrolls on short screens or large text.
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
@@ -56,7 +60,7 @@ fun WelcomeScreen(versionName: String, onStart: () -> Unit) {
             ) {
                 AsancartMark(modifier = Modifier.size(120.dp), contentDescription = stringResource(R.string.app_name))
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(stringResource(R.string.welcome_title), style = AcTheme.type.display, textAlign = TextAlign.Center)
+                    Text(title, style = AcTheme.type.display, textAlign = TextAlign.Center, modifier = Modifier.semantics { heading() })
                     Text(stringResource(R.string.welcome_tagline), color = c.muted, textAlign = TextAlign.Center)
                 }
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {

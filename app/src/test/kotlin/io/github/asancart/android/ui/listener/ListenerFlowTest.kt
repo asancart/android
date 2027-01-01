@@ -33,6 +33,7 @@ import io.github.asancart.android.core.profile.CardBinding
 import io.github.asancart.android.core.template.Direction
 import io.github.asancart.android.core.template.ParserTemplate
 import io.github.asancart.android.core.template.StoredTemplate
+import io.github.asancart.android.ui.field
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -112,7 +113,7 @@ class ListenerFlowTest {
         tap(R.string.welcome_start)
         tap(R.string.setup_continue)
         await(R.string.pair_title)
-        rule.onNodeWithContentDescription(text(R.string.pair_code)).performTextInput(StubDeviceApi.SAMPLE_PAIRING_CODE)
+        rule.field(text(R.string.pair_code)).performTextInput(StubDeviceApi.SAMPLE_PAIRING_CODE)
         tap(R.string.pair_button)
         await(R.string.connected_title)
         tap(R.string.setup_continue)
@@ -168,7 +169,7 @@ class ListenerFlowTest {
         tap(R.string.listener_sender_other)
         tap(R.string.listener_save)
         assertTrue(profile.cardBindings.isEmpty())
-        rule.onNodeWithContentDescription(text(R.string.listener_sender_field)).performScrollTo().performTextInput("9870")
+        rule.field(text(R.string.listener_sender_field)).performScrollTo().performTextInput("9870")
         await(R.string.listener_check_none)
         tap(R.string.listener_save)
         await(R.string.listener_ready)
@@ -337,7 +338,7 @@ class ListenerFlowTest {
         rule.waitUntil(10_000) { profile.cardBindings.single().sender == "+98700717" }
         tap(R.string.listener_ready)
         tap(R.string.listener_sender_other)
-        rule.onNodeWithContentDescription(text(R.string.listener_sender_field)).performScrollTo().performTextReplacement("9870")
+        rule.field(text(R.string.listener_sender_field)).performScrollTo().performTextReplacement("9870")
         tap(R.string.listener_save)
         rule.waitUntil(10_000) { profile.cardBindings.single().sender == "9870" }
         // Left without saving: nothing of it stays, in the list or in the editor.

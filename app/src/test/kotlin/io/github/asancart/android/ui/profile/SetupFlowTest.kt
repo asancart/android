@@ -40,6 +40,7 @@ import io.github.asancart.android.core.deviceapi.StubDeviceApi
 import io.github.asancart.android.core.profile.ApiTarget
 import io.github.asancart.android.core.profile.DeviceName
 import io.github.asancart.android.core.profile.TargetUrl
+import io.github.asancart.android.ui.field
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
@@ -103,7 +104,7 @@ class SetupFlowTest {
     /** A sentence in a longer text. */
     private fun part(id: Int) = rule.onNode(hasText(text(id), substring = true))
 
-    private fun field(id: Int) = rule.onNodeWithContentDescription(text(id))
+    private fun field(id: Int) = rule.field(text(id))
 
     private fun tap(id: Int, vararg args: Any) {
         await(id, *args)

@@ -5,7 +5,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -19,11 +18,11 @@ import androidx.compose.ui.unit.dp
 import io.github.asancart.android.R
 import io.github.asancart.android.ui.components.AcCard
 import io.github.asancart.android.ui.components.AcIcon
-import io.github.asancart.android.ui.components.BigTopBar
 import io.github.asancart.android.ui.components.Choice
 import io.github.asancart.android.ui.components.LeadIcon
 import io.github.asancart.android.ui.components.ListGroup
 import io.github.asancart.android.ui.components.ListRow
+import io.github.asancart.android.ui.components.Screen
 import io.github.asancart.android.ui.components.ScreenBody
 import io.github.asancart.android.ui.components.SectionTitle
 import io.github.asancart.android.ui.components.SegmentedChoice
@@ -45,8 +44,7 @@ fun SettingsScreen(
     onOpenLogs: () -> Unit = {},
 ) {
     val c = AcTheme.colors
-    Column(Modifier.fillMaxSize()) {
-        BigTopBar(stringResource(R.string.settings_title))
+    Screen(stringResource(R.string.settings_title)) {
         ScreenBody {
             SectionTitle(stringResource(R.string.settings_section_appearance))
             SegmentedChoice(

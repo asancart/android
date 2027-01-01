@@ -35,6 +35,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -103,7 +104,7 @@ fun AcPill(text: String, tone: Tone = Tone.NEUTRAL, dot: Boolean = true) {
     }
 }
 
-/** `.banner`: a tinted message box; [tone] WARN is the default look in the design. */
+/** `.banner`: a tinted message box, read as one; [tone] WARN is the default look in the design. */
 @Composable
 fun AcBanner(@DrawableRes icon: Int, title: String, modifier: Modifier = Modifier, tone: Tone = Tone.WARN, body: String? = null) {
     val c = AcTheme.colors
@@ -116,6 +117,7 @@ fun AcBanner(@DrawableRes icon: Int, title: String, modifier: Modifier = Modifie
     }
     Row(
         modifier = modifier
+            .semantics(mergeDescendants = true) {}
             .fillMaxWidth()
             .clip(AcShapes.md)
             .background(mix(c.surface, fg, fillPart))
@@ -138,7 +140,7 @@ fun SectionTitle(text: String) {
         text,
         style = AcTheme.type.section,
         color = AcTheme.colors.muted,
-        modifier = Modifier.padding(start = 4.dp, end = 4.dp, top = 6.dp),
+        modifier = Modifier.padding(start = 4.dp, end = 4.dp, top = 6.dp).semantics { heading() },
     )
 }
 
@@ -262,7 +264,7 @@ fun BigTopBar(title: String, actions: @Composable RowScope.() -> Unit = {}) {
         modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(title, style = AcTheme.type.screenTitle, modifier = Modifier.weight(1f))
+        Text(title, style = AcTheme.type.screenTitle, modifier = Modifier.weight(1f).semantics { heading() })
         actions()
     }
 }
@@ -278,7 +280,7 @@ fun BackTopBar(title: String, onBack: () -> Unit) {
         IconButton(onClick = onBack) {
             AcIcon(R.drawable.ic_back, size = 24.dp, description = stringResource(R.string.back))
         }
-        Text(title, style = AcTheme.type.barTitle, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        Text(title, style = AcTheme.type.barTitle, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).semantics { heading() })
     }
 }
 

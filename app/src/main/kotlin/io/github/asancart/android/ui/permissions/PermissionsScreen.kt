@@ -18,10 +18,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Button
@@ -46,8 +44,8 @@ import io.github.asancart.android.settings.SettingsStore
 import io.github.asancart.android.ui.components.AcCard
 import io.github.asancart.android.ui.components.AcIcon
 import io.github.asancart.android.ui.components.AcPill
-import io.github.asancart.android.ui.components.BackTopBar
 import io.github.asancart.android.ui.components.LeadIcon
+import io.github.asancart.android.ui.components.Screen
 import io.github.asancart.android.ui.components.ScreenBody
 import io.github.asancart.android.ui.components.findActivity
 import io.github.asancart.android.ui.theme.AcShapes
@@ -146,8 +144,7 @@ fun PermissionsScreen(
     onAutostartOpen: () -> Unit,
     onAutostartConfirm: () -> Unit,
 ) {
-    Column(Modifier.fillMaxSize()) {
-        BackTopBar(stringResource(R.string.permissions_title), onBack)
+    Screen(stringResource(R.string.permissions_title), onBack) {
         ScreenBody {
             Text(stringResource(R.string.permissions_intro), style = AcTheme.type.small, color = AcTheme.colors.muted)
             SmsRow(R.drawable.ic_sms, R.string.perm_receive, R.string.perm_receive_why, status.receiveSms, status.smsLocked, onRequestSms, onOpenAppInfo)

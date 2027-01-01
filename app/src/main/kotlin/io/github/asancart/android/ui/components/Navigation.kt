@@ -30,6 +30,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import io.github.asancart.android.ui.format.PersianFormat
@@ -37,8 +39,8 @@ import io.github.asancart.android.ui.theme.AcShapes
 import io.github.asancart.android.ui.theme.AcTheme
 import io.github.asancart.android.ui.theme.mix
 
-/** [badge] > 0 shows a count on the icon (design: unparsed SMS on Activity). */
-data class NavItem<T>(val key: T, val label: String, @param:DrawableRes val icon: Int, val badge: Int = 0)
+/** [badge] > 0 shows a count on the icon (design: unparsed SMS on Activity); [badgeText] says what it counts. */
+data class NavItem<T>(val key: T, val label: String, @param:DrawableRes val icon: Int, val badge: Int = 0, val badgeText: String? = null)
 
 /** `.nav`: bottom navigation of the four tabs (design C8). */
 @Composable
@@ -79,6 +81,7 @@ fun <T> BottomNav(items: List<NavItem<T>>, selected: T, onSelect: (T) -> Unit) {
                                     .heightIn(min = 18.dp)
                                     .clip(AcShapes.pill)
                                     .background(c.bad)
+                                    .then(if (item.badgeText != null) Modifier.clearAndSetSemantics { contentDescription = item.badgeText } else Modifier)
                                     .padding(horizontal = 5.dp),
                                 contentAlignment = Alignment.Center,
                             ) {
@@ -119,7 +122,7 @@ fun <T> SegmentedChoice(choices: List<Choice<T>>, selected: T, onSelect: (T) -> 
             Row(
                 modifier = Modifier
                     .weight(1f)
-                    .heightIn(min = 38.dp)
+                    .heightIn(min = 48.dp)
                     .background(if (on) mix(c.surface, c.primary, 0.14f) else Color.Transparent)
                     .selectable(selected = on, role = Role.RadioButton, onClick = { onSelect(choice.key) }),
                 horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
@@ -148,7 +151,7 @@ fun <T> UnderlineTabs(choices: List<Choice<T>>, selected: T, onSelect: (T) -> Un
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .heightIn(min = 44.dp)
+                        .heightIn(min = 48.dp)
                         .selectable(selected = on, role = Role.Tab, onClick = { onSelect(choice.key) }),
                     contentAlignment = Alignment.Center,
                 ) {
