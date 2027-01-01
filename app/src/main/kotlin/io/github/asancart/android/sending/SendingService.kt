@@ -63,8 +63,8 @@ class SendingService(
     appVersion: String,
     /** Pending counts changed: the capture's queue sizes are published again. */
     private val onQueueChanged: () -> Unit = {},
-    /** A Profile became revoked, by any call's `401` (REQ-APP-030: one notification). */
-    private val onRevoked: (Profile) -> Unit = {},
+    /** A Profile became revoked, by any call's `401` (REQ-APP-030: one notification). False: the user couldn't be told. */
+    private val onRevoked: (Profile) -> Boolean = { true },
     /** The Profiles that are revoked now changed: what was said of any other is over (T4.57). */
     private val onRevokedNow: (ids: Set<String>) -> Unit = {},
     private val clock: DeviceClock,
@@ -141,7 +141,8 @@ class SendingService(
     /**
      * REQ-APP-030: one notification each time [p] is revoked. What was told is on disk, written after it:
      * a process that ends right after the 401 tells it on the next start (T4.49), and one that ends in
-     * between replaces the notification with the same one.
+     * between replaces the notification with the same one. While notifications aren't allowed nothing is told:
+     * the next change of a Profile or the next start tries again.
      */
     private fun tellRevoked(p: Profile) {
         val at = p.connection?.revokedAt?.toString() ?: return
@@ -149,7 +150,7 @@ class SendingService(
         if (told[p.id] == at) return
         try {
             if (store.meta(key) != at) {
-                onRevoked(p)
+                if (!onRevoked(p)) return
                 store.setMeta(key, at)
             }
         } catch (e: RuntimeException) {

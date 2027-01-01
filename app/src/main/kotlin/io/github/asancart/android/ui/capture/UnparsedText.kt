@@ -21,6 +21,7 @@ fun UnparsedReason.label(): Int = when (this) {
     UnparsedReason.OTHER_BANK -> R.string.reason_short_other_bank
     UnparsedReason.BANK_UNKNOWN -> R.string.reason_short_bank_unknown
     UnparsedReason.CARD_GONE -> R.string.reason_short_card_gone
+    UnparsedReason.REPEATED -> R.string.reason_short_repeated
     UnparsedReason.REFUSED -> R.string.reason_short_refused
 }
 
@@ -40,5 +41,6 @@ fun UnparsedReason.explanation(): Int = when (this) {
     UnparsedReason.OTHER_BANK -> R.string.reason_other_bank
     UnparsedReason.BANK_UNKNOWN -> R.string.reason_bank_unknown
     UnparsedReason.CARD_GONE -> R.string.reason_card_gone
+    UnparsedReason.REPEATED -> R.string.reason_repeated
     UnparsedReason.REFUSED -> R.string.reason_refused
 }
