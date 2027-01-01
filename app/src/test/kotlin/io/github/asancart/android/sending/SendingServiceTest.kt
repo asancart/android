@@ -1247,7 +1247,7 @@ class SendingServiceTest {
     /** A report as the capture queues it, with its SMS. */
     private fun CaptureStore.capture(i: Int, shop: ShopRef? = first, profile: String = "p1") = inTransaction {
         enqueue(profile, report(i), now, shop)
-        insertUnparsed(UnparsedSms("sms-$profile-$i", profile, "700717", "text $i", now, UnparsedReason.REFUSED, "melli-account", emptyList(), report(i).clientReportId))
+        insertUnparsed(UnparsedSms("sms-$profile-$i", profile, "700717", "text $i", now, UnparsedReason.REFUSED, "melli-account", emptyList(), report(i).clientReportId, shop))
     }
 
     /** Paired again, as a new Device. */

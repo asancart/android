@@ -236,7 +236,8 @@ class CaptureServiceTest {
         val store = CaptureStore(context, null, shopOf = { id -> profiles.profiles.value.firstOrNull { it.id == id }?.connection?.shop?.id })
         val api = Templates(ready = false)
         val s = service(store, api)
-        s.sync { start(); onReceived(listOf(IncomingSms("700717", deposit, t0))) }
+        // No start, as that would ask for templates while there are none. The first look at the inbox only marks where it is.
+        s.sync { rescan(); onReceived(listOf(IncomingSms("700717", deposit, t0))) }
         val first = profiles.profiles.value.single()
         val reason = s.unparsed.value.single().reason
         assertEquals(first.connection!!.shop, s.unparsed.value.single().shop)
