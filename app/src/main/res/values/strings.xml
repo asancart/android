@@ -212,6 +212,22 @@
     <string name="pair_title">اتصال به فروشگاه</string>
     <string name="pair_intro_platform">در داشبورد آسان‌کارت، صفحه «دستگاه‌ها»، «افزودن دستگاه» را بزنید و «کد اتصال» را اینجا بنویسید.</string>
     <string name="pair_intro_custom">کد اتصال را از سرویس خود بگیرید و اینجا بنویسید.</string>
+    <!-- T4.21: the QR scan -->
+    <string name="pair_intro_platform_scan">در داشبورد آسان‌کارت، صفحه «دستگاه‌ها»، «افزودن دستگاه» را بزنید. کد QR را اسکن کنید یا «کد اتصال» را بنویسید.</string>
+    <string name="pair_intro_custom_scan">کد QR یا کد اتصال را از سرویس خود بگیرید و اینجا اسکن کنید یا بنویسید.</string>
+    <string name="scan_button">اسکن کد QR</string>
+    <string name="scan_about">تصویر دوربین برای اسکن کد QR</string>
+    <string name="scan_hint">کد QR را داخل کادر بگیرید.</string>
+    <string name="scan_close">بستن دوربین</string>
+    <string name="scan_wrong">این کد به کار این اتصال نمی‌آید</string>
+    <string name="scan_not_pairing">این کد QR برای اتصال گوشی نیست. کدی را اسکن کنید که بعد از «افزودن دستگاه» می‌بینید.</string>
+    <string name="scan_other_service">این کد برای %1$s است، ولی این پروفایل به %2$s وصل می‌شود.</string>
+    <string name="scan_newer">این نسخه برنامه این کد QR را نمی‌شناسد. برنامه را به‌روز کنید یا کد اتصال را بنویسید.</string>
+    <string name="scan_denied">دسترسی دوربین داده نشد</string>
+    <string name="scan_denied_body">بدون آن هم می‌شود وصل شد: کد اتصال را پایین‌تر بنویسید.</string>
+    <string name="scan_locked_body">کد اتصال را پایین‌تر بنویسید، یا در صفحه اطلاعات برنامه، بخش «مجوزها»، دوربین را مجاز کنید.</string>
+    <string name="scan_failed">دوربین برای اسکن آماده نشد</string>
+    <string name="scan_failed_body">کد اتصال را پایین‌تر بنویسید. اگر برنامه دیگری از دوربین استفاده می‌کند، آن را ببندید و دوباره امتحان کنید.</string>
     <string name="pair_code">کد اتصال</string>
     <string name="pair_code_help">یک بار مصرف است و فقط چند دقیقه اعتبار دارد.</string>
     <string name="pair_code_blank">کد اتصال را بنویسید.</string>
